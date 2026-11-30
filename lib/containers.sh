@@ -126,10 +126,13 @@ n1_containers_live() {
 _n1_ct_wd_missing() {
     local wd="${1:-}"
     case "${DOCKER_HOST:-}" in ""|unix://*) ;; *) return 1;; esac   # remote daemon: label paths belong to another machine
+    case "$(docker context inspect -f '{{.Endpoints.docker.Host}}' 2>/dev/null)" in unix://*) ;; *) return 1;; esac   # active context (also DOCKER_CONTEXT) must be a local socket; unknown -> skip
     case "$wd" in /*) ;; *) return 1;; esac                           # empty (plain docker run) or C:\ / \\wsl$ forms
     if [[ "$wd" =~ ^/mnt/([A-Za-z])(/|$) ]]; then                     # unmounted drive is not a deleted worktree
         [ -n "$(ls -A "/mnt/${BASH_REMATCH[1]}" 2>/dev/null | head -1)" ] || return 1
     fi
+    local p="${wd%/*}"
+    [ -d "${p:-/}" ] && [ -r "${p:-/}" ] && [ -x "${p:-/}" ] || return 1   # parent absent (foreign namespace) or unsearchable (EACCES): cannot prove deletion
     [ ! -e "$wd" ]
 }
 

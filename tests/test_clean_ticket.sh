@@ -26,7 +26,7 @@ EOF
 cat > "$T/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$DOCKER_CALLS"
-case "$1" in ps) printf '%s\n' "${DOCKER_PS:-}" ;; *) exit 1 ;; esac
+case "$1" in ps) printf '%s\n' "${DOCKER_PS:-}" ;; context) echo "${DOCKER_CTX-unix:///var/run/docker.sock}" ;; *) exit 1 ;; esac
 EOF
 chmod +x "$T/bin/gh" "$T/bin/docker"; export PATH="$T/bin:$PATH" GH_CALLS="$T/gh.calls" DOCKER_CALLS="$T/docker.calls"
 unset DOCKER_HOST
@@ -256,7 +256,7 @@ eq "L7b: develop and non-ticket branches excluded" 0 "$(grep -cE 'develop|nokey'
 eq "L8: scan removed nothing" "yes yes yes 1" "$(yn test -d "$T/L-1") $(yn test -d "$T/empty-583") $(yn grep -q '^awaiting: merge' "$N1_HOME/memory/L-7/overview.md") $(git -C "$M" ls-remote origin refs/heads/rb-1 | wc -l | tr -d ' ')"
 
 # C1-C4 (N1-658): stopped orphan containers are Leftovers; running ones are only noted; the scan removes nothing.
-mkdir -p "$T/live-c"
+mkdir -p "$T/live-c" "$T/gone"
 DPS=$(printf 'aa01|pg-orphan|exited|vel-1|%s\nbb02|api-run|running|vel-2|%s\ncc03|live-db|exited|vel-3|%s' "$T/gone/VEL-1" "$T/gone/VEL-2" "$T/live-c")
 : > "$T/docker.calls"
 SC=$(cd "$M" && DOCKER_PS="$DPS" n1_clean_scan)
@@ -264,6 +264,8 @@ eq "C1: stopped orphan listed" yes "$(hr orphan-container - aa01 "pg-orphan (pro
 eq "C2: running orphan only noted" "1 0" "$(grep -c '^note.*api-run' <<<"$SC") $(grep -c '^orphan-container.*bb02' <<<"$SC")"
 eq "C3: live worktree container not listed" 0 "$(grep -c cc03 <<<"$SC")"
 eq "C4: scan removed nothing" 0 "$(grep -c '^rm' "$T/docker.calls")"
+SC=$(cd "$M" && DOCKER_CTX=tcp://10.0.0.9:2375 DOCKER_PS="$DPS" n1_clean_scan)
+eq "C5: remote docker context -> no orphan rows or notes" 0 "$(grep -cE 'orphan-container|api-run' <<<"$SC")"
 G2="$R/skills/n1-clean/general.md"
 eq "W11: general mode documents orphan-container" yes "$(yn grep -qF 'orphan-container' "$G2")"
 eq "W12: orphan removal is plain docker rm by id" "yes 0" "$(yn grep -qF 'docker rm "<container-id>"' "$G2") $(grep -cE 'docker rm -[fv]|docker [a-z ]*prune' "$G2")"

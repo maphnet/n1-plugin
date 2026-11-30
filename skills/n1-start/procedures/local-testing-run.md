@@ -173,12 +173,11 @@ After the agent returns:
 - Otherwise proceed to fix loop (9d)
 
 **If `Failure class: name-conflict`:** a fixed container name is held by another compose project; not a code bug, no fix loop, and not the generic environment question below. Read the report's `**Conflict:**` line: tab-separated `<state> <id> <name> <project> <working_dir> <worktree exists: yes|no|-> <ticket>`; a `-` field is unknown, so write "unknown" for it in the prompt. Compose `PREAMBLE` as for the environment question below. **Headless:** under `N1_HEADLESS=1`, apply `procedures/autonomy-headless.md § Headless Guard` instead of prompting. Worker mode writes the question with class `lt-name-conflict`.
-- State is not `running` and worktree exists is `no` (a true orphan): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`) is stopped and blocks the start. Options:"
-  - "1 — Remove it and re-test (Recommended: `n1_containers_release` in lib/containers.sh removes it by id without `-v`, so its named volumes stay, and the container is stopped, so no running work is interrupted)"
+- State is `exited`, `created` or `dead` (stopped): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`, worktree exists: `<yes|no|unknown>`) is stopped and blocks the start." Then: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
+  - "1 — Remove it and re-test (`n1_containers_release` in lib/containers.sh removes it by id without `-v`, so its named volumes stay)"
   - "2 — Skip local testing, proceed to PR"
   - "3 — Abort"
-- State is not `running` and worktree exists is `yes` or `-` (its worktree may still belong to a live ticket): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`) is stopped and blocks the start." Then: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:" with the same three options as above, without the (Recommended) label.
-- State is `running`: "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`) is running and blocks the start." Then: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
+- State is `running`, `paused`, `restarting` or any other state (active or unknown; never treated as stopped): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`) is `<state>` and blocks the start." Then: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
   - "1 — Wait: type 'continue' once its owner has stopped it, then re-test"
   - "2 — Stop and remove it, then re-test (named volumes kept; its owner recreates it with its start command)"
   - "3 — Skip local testing, proceed to PR"
