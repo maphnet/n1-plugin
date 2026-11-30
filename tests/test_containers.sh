@@ -260,6 +260,12 @@ eq "DW8: rejected root widens nothing" "" "$(cut -f1 "$N1_HOME/memory/T-DWC/cont
 : > "$FAKE/removed"
 n1_containers_teardown T-DWB >/dev/null
 eq "DW9: teardown removes the tracked dependency container only" "dw1" "$(lines "$FAKE/removed")"
+grep -q 'n1_containers_dep_root' "$LT" && ok "W6: run procedure validates the dependency worktree" || no "W6" "missing"
+grep -qF "local-testing '<DEP_ROOT>'" "$LT" && ok "W7: run procedure passes the dependency root to track" || no "W7" "missing"
+grep -qF '**Dependency:**' "$LT" && ok "W8: report has a Dependency line" || no "W8" "missing"
+PL="$REPO_ROOT/agents/local-test-planner.md"
+grep -qF '**Dependency worktree:**' "$PL" && grep -qF '**Dependency start command:**' "$PL" && ok "W9: plan format names a dependency worktree" || no "W9" "missing"
+grep -qF 'COMPOSE_PROJECT_NAME' "$PL" && ok "W10: planner forbids project-name overrides" || no "W10" "missing"
 
 # ---- N1-658: orphan sweep (containers whose compose working_dir was deleted) ----
 mkdir -p "$T/live-wt/VEL-2" "$T/gone/.claude/worktrees"
