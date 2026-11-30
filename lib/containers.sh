@@ -5,7 +5,9 @@
 # Snapshot: $N1_HOME/memory/<ID>/containers.before (sorted ids present before the start command)
 #
 #   n1_containers_snapshot <ID>            run BEFORE the start command
-#   n1_containers_track    <ID> [origin]   run right AFTER it: records new containers, sets restart=no
+#   n1_containers_track    <ID> [origin] [dep-root...]   run right AFTER it: records new containers, sets restart=no
+#   n1_containers_dep_root <path>          N1-659: git toplevel of <path> when it is a worktree of THIS repository (same git common dir), else rc 1
+#   n1_containers_dep_busy <dep-root>      N1-659: rc 0 when containers already belong to that root (reuse it: no start, no root passed to track)
 #   n1_containers_teardown <ID>            stop + remove exactly the recorded containers (never prune, never project-wide down)
 #   n1_containers_live     <ID>            recorded containers still running: "name (short-id)" per line, max 10 (N1-404)
 #   n1_containers_orphans  [--rm]          N1-658: containers whose compose working_dir was deleted; --rm removes the stopped ones
@@ -16,6 +18,7 @@
 # Every function except n1_containers_live returns 0 when Docker is missing/unreachable (the feature must never fail a run that does not use Docker);
 # n1_containers_live returns 1 then, so a caller can say "unknown" instead of "none".
 # Ownership: track records only containers new since the snapshot AND owned by this run: label n1.ticket=<ID>, or compose working_dir whose git toplevel is this worktree
+# or a dep-root passed to track that n1_containers_dep_root accepts (N1-659: a dependency stack started from another worktree of this repository; rejected roots are dropped).
 # (no git root -> label only). Containers of other sessions/stacks are never recorded, changed or removed. Plain `docker run` must pass --label n1.ticket=<ID>.
 # track may be called again after later starts (idempotent); each call advances the baseline, so it never diffs against a stale snapshot.
 # Snapshot/track fail closed: if docker ps fails, no baseline is kept and nothing is tracked.
@@ -30,13 +33,41 @@ _n1_ct_list() { # sorted full ids; non-zero when docker ps fails
     local out; out=$(docker ps -aq --no-trunc 2>/dev/null) || return 1
     printf '%s\n' "$out" | LC_ALL=C sort
 }
-_n1_ct_owned() { # <cid> <ticket> <root>
-    local l wd
+_n1_ct_owned() { # <cid> <ticket> [root...]: rc 0 owned, 1 not owned, 2 inspect failed
+    local l wd top r
     l=$(docker inspect -f '{{index .Config.Labels "n1.ticket"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$1" 2>/dev/null) || return 2   # 2 = inspect failed, retry later
     wd="${l#*|}"
     [ -n "${l%%|*}" ] && { [ "${l%%|*}" = "$2" ]; return; }   # explicit label: exact match only, another ticket's container is never ours
-    # compose working_dir must belong to THIS worktree (its own git toplevel), not merely sit under it (other worktrees nest in the main checkout)
-    [ -n "$3" ] && [ -n "$wd" ] && [ "$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$wd" rev-parse --show-toplevel 2>/dev/null)" = "$3" ] && return 0
+    [ -n "$wd" ] || return 1
+    # compose working_dir must belong to an allowed root (its own git toplevel), not merely sit under it (other worktrees nest in the main checkout)
+    top=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$wd" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ] || return 1
+    shift 2
+    for r in "$@"; do [ -n "$r" ] && [ "$top" = "$r" ] && return 0; done
+    return 1
+}
+
+_n1_ct_common() { # <dir> -> physical path of its git common dir; rc 1 outside a repository
+    ( cd -P "$1" 2>/dev/null || exit 1
+      g=$(env -u GIT_DIR -u GIT_WORK_TREE git rev-parse --git-common-dir 2>/dev/null) && [ -n "$g" ] || exit 1
+      cd -P "$g" 2>/dev/null && pwd -P )
+}
+
+n1_containers_dep_root() { # <path> -> git toplevel when <path> is in a worktree of THIS repository; rc 1 otherwise
+    local p="${1:-}" top mine theirs
+    case "$p" in /*) ;; *) return 1;; esac
+    case "$p" in *"'"*|*$'\n'*) return 1;; esac   # SEC-3: a quote or newline can never be a dependency path
+    top=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$p" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ] || return 1
+    mine=$(_n1_ct_common .) && theirs=$(_n1_ct_common "$top") && [ "$mine" = "$theirs" ] || return 1
+    printf '%s\n' "$top"
+}
+
+n1_containers_dep_busy() { # <dep-root> N1-659: rc 0 when any container (any state) already belongs to that root, or when that cannot be determined (fail closed: reuse, never start or claim)
+    local cid rc
+    while IFS= read -r cid; do
+        [ -n "$cid" ] || continue
+        _n1_ct_owned "$cid" "" "$1"; rc=$?
+        [ "$rc" -eq 1 ] || return 0
+    done < <(_n1_ct_list || echo busy-unknown)
     return 1
 }
 
@@ -52,11 +83,14 @@ n1_containers_snapshot() {
 }
 
 n1_containers_track() {
-    local id="${1:-}" origin="${2:-local-testing}" d f p cid name root now keep n=0 skipped=0 rc
+    local id="${1:-}" origin="${2:-local-testing}" d f p cid name root now keep n=0 skipped=0 rc r v deps=()
     d=$(_n1_ct_dir "$id") || { echo "containers: invalid id, not tracking"; return 0; }
     [ -f "$d/containers.before" ] || { echo "containers: no snapshot, nothing tracked"; return 0; }
     now=$(_n1_ct_list) || { echo "containers: docker unavailable, not tracking"; return 0; }
     root=$(env -u GIT_DIR -u GIT_WORK_TREE git rev-parse --show-toplevel 2>/dev/null) || root=""
+    for r in "${@:3}"; do   # N1-659: dependency worktree roots; a root that fails validation is dropped and never widens ownership
+        if v=$(n1_containers_dep_root "$r"); then deps+=("$v"); else echo "containers: dependency root rejected (not a worktree of this repository): $r"; fi
+    done
     keep="$now"
     f="$d/containers.tsv"; touch "$f"
     p="$d/containers.pending"   # ids whose restart=no failed; retried on every track call
@@ -72,7 +106,9 @@ n1_containers_track() {
     while IFS= read -r cid; do
         [ -n "$cid" ] || continue
         awk -F'\t' -v c="$cid" '$1==c{hit=1} END{exit !hit}' "$f" && continue
-        _n1_ct_owned "$cid" "$id" "$root"; rc=$?
+        # N1-659: a container already in another run's ledger (own ledger was checked above) is never claimed again (shared dependency stack)
+        if grep -qsF -- "$cid" "${N1_HOME:-}"/memory/*/containers.tsv; then skipped=$((skipped + 1)); continue; fi
+        _n1_ct_owned "$cid" "$id" "$root" ${deps[@]+"${deps[@]}"}; rc=$?
         if [ "$rc" -ne 0 ]; then
             if [ "$rc" -eq 2 ]; then keep=$(grep -vxF -- "$cid" <<<"$keep"); else skipped=$((skipped + 1)); fi
             continue

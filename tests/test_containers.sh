@@ -231,6 +231,48 @@ OUT=$(GIT_DIR="$ROOT/.git" GIT_WORK_TREE="$ROOT" n1_containers_track T-N170)
 has "T16: tracking ran and surfaced the unowned container" "ignored 1 new" "$OUT"
 eq "T16: GIT_DIR/GIT_WORK_TREE leak does not claim a non-repo compose dir" "no" "$(grep -q ppp111 "$N1_HOME/memory/T-N170/containers.tsv" && echo yes || echo no)"
 
+# ---- N1-659: dependency worktree roots ----
+git -C "$ROOT" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+git -C "$ROOT" worktree add -q "$T/dep-wt" >/dev/null 2>&1
+mkdir -p "$T/dep-wt/svc"; git init -q "$T/foreign"
+DEP=$(git -C "$T/dep-wt" rev-parse --show-toplevel)
+eq "DW1: worktree of this repo accepted, toplevel printed" "$DEP" "$(n1_containers_dep_root "$T/dep-wt/svc")"
+n1_containers_dep_root "$T/foreign" >/dev/null && R=yes || R=no
+eq "DW2: worktree of another repo rejected" "no" "$R"
+n1_containers_dep_root "$T/wt-2" >/dev/null && R=yes || R=no
+eq "DW2b: non-git directory rejected" "no" "$R"
+(cd "$ROOT" && n1_containers_dep_root "$(realpath --relative-to="$ROOT" "$T/dep-wt")") >/dev/null && R=yes || R=no   # resolves to a real worktree from here: only the absolute-path guard rejects it
+eq "DW2c: relative path rejected" "no" "$R"
+n1_containers_dep_root "$T/dep-wt/it's" >/dev/null && R=yes || R=no
+eq "DW2d: path with a single quote rejected" "no" "$R"
+add dw0; echo "dw0||$DEP/svc" >> "$FAKE/labels"            # dependency already running before this run
+n1_containers_dep_busy "$DEP" && R=yes || R=no
+eq "DW10: dependency stack already running -> busy (reuse)" "yes" "$R"
+n1_containers_snapshot T-DWA >/dev/null; n1_containers_snapshot T-DWB >/dev/null; n1_containers_snapshot T-DWC >/dev/null; n1_containers_snapshot T-DWD >/dev/null
+add dw1; echo "dw1||$DEP/svc" >> "$FAKE/labels"            # dependency stack started by this run
+add dw2; echo "dw2|T-9|$DEP/svc" >> "$FAKE/labels"         # another ticket's labeled container in the dependency dir
+add dw3; echo "dw3||$T/foreign" >> "$FAKE/labels"          # compose project in an unrelated repository
+n1_containers_track T-DWA local-testing >/dev/null
+eq "DW3: without a dependency root the dependency container is ignored" "" "$(cut -f1 "$N1_HOME/memory/T-DWA/containers.tsv")"
+OUT=$(n1_containers_track T-DWB local-testing "$T/dep-wt")
+eq "DW4: dependency container tracked with a validated root" "dw1" "$(cut -f1 "$N1_HOME/memory/T-DWB/containers.tsv" | paste -sd' ')"
+has "DW5: other ticket's label and unrelated repo still ignored" "ignored 2 new" "$OUT"
+eq "DW6: container running before the snapshot not recorded" "no" "$(grep -q dw0 "$N1_HOME/memory/T-DWB/containers.tsv" && echo yes || echo no)"
+OUT=$(n1_containers_track T-DWC local-testing "$T/foreign")
+has "DW7: unvalidated root rejected with a message" "dependency root rejected" "$OUT"
+eq "DW8: rejected root widens nothing" "" "$(cut -f1 "$N1_HOME/memory/T-DWC/containers.tsv")"
+: > "$FAKE/removed"
+OUT=$(n1_containers_track T-DWD local-testing "$T/dep-wt")   # T-DWD baseline predates dw1, which T-DWB already claimed
+eq "DW11: container already in another run's ledger is not claimed again" "" "$(cut -f1 "$N1_HOME/memory/T-DWD/containers.tsv")"
+n1_containers_teardown T-DWB >/dev/null
+eq "DW9: teardown removes the tracked dependency container only" "dw1" "$(lines "$FAKE/removed")"
+grep -q 'n1_containers_dep_root' "$LT" && ok "W6: run procedure validates the dependency worktree" || no "W6" "missing"
+grep -qF "local-testing '<DEP_ROOT>'" "$LT" && ok "W7: run procedure passes the dependency root to track" || no "W7" "missing"
+grep -qF '**Dependency:**' "$LT" && ok "W8: report has a Dependency line" || no "W8" "missing"
+PL="$REPO_ROOT/agents/local-test-planner.md"
+grep -qF '**Dependency worktree:**' "$PL" && grep -qF '**Dependency start command:**' "$PL" && ok "W9: plan format names a dependency worktree" || no "W9" "missing"
+grep -qF 'COMPOSE_PROJECT_NAME' "$PL" && ok "W10: planner forbids project-name overrides" || no "W10" "missing"
+
 # ---- N1-658: orphan sweep (containers whose compose working_dir was deleted) ----
 mkdir -p "$T/live-wt/VEL-2" "$T/gone/.claude/worktrees"
 NOMNT=""; for x in q r s t u v w x y z; do [ -e "/mnt/$x" ] || { NOMNT="/mnt/$x"; break; }; done
@@ -297,6 +339,8 @@ OUT=$(n1_containers_release -f); RC=$?
 eq "RL4: option-like id rejected without a docker call" "1|0" "$RC|$(wc -l < "$FAKE/calls" | tr -d ' ')"
 OUT=$(FAKE_RM_FAIL=cc03 n1_containers_release cc03); RC=$?
 eq "RL5: rm failure -> rc 1" "1" "$RC"
+
+grep -qF 'never run `docker compose down|stop|rm` in `<DEP_ROOT>`' "$LT" && grep -qF 'no `docker compose down|stop|rm`' "$PL" && ok "W11: cleanup barred from tearing down the dependency stack" || no "W11" "missing"
 
 [ "$FAIL" -eq 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
 exit $FAIL

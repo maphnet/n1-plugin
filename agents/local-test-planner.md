@@ -30,12 +30,13 @@ You will receive:
 - plan.md or brainstorm.md — design intent, scope
 - **localTesting.startCommand** (optional) — if provided, use this as the app start command instead of auto-detecting
 - **QA Runner commands** (optional) — if provided, these are the test commands the QA step already executed. Do not duplicate them as ad-hoc scenarios — design scenarios that complement them (e.g. infrastructure checks, curl endpoints, CLI flows not exercised by QA)
+- **Dependency worktree** (optional) — an absolute path of another worktree of this repository that supplies a dependency service (for example an ingestor from another ticket's worktree). Take it only when a path is written in ticket.md, plan.md/brainstorm.md or the orchestrator prompt; copy it exactly, and only when it matches `^/[A-Za-z0-9._/@+-]+$`; otherwise write `none`. Never search for, guess or create a worktree. If none is named, write `none`.
 
 ## Process
 
 1. **Read project context:** Read CLAUDE.md and project config to understand stack, dev workflow, existing test infrastructure.
 
-2. **Detect infrastructure:** Check `docker-compose*.yml`, `Dockerfile*`, `.env.example`, `CLAUDE.md` for required services (DB, Redis, queues, external APIs), how they start, ports, env vars.
+2. **Detect infrastructure:** Check `docker-compose*.yml`, `Dockerfile*`, `.env.example`, `CLAUDE.md` for required services (DB, Redis, queues, external APIs), how they start, ports, env vars. If a dependency worktree is named (see Input), read its compose file (`docker compose config` from that directory is allowed) and record its start command in `Dependency start command:`.
 
 3. **Detect app startup:** If `localTesting.startCommand` is provided, use it directly. Otherwise check `package.json` scripts, `Makefile`, `Cargo.toml`, `CLAUDE.md` for the local dev start command and readiness signal (port open, health endpoint, specific log line). Note in the plan whether the command was configured or auto-detected.
 
@@ -63,6 +64,8 @@ You will receive:
 - **Start command:** <command or "N/A">
 - **Readiness check:** <command>
 - **Estimated setup time:** <time>
+- **Dependency worktree:** <absolute path named in the input, or "none">
+- **Dependency start command:** <command run from that directory, or "N/A">
 
 ### Application
 - **Start command:** <command>
@@ -89,7 +92,7 @@ You will receive:
 - <cleanup commands>
 ```
 
-Cleanup rules: N1 records and force-stops only containers carrying `--label n1.ticket=<ID>` or belonging to a compose project whose directory is in the worktree, so every `docker run` in the plan must include `--label n1.ticket=<ID>` and compose files must live in the worktree; the plan's cleanup may otherwise stay simple. Never emit prune commands (`docker system|container|volume|image|network prune`), and never set or recommend `restart: always` (or `unless-stopped`) in any compose override or `docker run` flag the plan provides.
+Cleanup rules: N1 records and force-stops only containers carrying `--label n1.ticket=<ID>` or belonging to a compose project whose directory is in the worktree, so every `docker run` in the plan must include `--label n1.ticket=<ID>` and compose files must live in the worktree; the plan's cleanup may otherwise stay simple. Never emit prune commands (`docker system|container|volume|image|network prune`), and never set or recommend `restart: always` (or `unless-stopped`) in any compose override or `docker run` flag the plan provides. The one exception to "compose files must live in the worktree" is the stack in `Dependency worktree:`: its start command runs from that directory with no `-p`, `--project-name`, `COMPOSE_PROJECT_NAME` or `container_name` override, so container names stay canonical and the service under test reaches it with no config change; N1 records its new containers and tears them down with the run's own. Its start command must not use `--force-recreate`, `--build`, `-V`, `--renew-anon-volumes` or `--remove-orphans`, and cleanup must never stop, down or remove that stack (no `docker compose down|stop|rm` from the dependency worktree); N1's recorded-container teardown removes only the containers this run started.
 
 ## Tool Budget
 
