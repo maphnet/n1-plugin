@@ -273,32 +273,47 @@ PL="$REPO_ROOT/agents/local-test-planner.md"
 grep -qF '**Dependency worktree:**' "$PL" && grep -qF '**Dependency start command:**' "$PL" && ok "W9: plan format names a dependency worktree" || no "W9" "missing"
 grep -qF 'COMPOSE_PROJECT_NAME' "$PL" && ok "W10: planner forbids project-name overrides" || no "W10" "missing"
 
-# ---- N1-658: orphan sweep (containers whose compose working_dir was deleted) ----
-mkdir -p "$T/live-wt/VEL-2" "$T/gone/.claude/worktrees"
+# ---- N1-658/N1-660: orphan sweep (deleted compose working_dir, only under an N1 worktree root) ----
+mkdir -p "$T/live-wt/VEL-2" "$T/gone/.claude/worktrees"   # still used by the CF block below
+OR=$(cd "$T" && pwd -P)/or                                  # physical path: git worktree list prints resolved paths
+MAIN="$OR/main"; ORCA="$OR/orca/main"                       # roots: $MAIN/.claude/worktrees and $ORCA (parent of a linked worktree)
+mkdir -p "$MAIN/.claude/worktrees" "$MAIN/.claude/escape" "$ORCA" "${ORCA}-evil" "$OR/otherdistro" "$OR/norepo"
+git init -q "$MAIN"
+git -C "$MAIN" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+git -C "$MAIN" worktree add -q -b live "$ORCA/LIVE" >/dev/null 2>&1
+PREV_PWD=$PWD; cd "$MAIN"
 NOMNT=""; for x in q r s t u v w x y z; do [ -e "/mnt/$x" ] || { NOMNT="/mnt/$x"; break; }; done
 cat > "$FAKE/psfmt" <<EOF
-aa01|assistant-postgres|exited|vel-1775|$T/gone/.claude/worktrees/VEL-1775
-bb02|api-run|running|vel-1776|$T/gone/VEL-1776
-cc03|live-db|exited|vel-2|$T/live-wt/VEL-2
+aa01|assistant-postgres|exited|vel-1775|$MAIN/.claude/worktrees/VEL-1775
+bb02|api-run|running|vel-1776|$ORCA/VEL-1776
+cc03|live-db|exited|vel-2|$ORCA/LIVE
 dd04|plain|exited||
 ee05|winpath|exited|p5|C:\\Dev\\x
 ff06|nomount|exited|p6|${NOMNT:-/mnt/q}/gone/VEL-6
-ab07|created-one|created|vel-7|$T/gone/VEL-7
-zz!!|bad-id|exited|p8|$T/gone/VEL-8
+ab07|created-one|created|vel-7|$ORCA/VEL-7
+zz!!|bad-id|exited|p8|$ORCA/VEL-8
+fa11|other-distro|exited|vel-50|$OR/otherdistro/VEL-50
+fb12|dotdot|exited|vel-51|$MAIN/.claude/worktrees/../escape/VEL-51
+fc13|sibling|exited|vel-52|${ORCA}-evil/VEL-52
 EOF
 : > "$FAKE/calls"; : > "$FAKE/removed"; : > "$FAKE/stopped"
 OUT=$(n1_containers_orphans)
 eq "OR0: listing without --rm removes nothing" "" "$(lines "$FAKE/removed")"
-has "OR0b: stopped orphan listed with its state" "$(printf 'exited\taa01\tassistant-postgres\tvel-1775\t%s' "$T/gone/.claude/worktrees/VEL-1775")" "$OUT"
+has "OR0b: stopped orphan listed with its state" "$(printf 'exited\taa01\tassistant-postgres\tvel-1775\t%s' "$MAIN/.claude/worktrees/VEL-1775")" "$OUT"
+eq "OR0c (N1-660): listing omits a deleted path outside every root" "0" "$(grep -c fa11 <<<"$OUT")"
 OUT=$(n1_containers_orphans --rm); RC=$?
-eq "OR1 (AC1): stopped and created orphans removed by id" "aa01 ab07" "$(lines "$FAKE/removed")"
+eq "OR1 (AC1): stopped and created orphans under a root removed by id" "aa01 ab07" "$(lines "$FAKE/removed")"
 has "OR2: removal recorded in output" "$(printf 'removed\taa01\tassistant-postgres\tvel-1775')" "$OUT"
-has "OR3 (AC2): running orphan reported with name and project" "$(printf 'running\tbb02\tapi-run\tvel-1776\t%s' "$T/gone/VEL-1776")" "$OUT"
+has "OR3 (AC2): running orphan under a linked-worktree parent reported" "$(printf 'running\tbb02\tapi-run\tvel-1776\t%s' "$ORCA/VEL-1776")" "$OUT"
 eq "OR3b (AC2): running orphan never stopped" "" "$(lines "$FAKE/stopped")"
 eq "OR4: live worktree, plain run, Windows path and bad id skipped" "0" "$(grep -cE 'cc03|dd04|ee05|bad-id' <<<"$OUT")"
 [ -n "$NOMNT" ] && eq "OR4b: path under an unmounted /mnt drive is not an orphan" "0" "$(grep -c ff06 <<<"$OUT")"
 eq "OR5 (AC5): no prune, no rm -v, no rm -f in the sweep" "0" "$(grep -cE 'prune|^rm .*-[vf]' "$FAKE/calls")"
 eq "OR6: sweep rc 0" "0" "$RC"
+eq "OR11 (N1-660 AC3): stopped container, absent working_dir outside every root -> not reported" "0" "$(grep -c fa11 <<<"$OUT")"
+eq "OR11b (N1-660 AC3): ... and never removed" "0" "$(grep -cxF fa11 "$FAKE/removed")"
+eq "OR12 (N1-660): '..' segment escaping a root -> skipped" "0" "$(grep -c fb12 <<<"$OUT")"
+eq "OR13 (N1-660): sibling prefix <root>-evil -> skipped" "0" "$(grep -c fc13 <<<"$OUT")"
 OUT=$(FAKE_RM_FAIL=aa01 n1_containers_orphans --rm)
 has "OR7: rm failure marked, sweep continues" "$(printf 'rm-failed\taa01')" "$OUT"
 OUT=$(DOCKER_HOST=tcp://10.0.0.1:2376 n1_containers_orphans --rm)
@@ -307,16 +322,20 @@ OUT=$(FAKE_CTX_HOST=ssh://user@remote n1_containers_orphans --rm)
 eq "OR8b: remote docker context -> nothing swept" "" "$OUT"
 OUT=$(FAKE_CTX_FAIL=1 n1_containers_orphans --rm)
 eq "OR8c: context endpoint unknown -> nothing swept" "" "$OUT"
-mkdir -p "$T/priv/sub"; printf 'ac09|locked|exited|p9|%s\n' "$T/priv/sub/VEL-9" > "$FAKE/psfmt"; chmod 000 "$T/priv/sub"
-OUT=$(n1_containers_orphans --rm); chmod 755 "$T/priv/sub"
+mkdir -p "$ORCA/priv/sub"; printf 'ac09|locked|exited|p9|%s\n' "$ORCA/priv/sub/VEL-9" > "$FAKE/psfmt"; chmod 000 "$ORCA/priv/sub"
+OUT=$(n1_containers_orphans --rm); chmod 755 "$ORCA/priv/sub"
 eq "OR8e: unsearchable parent -> not an orphan, not removed" "" "$OUT"
-printf 'ad10|noparent|exited|p10|%s\n' "$T/nonexistent-parent/VEL-10" > "$FAKE/psfmt"
+printf 'ad10|noparent|exited|p10|%s\n' "$ORCA/nonexistent-parent/VEL-10" > "$FAKE/psfmt"
 OUT=$(n1_containers_orphans --rm)
 eq "OR8f: missing parent (foreign namespace) -> not an orphan" "" "$OUT"
 OUT=$(FAKE_PS_FAIL=1 n1_containers_orphans --rm); RC=$?
 eq "OR9: docker ps failure -> empty, rc 0" "|0" "$OUT|$RC"
 OUT=$( (PATH="$T/empty"; n1_containers_orphans --rm; echo "rc=$?") 2>&1)
 eq "OR10: docker missing -> rc 0" "rc=0" "$OUT"
+printf 'aa01|assistant-postgres|exited|vel-1775|%s\n' "$MAIN/.claude/worktrees/VEL-1775" > "$FAKE/psfmt"; : > "$FAKE/removed"
+OUT=$(cd "$OR/norepo" && GIT_CEILING_DIRECTORIES="$OR" n1_containers_orphans --rm); RC=$?
+eq "OR14 (N1-660): outside a git repo -> no roots, nothing reported or removed, rc 0" "|0|" "$OUT|$RC|$(lines "$FAKE/removed")"
+cd "$PREV_PWD"
 
 # ---- N1-658: name-conflict owner lookup ----
 printf 'live-db|cc03|/live-db|exited|vel-2|%s\napi-run|bb02|/api-run|running|vel-1776|%s\n' "$T/live-wt/VEL-2" "$T/gone/VEL-1776" > "$FAKE/inspect"

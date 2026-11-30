@@ -45,7 +45,7 @@ Removes nothing (it runs a best-effort `git fetch` to compare against origin). E
 - `empty-dir - <path> -`: empty directory inside a worktree container (a directory holding only registered worktrees and empty directories) or under the N1 worktree root.
 - `stale-marker <ID> <overview> -`: overview with `## Finish` that still carries the awaiting-merge marker.
 - `remote-branch - <branch> <pr-url>`: head branch of a merged PR still on origin at the merged commit; ticket-keyed name, not checked out, not the head or base of an open PR, at most 20 per run.
-- `orphan-container - <container-id> <name> (project <project>, worktree <path>)`: stopped Docker container whose compose worktree directory no longer exists. A running one appears only as a `note` and is never removed.
+- `orphan-container - <container-id> <name> (project <project>, worktree <path>)`: stopped Docker container whose compose worktree directory under this repository's N1 worktree roots no longer exists. A running one appears only as a `note` and is never removed.
 - `note - - <text>`: a kind that could not be scanned; print the text in the summary.
 
 ## Step 3: Present Summary and Confirm
