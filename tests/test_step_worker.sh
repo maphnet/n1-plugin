@@ -115,6 +115,9 @@ printf '%s\n' 'class: lt-env-failure' 'stop_list: none' 'recommended: 1' 'questi
 eq "question: lt-env-failure ignores file recommended" none "$(line recommended "$(sw n1_sw_question lt)")"
 printf '%s\n' 'class: lt-fix-exhausted' 'stop_list: none' 'recommended: 1' 'question: q' 'option: a' 'option: b' > "$MEM/lt-question.md"
 eq "question: lt-fix-exhausted is 2 whatever the file says" 2 "$(line recommended "$(sw n1_sw_question lt)")"
+printf '%s\n' 'class: lt-name-conflict' 'stop_list: none' 'recommended: 1' 'question: q' 'option: a' 'option: b' > "$MEM/lt-question.md"
+Q=$(sw n1_sw_question lt); eq "question: lt-name-conflict accepted" lt-name-conflict "$(line class "$Q")"
+eq "question: lt-name-conflict never auto-recommends removal" none "$(line recommended "$Q")"
 printf '%s\n' 'class: lt-fix-exhausted' 'stop_list: none' 'recommended: 2' 'question: q' 'option: a' > "$MEM/lt-question.md"
 eq "question: lt-fix-exhausted with one option has none" none "$(line recommended "$(sw n1_sw_question lt)")"
 # SEC-2: question/option wording can raise the stop list, the worker field cannot lower it
@@ -192,7 +195,7 @@ has "$LW: stop path wins over question classes" $LW 'stop path wins over § Ques
 has "local-testing-worker: complete result carries outcome" $LW '^outcome: <the step end outcome>$'
 has "local-testing-worker: dispatch list" $LW '^- Dispatch only local-test-planner and developer;'
 has "local-testing-worker: runs the run procedure in Worker mode" $LW 'local-testing-run.md.*Worker mode'
-for c in lt-env-failure lt-fix-exhausted; do has "local-testing-worker: class $c" $LW "\`$c\`"; done
+for c in lt-env-failure lt-fix-exhausted lt-name-conflict; do has "local-testing-worker: class $c" $LW "\`$c\`"; done
 
 # 5. Dispatch procedure and ci wiring (AC1, AC3, AC4, AC5)
 D=skills/n1-start/procedures/step-worker-dispatch.md; CI=skills/n1-start/steps/ci.md

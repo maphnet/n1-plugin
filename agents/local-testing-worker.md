@@ -61,6 +61,7 @@ option: <option 2 text, verbatim>
 | Prompt in local-testing-run.md | class | recommended |
 |---|---|---|
 | 9c infrastructure or app startup failure | `lt-env-failure` | set by the orchestrator |
+| 9c container name conflict (`Failure class: name-conflict`) | `lt-name-conflict` | set by the orchestrator |
 | 9d fix loop exhausted or stalled (Autonomy gate and options) | `lt-fix-exhausted` | set by the orchestrator |
 
 `stop_list` names the category when a failing scenario or the fix touches security, architecture or a public API; otherwise `none`. The orchestrator also classifies the question and option text itself, so a `none` here never lowers a stop-list prompt. `recommended` is always written `none`; the orchestrator sets it.
