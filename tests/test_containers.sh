@@ -248,7 +248,7 @@ eq "DW2d: path with a single quote rejected" "no" "$R"
 add dw0; echo "dw0||$DEP/svc" >> "$FAKE/labels"            # dependency already running before this run
 n1_containers_dep_busy "$DEP" && R=yes || R=no
 eq "DW10: dependency stack already running -> busy (reuse)" "yes" "$R"
-n1_containers_snapshot T-DWA >/dev/null; n1_containers_snapshot T-DWB >/dev/null; n1_containers_snapshot T-DWC >/dev/null
+n1_containers_snapshot T-DWA >/dev/null; n1_containers_snapshot T-DWB >/dev/null; n1_containers_snapshot T-DWC >/dev/null; n1_containers_snapshot T-DWD >/dev/null
 add dw1; echo "dw1||$DEP/svc" >> "$FAKE/labels"            # dependency stack started by this run
 add dw2; echo "dw2|T-9|$DEP/svc" >> "$FAKE/labels"         # another ticket's labeled container in the dependency dir
 add dw3; echo "dw3||$T/foreign" >> "$FAKE/labels"          # compose project in an unrelated repository
@@ -262,8 +262,8 @@ OUT=$(n1_containers_track T-DWC local-testing "$T/foreign")
 has "DW7: unvalidated root rejected with a message" "dependency root rejected" "$OUT"
 eq "DW8: rejected root widens nothing" "" "$(cut -f1 "$N1_HOME/memory/T-DWC/containers.tsv")"
 : > "$FAKE/removed"
-OUT=$(n1_containers_track T-DWC local-testing "$T/dep-wt"); n1_containers_snapshot T-DWD >/dev/null
-eq "DW11: container already in another run's ledger is not claimed again" "" "$(cut -f1 "$N1_HOME/memory/T-DWC/containers.tsv")"
+OUT=$(n1_containers_track T-DWD local-testing "$T/dep-wt")   # T-DWD baseline predates dw1, which T-DWB already claimed
+eq "DW11: container already in another run's ledger is not claimed again" "" "$(cut -f1 "$N1_HOME/memory/T-DWD/containers.tsv")"
 n1_containers_teardown T-DWB >/dev/null
 eq "DW9: teardown removes the tracked dependency container only" "dw1" "$(lines "$FAKE/removed")"
 grep -q 'n1_containers_dep_root' "$LT" && ok "W6: run procedure validates the dependency worktree" || no "W6" "missing"
