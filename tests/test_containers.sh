@@ -241,7 +241,7 @@ n1_containers_dep_root "$T/foreign" >/dev/null && R=yes || R=no
 eq "DW2: worktree of another repo rejected" "no" "$R"
 n1_containers_dep_root "$T/wt-2" >/dev/null && R=yes || R=no
 eq "DW2b: non-git directory rejected" "no" "$R"
-(cd "$T" && n1_containers_dep_root "dep-wt") >/dev/null && R=yes || R=no   # resolves to a real worktree from here: only the absolute-path guard rejects it
+(cd "$ROOT" && n1_containers_dep_root "$(realpath --relative-to="$ROOT" "$T/dep-wt")") >/dev/null && R=yes || R=no   # resolves to a real worktree from here: only the absolute-path guard rejects it
 eq "DW2c: relative path rejected" "no" "$R"
 n1_containers_dep_root "$T/dep-wt/it's" >/dev/null && R=yes || R=no
 eq "DW2d: path with a single quote rejected" "no" "$R"
