@@ -25,11 +25,17 @@ echo "$*" >> "$FAKE/calls"
 last="${@: -1}"
 case "$1" in
   ps) [ -n "${FAKE_PS_FAIL:-}" ] && exit 1; [ -n "${FAKE_PS_TRUNC_FAIL:-}" ] && case "$*" in *--no-trunc*) exit 1;; esac
+      case "$*" in *--format*) cat "$FAKE/psfmt" 2>/dev/null; exit 0;; esac   # N1-658: id|name|state|project|working_dir rows
       if [ "${2:-}" = -q ]; then cat "$FAKE/running" 2>/dev/null; else cat "$FAKE/containers"; fi ;;
-  inspect) [ -n "${FAKE_INSPECT_FAIL:-}" ] && exit 1; case "$3" in
+  inspect) [ -n "${FAKE_INSPECT_FAIL:-}" ] && exit 1
+           if [ "${2:-}" = --type ]; then   # N1-658: inspect --type container -f <fmt> <name>; rows "<lookup>|<payload>" in $FAKE/inspect
+               o=$(grep "^$last|" "$FAKE/inspect" 2>/dev/null | cut -d'|' -f2-); [ -n "$o" ] || exit 1; echo "$o"; exit 0
+           fi
+           case "$3" in
              *Labels*) grep "^$last|" "$FAKE/labels" | cut -d'|' -f2- ;;
              *) echo "/name-$last" ;;
            esac ;;
+  context) [ -n "${FAKE_CTX_FAIL:-}" ] && exit 1; printf '%s\n' "${FAKE_CTX_HOST-unix:///var/run/docker.sock}" ;;
   update) [ "${FAKE_UPDATE_FAIL:-}" = "$last" ] && exit 1; echo "$last" >> "$FAKE/updated" ;;
   stop) echo "$2" >> "$FAKE/stopped" ;;
   rm) [ "${FAKE_RM_FAIL:-}" = "$last" ] && exit 1
@@ -41,6 +47,7 @@ EOF
 chmod +x "$FAKE/bin/docker"
 export PATH="$FAKE/bin:$PATH"
 export N1_HOME="$T/home"
+unset DOCKER_HOST   # N1-658: the orphan sweep skips remote daemons
 source "$REPO_ROOT/lib/containers.sh"
 
 add() { printf '%s\n' "$@" >> "$FAKE/containers"; }
@@ -209,9 +216,12 @@ case "$OUT" in *"n01 (c01)"*) no "LV12" "listed containers without timeout";; *)
 
 # ---- wiring (TQ-1): instruction text still calls the helpers ----
 grep -q 'containers.sh' "$REPO_ROOT/lib/preamble.sh" && ok "W1: preamble sources containers.sh" || no "W1" "missing"
-for f in n1_containers_snapshot n1_containers_track n1_containers_teardown; do
+for f in n1_containers_snapshot n1_containers_track n1_containers_teardown n1_containers_orphans n1_containers_conflict n1_containers_release; do
     grep -q "$f" "$REPO_ROOT/skills/n1-start/procedures/local-testing-run.md" && ok "W2: local-testing.md calls $f" || no "W2" "$f missing"
 done
+LT="$REPO_ROOT/skills/n1-start/procedures/local-testing-run.md"
+grep -q 'Recommended: `n1_containers_release`' "$LT" && no "W4" "name-conflict option still labelled Recommended" || ok "W4: stopped name-conflict option carries no Recommended label"
+grep -q '`paused`, `restarting` or any other state' "$LT" && ok "W5: paused/restarting routed to the active-container prompt" || no "W5" "missing"
 grep -q 'n1_containers_teardown' "$REPO_ROOT/skills/n1-finish/steps/06-cleanup.md" && ok "W3: finish backstop" || no "W3" "missing"
 
 # ---- N1-170: inherited GIT_DIR/GIT_WORK_TREE must not make a non-repo compose dir look owned ----
@@ -220,6 +230,73 @@ add ppp111; echo "ppp111||$T/empty" >> "$FAKE/labels"
 OUT=$(GIT_DIR="$ROOT/.git" GIT_WORK_TREE="$ROOT" n1_containers_track T-N170)
 has "T16: tracking ran and surfaced the unowned container" "ignored 1 new" "$OUT"
 eq "T16: GIT_DIR/GIT_WORK_TREE leak does not claim a non-repo compose dir" "no" "$(grep -q ppp111 "$N1_HOME/memory/T-N170/containers.tsv" && echo yes || echo no)"
+
+# ---- N1-658: orphan sweep (containers whose compose working_dir was deleted) ----
+mkdir -p "$T/live-wt/VEL-2" "$T/gone/.claude/worktrees"
+NOMNT=""; for x in q r s t u v w x y z; do [ -e "/mnt/$x" ] || { NOMNT="/mnt/$x"; break; }; done
+cat > "$FAKE/psfmt" <<EOF
+aa01|assistant-postgres|exited|vel-1775|$T/gone/.claude/worktrees/VEL-1775
+bb02|api-run|running|vel-1776|$T/gone/VEL-1776
+cc03|live-db|exited|vel-2|$T/live-wt/VEL-2
+dd04|plain|exited||
+ee05|winpath|exited|p5|C:\\Dev\\x
+ff06|nomount|exited|p6|${NOMNT:-/mnt/q}/gone/VEL-6
+ab07|created-one|created|vel-7|$T/gone/VEL-7
+zz!!|bad-id|exited|p8|$T/gone/VEL-8
+EOF
+: > "$FAKE/calls"; : > "$FAKE/removed"; : > "$FAKE/stopped"
+OUT=$(n1_containers_orphans)
+eq "OR0: listing without --rm removes nothing" "" "$(lines "$FAKE/removed")"
+has "OR0b: stopped orphan listed with its state" "$(printf 'exited\taa01\tassistant-postgres\tvel-1775\t%s' "$T/gone/.claude/worktrees/VEL-1775")" "$OUT"
+OUT=$(n1_containers_orphans --rm); RC=$?
+eq "OR1 (AC1): stopped and created orphans removed by id" "aa01 ab07" "$(lines "$FAKE/removed")"
+has "OR2: removal recorded in output" "$(printf 'removed\taa01\tassistant-postgres\tvel-1775')" "$OUT"
+has "OR3 (AC2): running orphan reported with name and project" "$(printf 'running\tbb02\tapi-run\tvel-1776\t%s' "$T/gone/VEL-1776")" "$OUT"
+eq "OR3b (AC2): running orphan never stopped" "" "$(lines "$FAKE/stopped")"
+eq "OR4: live worktree, plain run, Windows path and bad id skipped" "0" "$(grep -cE 'cc03|dd04|ee05|bad-id' <<<"$OUT")"
+[ -n "$NOMNT" ] && eq "OR4b: path under an unmounted /mnt drive is not an orphan" "0" "$(grep -c ff06 <<<"$OUT")"
+eq "OR5 (AC5): no prune, no rm -v, no rm -f in the sweep" "0" "$(grep -cE 'prune|^rm .*-[vf]' "$FAKE/calls")"
+eq "OR6: sweep rc 0" "0" "$RC"
+OUT=$(FAKE_RM_FAIL=aa01 n1_containers_orphans --rm)
+has "OR7: rm failure marked, sweep continues" "$(printf 'rm-failed\taa01')" "$OUT"
+OUT=$(DOCKER_HOST=tcp://10.0.0.1:2376 n1_containers_orphans --rm)
+eq "OR8: remote DOCKER_HOST -> nothing swept" "" "$OUT"
+OUT=$(FAKE_CTX_HOST=ssh://user@remote n1_containers_orphans --rm)
+eq "OR8b: remote docker context -> nothing swept" "" "$OUT"
+OUT=$(FAKE_CTX_FAIL=1 n1_containers_orphans --rm)
+eq "OR8c: context endpoint unknown -> nothing swept" "" "$OUT"
+mkdir -p "$T/priv/sub"; printf 'ac09|locked|exited|p9|%s\n' "$T/priv/sub/VEL-9" > "$FAKE/psfmt"; chmod 000 "$T/priv/sub"
+OUT=$(n1_containers_orphans --rm); chmod 755 "$T/priv/sub"
+eq "OR8e: unsearchable parent -> not an orphan, not removed" "" "$OUT"
+printf 'ad10|noparent|exited|p10|%s\n' "$T/nonexistent-parent/VEL-10" > "$FAKE/psfmt"
+OUT=$(n1_containers_orphans --rm)
+eq "OR8f: missing parent (foreign namespace) -> not an orphan" "" "$OUT"
+OUT=$(FAKE_PS_FAIL=1 n1_containers_orphans --rm); RC=$?
+eq "OR9: docker ps failure -> empty, rc 0" "|0" "$OUT|$RC"
+OUT=$( (PATH="$T/empty"; n1_containers_orphans --rm; echo "rc=$?") 2>&1)
+eq "OR10: docker missing -> rc 0" "rc=0" "$OUT"
+
+# ---- N1-658: name-conflict owner lookup ----
+printf 'live-db|cc03|/live-db|exited|vel-2|%s\napi-run|bb02|/api-run|running|vel-1776|%s\n' "$T/live-wt/VEL-2" "$T/gone/VEL-1776" > "$FAKE/inspect"
+eq "CF1: stopped conflict in a live worktree names ticket" "$(printf 'exited\tcc03\tlive-db\tvel-2\t%s\tyes\tVEL-2' "$T/live-wt/VEL-2")" "$(n1_containers_conflict live-db)"
+eq "CF2: running conflict from a deleted worktree" "$(printf 'running\tbb02\tapi-run\tvel-1776\t%s\tno\tVEL-1776' "$T/gone/VEL-1776")" "$(n1_containers_conflict api-run)"
+OUT=$(FAKE_CTX_HOST=ssh://user@remote n1_containers_conflict api-run | cut -f6)
+eq "CF2b: remote context -> conflict worktree-exists is unknown, not no" "-" "$OUT"
+OUT=$(n1_containers_conflict nope); RC=$?
+eq "CF3: unknown container -> empty, rc 0" "|0" "$OUT|$RC"
+eq "CF4: conflict lookup is read-only" "" "$(lines "$FAKE/stopped")"
+
+# ---- N1-658: user-confirmed release ----
+: > "$FAKE/calls"; : > "$FAKE/removed"; : > "$FAKE/stopped"
+OUT=$(n1_containers_release cc03); RC=$?
+eq "RL1: release stops then removes by id" "stop cc03|rm cc03" "$(paste -sd'|' "$FAKE/calls")"
+eq "RL2: release rc 0" "0" "$RC"
+has "RL3: release reports removal" "removed cc03" "$OUT"
+: > "$FAKE/calls"
+OUT=$(n1_containers_release -f); RC=$?
+eq "RL4: option-like id rejected without a docker call" "1|0" "$RC|$(wc -l < "$FAKE/calls" | tr -d ' ')"
+OUT=$(FAKE_RM_FAIL=cc03 n1_containers_release cc03); RC=$?
+eq "RL5: rm failure -> rc 1" "1" "$RC"
 
 [ "$FAIL" -eq 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
 exit $FAIL

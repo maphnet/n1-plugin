@@ -54,7 +54,7 @@ n1_sw_question() {
     [ -s "$F" ] || { echo "class:unknown"; return 1; }
     C=$(sed -nE "s/^class: ($S-[a-z-]+)\r?\$/\1/p" "$F" | head -1)
     case "$C" in
-        ci-escalate|ci-low-confidence|ci-not-branch-caused|ci-cap-exhausted|ci-pending-budget|lt-env-failure|lt-fix-exhausted) ;;
+        ci-escalate|ci-low-confidence|ci-not-branch-caused|ci-cap-exhausted|ci-pending-budget|lt-env-failure|lt-fix-exhausted|lt-name-conflict) ;;
         *) C=unknown;;
     esac
     L=$(sed -nE 's/^stop_list: (none|security|architecture|public-api)\r?$/\1/p' "$F" | head -1)

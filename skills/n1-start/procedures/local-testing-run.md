@@ -2,7 +2,7 @@
 
 Read from `steps/local-testing.md` once every gate passed (resolved mode is `live`). `QA_RUNNER_CMDS` comes from that step. Every exit below ends the step exactly once.
 
-**Worker mode (N1-645).** When `local-testing-worker` follows this file, it never calls `n1_step_end`. At each step end below it writes `<memory>/lt-result.md` instead and ends: `status: complete`, `reason: -`, `outcome: <the outcome argument>`, `metadata: <the metadata argument on one line; on PASS the content of .lt-metadata, then remove that file; empty when the call has none>`. The Abort exit (end `failed`, stop) writes `status: stopped` and `reason: local testing aborted by the user`. Every user prompt below (9c startup failure options, 9d options) and the 9d Autonomy gate become a question file (`agents/local-testing-worker.md` § Question) (except before any side effect: `agents/local-testing-worker.md` § Boundaries); continue with the option in the `answer:` the orchestrator sends back. `QA_RUNNER_CMDS` is `qa_runner_cmds` in `<memory>/lt-input.md`. Everything else (key decisions, counters, stall checks, cleanup) runs exactly as written.
+**Worker mode (N1-645).** When `local-testing-worker` follows this file, it never calls `n1_step_end`. At each step end below it writes `<memory>/lt-result.md` instead and ends: `status: complete`, `reason: -`, `outcome: <the outcome argument>`, `metadata: <the metadata argument on one line; on PASS the content of .lt-metadata, then remove that file; empty when the call has none>`. The Abort exit (end `failed`, stop) writes `status: stopped` and `reason: local testing aborted by the user`. Every user prompt below (9c startup failure and name-conflict options, 9d options) and the 9d Autonomy gate become a question file (`agents/local-testing-worker.md` § Question) (except before any side effect: `agents/local-testing-worker.md` § Boundaries); continue with the option in the `answer:` the orchestrator sends back. `QA_RUNNER_CMDS` is `qa_runner_cmds` in `<memory>/lt-input.md`. Everything else (key decisions, counters, stall checks, cleanup) runs exactly as written.
 
 #### 9a. ANALYSIS (local-test-planner)
 
@@ -36,7 +36,7 @@ Spawn the developer agent with:
 - The value of `n1_config_val '.localTesting.teardownCommand'` as `<TEARDOWN>` (may be empty).
 - Directive: "Execute the local test plan. Follow this sequence strictly:"
   - "0. Environment check: before anything else, verify the interpreter and test runner work in the worktree (e.g. `python -m pytest --version`, `npm test -- --help`, or the project's equivalent). If dependencies are missing and the project defines a setup command (`worktree.setup` in `$N1_HOME/config.json`, passed to you as `<SETUP>`), run it ONCE. If the environment still does not work, write a report with `Result: ENV_FAILURE` and the exact stderr, run cleanup, and STOP — do not attempt scenarios and do not try to repair the environment further."
-  - "1. Infrastructure setup: first run `source ~/.n1/preamble.sh && n1_containers_snapshot <ID>`, then run the start command from the plan (`<ID>` is the ticket ID, expanded by the orchestrator like the other paths in this directive), then immediately run `source ~/.n1/preamble.sh && n1_containers_track <ID>` (also after a failed start, so partial starts are recorded; it records new containers owned by this run, i.e. compose projects in the worktree or containers started with `--label n1.ticket=<ID>` (add that label to every plain `docker run`), and sets `--restart=no`; others are ignored). Run the track call again after any later start (app, e2e tests), and once more before teardown. Never start containers with `--restart always` or `unless-stopped`; if `docker compose config` shows `restart: always`, note it in the report (the track call neutralizes it). Poll readiness check with a 60s timeout. If infrastructure fails to start, report immediately with the error output, run cleanup (step 6), and STOP — do not attempt scenarios."
+  - "1. Infrastructure setup: first run `source ~/.n1/preamble.sh && n1_containers_orphans --rm` (removes, by id and without `-v`, stopped containers whose compose worktree directory was deleted; running ones are only listed; copy every printed line into the report's **Orphans:** line, or `none`), then `source ~/.n1/preamble.sh && n1_containers_snapshot <ID>`, then run the start command from the plan (`<ID>` is the ticket ID, expanded by the orchestrator like the other paths in this directive), then immediately run `source ~/.n1/preamble.sh && n1_containers_track <ID>` (also after a failed start, so partial starts are recorded; it records new containers owned by this run, i.e. compose projects in the worktree or containers started with `--label n1.ticket=<ID>` (add that label to every plain `docker run`), and sets `--restart=no`; others are ignored). Run the track call again after any later start (app, e2e tests), and once more before teardown. Never start containers with `--restart always` or `unless-stopped`; if `docker compose config` shows `restart: always`, note it in the report (the track call neutralizes it). Poll readiness check with a 60s timeout. If the start fails with `container name ... is already in use` (a fixed name held by another compose project), run `source ~/.n1/preamble.sh && n1_containers_conflict <that container name>`, write its output line as the report's **Conflict:** line, set `Failure class: name-conflict`, run cleanup (step 6), and STOP; never stop or remove that container yourself. If infrastructure fails to start for any other reason, report immediately with the error output, run cleanup (step 6), and STOP — do not attempt scenarios."
   - "2. App startup: start the app in background. Poll the readiness signal with a 30s timeout. If app fails to start, capture stderr/stdout, report FAIL, run cleanup, and STOP."
   - "3. Existing e2e tests: if the plan has an 'Existing E2E Tests' section with a run command (not 'N/A' or 'None'), run that command. Record the full output. If no existing e2e suite, skip this step."
   - "4. Ad-hoc scenario execution: execute each scenario from 'Automated Test Scenarios' SEQUENTIALLY (not parallel — some may depend on prior state). Record PASS/FAIL per scenario with actual output. Continue through ALL scenarios even if some fail. If the plan says 'no ad-hoc scenarios needed', skip this step."
@@ -55,6 +55,8 @@ Spawn the developer agent with:
 ### Infrastructure
 - **Status:** UP/DOWN (<details>)
 - **Containers:** <tracked container names and the teardown result printed by the helpers, or "none tracked">
+- **Orphans:** <lines printed by n1_containers_orphans (removed / rm-failed / running), or "none">
+- **Conflict:** <line printed by n1_containers_conflict; only when Failure class is name-conflict>
 
 ### Application
 - **Status:** Running/Failed (<details>)
@@ -78,11 +80,11 @@ Spawn the developer agent with:
 - App process: <status>
 
 ### Verdict: PASS / FAIL
-- **Failure class:** infra|code-bug|none
+- **Failure class:** infra|name-conflict|code-bug|none
 ```
 
 - Output-path directive: "Write your full Local Testing Report to `$N1_HOME/memory/<ID>/local-testing.md` yourself, as a full overwrite (never append). Return to the orchestrator ONLY this compact block:
-  `Verdict: PASS|FAIL` / `Failure class: infra|code-bug|none` / per-scenario one-liners (`<name>: PASS|FAIL — <detail>`) / cleanup status. Do NOT return the full report."
+  `Verdict: PASS|FAIL` / `Failure class: infra|name-conflict|code-bug|none` / `Conflict: <line>` (name-conflict only) / per-scenario one-liners (`<name>: PASS|FAIL — <detail>`) / cleanup status. Do NOT return the full report."
 
 > **WAIT:** Wait for the persona to return its result before proceeding. Do not continue until the developer agent has written its output.
 
@@ -167,7 +169,23 @@ After the agent returns:
 - Proceed to Step 10 (PR CREATION)
 
 **If verdict is FAIL:**
-- Proceed to fix loop (9d)
+- Check the name-conflict branch below first; a `Failure class: name-conflict` report never enters the fix loop (9d).
+- Otherwise proceed to fix loop (9d)
+
+**If `Failure class: name-conflict`:** a fixed container name is held by another compose project; not a code bug, no fix loop, and not the generic environment question below. Read the report's `**Conflict:**` line: tab-separated `<state> <id> <name> <project> <working_dir> <worktree exists: yes|no|-> <ticket>`; a `-` field is unknown, so write "unknown" for it in the prompt. Compose `PREAMBLE` as for the environment question below. **Headless:** under `N1_HEADLESS=1`, apply `procedures/autonomy-headless.md § Headless Guard` instead of prompting. Worker mode writes the question with class `lt-name-conflict`.
+- State is `exited`, `created` or `dead` (stopped): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`, worktree exists: `<yes|no|unknown>`) is stopped and blocks the start." Then: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
+  - "1 — Remove it and re-test (`n1_containers_release` in lib/containers.sh removes it by id without `-v`, so its named volumes stay)"
+  - "2 — Skip local testing, proceed to PR"
+  - "3 — Abort"
+- State is `running`, `paused`, `restarting` or any other state (active or unknown; never treated as stopped): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`) is `<state>` and blocks the start." Then: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
+  - "1 — Wait: type 'continue' once its owner has stopped it, then re-test"
+  - "2 — Stop and remove it, then re-test (named volumes kept; its owner recreates it with its start command)"
+  - "3 — Skip local testing, proceed to PR"
+  - "4 — Abort"
+- Remove, or Stop and remove: run `source ~/.n1/preamble.sh && n1_containers_release <id>`, key decision: "Local Testing: removed conflicting container <name> (<ticket>)", then re-run 9c from the beginning. A failed release → ask again with the same options.
+- Wait: wait for 'continue', then re-run 9c from the beginning.
+- Skip: run `n1_step_end "local-testing" 11 skipped '{"action_type":"skipped","skip_reason":"name_conflict"}'`, key decision: "Local Testing: skipped — container name conflict with <ticket>", proceed to Step 10.
+- Abort: run `n1_step_end "local-testing" 11 failed`, stop.
 
 **If infrastructure or app startup failed (not a code bug):**
 - Do NOT enter the fix loop — these are environment issues, not code bugs

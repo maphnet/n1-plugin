@@ -45,6 +45,7 @@ Removes nothing (it runs a best-effort `git fetch` to compare against origin). E
 - `empty-dir - <path> -`: empty directory inside a worktree container (a directory holding only registered worktrees and empty directories) or under the N1 worktree root.
 - `stale-marker <ID> <overview> -`: overview with `## Finish` that still carries the awaiting-merge marker.
 - `remote-branch - <branch> <pr-url>`: head branch of a merged PR still on origin at the merged commit; ticket-keyed name, not checked out, not the head or base of an open PR, at most 20 per run.
+- `orphan-container - <container-id> <name> (project <project>, worktree <path>)`: stopped Docker container whose compose worktree directory no longer exists. A running one appears only as a `note` and is never removed.
 - `note - - <text>`: a kind that could not be scanned; print the text in the summary.
 
 ## Step 3: Present Summary and Confirm
@@ -60,6 +61,7 @@ N1 Worktree Status:
     - <ID> (no-PR worktree: <path>, branch: <branch>)
     - empty directory: <full path>
     - <ID> (stale awaiting-merge marker)
+    - container <name> (<container-id>, deleted worktree <path>)
   Remote branches of merged PRs:
     - <branch> (<pr-url>)
   Abandoned (no activity for 7+ days):
@@ -125,11 +127,15 @@ Only the groups selected in Step 3. Process the worktree that contains the curre
    source ~/.n1/preamble.sh
    n1_pending_clear "<overview>" && echo marker:cleared || echo marker:failed
    ```
-6. **Remote branches** (interactive, only after "Delete the listed remote branches"): one call per branch; report each result and continue after a failure:
+6. **Orphan containers** (interactive only): one call per entry; never pass `-v` or `-f`, never prune. `docker rm` without `-f` refuses a container that started since the scan, so it stays:
+   ```bash
+   docker rm "<container-id>" >/dev/null && echo "container:removed <name>" || echo "container:kept <name>"
+   ```
+7. **Remote branches** (interactive, only after "Delete the listed remote branches"): one call per branch; report each result and continue after a failure:
    ```bash
    git push origin --delete "refs/heads/<branch>" && echo "remote:deleted <branch>" || echo "remote:failed <branch>"
    ```
-7. Final `git worktree prune`.
+8. Final `git worktree prune`.
 
 ## Step 5: Report
 
@@ -139,6 +145,7 @@ Cleanup complete.
   - <ID>: <tokens, e.g. worktree:removed, branch:deleted | worktree:kept (dirty), branch:kept (checked out in <path>)>
   - empty directory <path>: <removed | kept>
   - <ID> marker: <cleared | failed>
+  - container <name>: <removed | kept>
   - remote <branch>: <deleted | failed>
 
 Preserved: memory at $N1_HOME

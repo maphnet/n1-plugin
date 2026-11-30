@@ -8,6 +8,10 @@
 #   n1_containers_track    <ID> [origin]   run right AFTER it: records new containers, sets restart=no
 #   n1_containers_teardown <ID>            stop + remove exactly the recorded containers (never prune, never project-wide down)
 #   n1_containers_live     <ID>            recorded containers still running: "name (short-id)" per line, max 10 (N1-404)
+#   n1_containers_orphans  [--rm]          N1-658: containers whose compose working_dir was deleted; --rm removes the stopped ones
+#   n1_containers_conflict <name-or-id>    N1-658: owner of a container that blocked a start (read-only)
+#   n1_containers_release  <id>            N1-658: user-confirmed stop + rm of one container (no -v, no -f)
+# The N1-658 helpers never read or write the ledger, never prune, never pass -v or -f, and remove by id only.
 #
 # Every function except n1_containers_live returns 0 when Docker is missing/unreachable (the feature must never fail a run that does not use Docker);
 # n1_containers_live returns 1 then, so a caller can say "unknown" instead of "none".
@@ -116,4 +120,56 @@ n1_containers_live() {
         n=$((n + 1)); [ "$n" -ge 10 ] && break
     done < "$f"
     return 0
+}
+
+# N1-658: true only when <working_dir> is provably deleted on this host; any doubt -> false (never an orphan).
+_n1_ct_wd_missing() {
+    local wd="${1:-}"
+    case "${DOCKER_HOST:-}" in ""|unix://*) ;; *) return 1;; esac   # remote daemon: label paths belong to another machine
+    case "$(docker context inspect -f '{{.Endpoints.docker.Host}}' 2>/dev/null)" in unix://*) ;; *) return 1;; esac   # active context (also DOCKER_CONTEXT) must be a local socket; unknown -> skip
+    case "$wd" in /*) ;; *) return 1;; esac                           # empty (plain docker run) or C:\ / \\wsl$ forms
+    if [[ "$wd" =~ ^/mnt/([A-Za-z])(/|$) ]]; then                     # unmounted drive is not a deleted worktree
+        [ -n "$(ls -A "/mnt/${BASH_REMATCH[1]}" 2>/dev/null | head -1)" ] || return 1
+    fi
+    local p="${wd%/*}"
+    [ -d "${p:-/}" ] && [ -r "${p:-/}" ] && [ -x "${p:-/}" ] || return 1   # parent absent (foreign namespace) or unsearchable (EACCES): cannot prove deletion
+    [ ! -e "$wd" ]
+}
+
+n1_containers_orphans() { # [--rm] -> "<state|removed|rm-failed>\t<id>\t<name>\t<project>\t<working_dir>" per orphan
+    local rm="" out cid name st proj wd tag
+    [ "${1:-}" = --rm ] && rm=1
+    out=$(docker ps -a --no-trunc --format '{{.ID}}|{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null) || return 0
+    while IFS='|' read -r cid name st proj wd; do
+        [[ "$cid" =~ ^[0-9a-f]+$ ]] || continue
+        _n1_ct_wd_missing "$wd" || continue
+        tag="$st"
+        if [ -n "$rm" ]; then
+            case "$st" in
+                exited|created|dead) if docker rm "$cid" >/dev/null 2>&1; then tag=removed; else tag=rm-failed; fi ;;
+            esac   # running/paused/restarting: reported only, never touched
+        fi
+        printf '%s\t%s\t%s\t%s\t%s\n' "$tag" "$cid" "${name//[[:cntrl:]]/}" "${proj//[[:cntrl:]]/}" "${wd//[[:cntrl:]]/}" | sed 's/\t\t/\t-\t/'
+    done <<<"$out"
+    return 0
+}
+
+n1_containers_conflict() { # <name-or-id> -> "<state>\t<id>\t<name>\t<project>\t<working_dir>\t<yes|no|->\t<TICKET|->"
+    local l cid name st proj wd ex=- tk=""
+    l=$(docker inspect --type container -f '{{.Id}}|{{.Name}}|{{.State.Status}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "${1:-}" 2>/dev/null) || return 0
+    IFS='|' read -r cid name st proj wd <<<"$l"
+    if [ -n "$wd" ]; then
+        if _n1_ct_wd_missing "$wd"; then ex=no; elif [ -e "$wd" ]; then ex=yes; fi
+        tk=$(tr '/' '\n' <<<"$wd" | grep -E '^[A-Za-z][A-Za-z0-9]*-[0-9]+$' | tail -1 | tr '[:lower:]' '[:upper:]')
+    fi
+    name="${name#/}"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$st" "$cid" "${name//[[:cntrl:]]/}" "${proj:--}" "${wd:--}" "$ex" "${tk:--}"
+    return 0
+}
+
+n1_containers_release() { # <id>: only after the user chose remove/stop in the name-conflict question
+    case "${1:-}" in ""|-*|*[!A-Za-z0-9_.-]*) echo "containers: invalid id"; return 1;; esac
+    docker stop "$1" >/dev/null 2>&1   # no-op on a stopped container
+    if docker rm "$1" >/dev/null 2>&1; then echo "containers: removed $1"; return 0; fi
+    echo "containers: remove failed $1"; return 1
 }

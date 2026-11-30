@@ -1299,10 +1299,12 @@ n1_clean_ticket() {
 #   remote-branch - <branch> <pr-url>            merged same-repo PR head still on origin at the merged oid; not the
 #                                                default, develop, release/, hotfix/, spike/, queue/ or story/ branch; name carries
 #                                                a ticket id; not the head or base of an open PR; not checked out; max 20 per run
+#   orphan-container - <container-id> <name> (project <p>, worktree <path>)   N1-658: stopped container whose compose
+#                                                working_dir was deleted (n1_containers_orphans); running ones -> note
 #   note - - <text>                              a kind that could not be scanned
 # ponytail: empty dirs are searched only beside live linked worktrees; an Orca root with none left is not discovered.
 n1_clean_scan() {
-    local recs main def base p b id ov st mode keep d prs open heads held h o u e ok wts n=0
+    local recs main def base p b id ov st mode keep d prs open heads held h o u e ok wts n=0 cid nm pj w
     recs=$(_n1_wt_records); main=$(head -n1 <<<"$recs" | cut -f1); wts=$(cut -f1 <<<"$recs")
     [ -n "$main" ] || { printf 'note\t-\t-\tnot inside a git repository\n'; return 0; }
     IFS=$'\t' read -r def base <<<"$(_n1_nopr_base --fetch)"
@@ -1360,6 +1362,16 @@ n1_clean_scan() {
             n=$((n + 1)); printf 'remote-branch\t-\t%s\t%s\n' "$h" "$u"
         done <<<"$prs"
     else printf 'note\t-\t-\tremote branches not scanned (gh or origin unavailable)\n'; fi
+    declare -F n1_containers_orphans >/dev/null || . "${BASH_SOURCE[0]%/*}/containers.sh" 2>/dev/null
+    if declare -F n1_containers_orphans >/dev/null; then
+        while IFS=$'\t' read -r st cid nm pj w; do
+            [ -n "$cid" ] || continue
+            case "$st" in
+                exited|created|dead) printf 'orphan-container\t-\t%s\t%s (project %s, worktree %s)\n' "$cid" "$nm" "$pj" "$w" ;;
+                *) printf 'note\t-\t-\t%s container %s (project %s) from deleted worktree %s; not removed\n' "$st" "$nm" "$pj" "$w" ;;
+            esac
+        done < <(n1_containers_orphans)
+    fi
     return 0
 }
 
