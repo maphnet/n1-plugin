@@ -231,6 +231,36 @@ OUT=$(GIT_DIR="$ROOT/.git" GIT_WORK_TREE="$ROOT" n1_containers_track T-N170)
 has "T16: tracking ran and surfaced the unowned container" "ignored 1 new" "$OUT"
 eq "T16: GIT_DIR/GIT_WORK_TREE leak does not claim a non-repo compose dir" "no" "$(grep -q ppp111 "$N1_HOME/memory/T-N170/containers.tsv" && echo yes || echo no)"
 
+# ---- N1-659: dependency worktree roots ----
+git -C "$ROOT" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+git -C "$ROOT" worktree add -q "$T/dep-wt" >/dev/null 2>&1
+mkdir -p "$T/dep-wt/svc"; git init -q "$T/foreign"
+DEP=$(git -C "$T/dep-wt" rev-parse --show-toplevel)
+eq "DW1: worktree of this repo accepted, toplevel printed" "$DEP" "$(n1_containers_dep_root "$T/dep-wt/svc")"
+n1_containers_dep_root "$T/foreign" >/dev/null && R=yes || R=no
+eq "DW2: worktree of another repo rejected" "no" "$R"
+n1_containers_dep_root "$T/wt-2" >/dev/null && R=yes || R=no
+eq "DW2b: non-git directory rejected" "no" "$R"
+n1_containers_dep_root "dep-wt" >/dev/null && R=yes || R=no
+eq "DW2c: relative path rejected" "no" "$R"
+add dw0; echo "dw0||$DEP/svc" >> "$FAKE/labels"            # dependency already running before this run
+n1_containers_snapshot T-DWA >/dev/null; n1_containers_snapshot T-DWB >/dev/null; n1_containers_snapshot T-DWC >/dev/null
+add dw1; echo "dw1||$DEP/svc" >> "$FAKE/labels"            # dependency stack started by this run
+add dw2; echo "dw2|T-9|$DEP/svc" >> "$FAKE/labels"         # another ticket's labeled container in the dependency dir
+add dw3; echo "dw3||$T/foreign" >> "$FAKE/labels"          # compose project in an unrelated repository
+n1_containers_track T-DWA local-testing >/dev/null
+eq "DW3: without a dependency root the dependency container is ignored" "" "$(cut -f1 "$N1_HOME/memory/T-DWA/containers.tsv")"
+OUT=$(n1_containers_track T-DWB local-testing "$T/dep-wt")
+eq "DW4: dependency container tracked with a validated root" "dw1" "$(cut -f1 "$N1_HOME/memory/T-DWB/containers.tsv" | paste -sd' ')"
+has "DW5: other ticket's label and unrelated repo still ignored" "ignored 2 new" "$OUT"
+eq "DW6: container running before the snapshot not recorded" "no" "$(grep -q dw0 "$N1_HOME/memory/T-DWB/containers.tsv" && echo yes || echo no)"
+OUT=$(n1_containers_track T-DWC local-testing "$T/foreign")
+has "DW7: unvalidated root rejected with a message" "dependency root rejected" "$OUT"
+eq "DW8: rejected root widens nothing" "" "$(cut -f1 "$N1_HOME/memory/T-DWC/containers.tsv")"
+: > "$FAKE/removed"
+n1_containers_teardown T-DWB >/dev/null
+eq "DW9: teardown removes the tracked dependency container only" "dw1" "$(lines "$FAKE/removed")"
+
 # ---- N1-658: orphan sweep (containers whose compose working_dir was deleted) ----
 mkdir -p "$T/live-wt/VEL-2" "$T/gone/.claude/worktrees"
 NOMNT=""; for x in q r s t u v w x y z; do [ -e "/mnt/$x" ] || { NOMNT="/mnt/$x"; break; }; done
