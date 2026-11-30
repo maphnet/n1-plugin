@@ -241,9 +241,13 @@ n1_containers_dep_root "$T/foreign" >/dev/null && R=yes || R=no
 eq "DW2: worktree of another repo rejected" "no" "$R"
 n1_containers_dep_root "$T/wt-2" >/dev/null && R=yes || R=no
 eq "DW2b: non-git directory rejected" "no" "$R"
-n1_containers_dep_root "dep-wt" >/dev/null && R=yes || R=no
+(cd "$T" && n1_containers_dep_root "dep-wt") >/dev/null && R=yes || R=no   # resolves to a real worktree from here: only the absolute-path guard rejects it
 eq "DW2c: relative path rejected" "no" "$R"
+n1_containers_dep_root "$T/dep-wt/it's" >/dev/null && R=yes || R=no
+eq "DW2d: path with a single quote rejected" "no" "$R"
 add dw0; echo "dw0||$DEP/svc" >> "$FAKE/labels"            # dependency already running before this run
+n1_containers_dep_busy "$DEP" && R=yes || R=no
+eq "DW10: dependency stack already running -> busy (reuse)" "yes" "$R"
 n1_containers_snapshot T-DWA >/dev/null; n1_containers_snapshot T-DWB >/dev/null; n1_containers_snapshot T-DWC >/dev/null
 add dw1; echo "dw1||$DEP/svc" >> "$FAKE/labels"            # dependency stack started by this run
 add dw2; echo "dw2|T-9|$DEP/svc" >> "$FAKE/labels"         # another ticket's labeled container in the dependency dir
@@ -258,6 +262,8 @@ OUT=$(n1_containers_track T-DWC local-testing "$T/foreign")
 has "DW7: unvalidated root rejected with a message" "dependency root rejected" "$OUT"
 eq "DW8: rejected root widens nothing" "" "$(cut -f1 "$N1_HOME/memory/T-DWC/containers.tsv")"
 : > "$FAKE/removed"
+OUT=$(n1_containers_track T-DWC local-testing "$T/dep-wt"); n1_containers_snapshot T-DWD >/dev/null
+eq "DW11: container already in another run's ledger is not claimed again" "" "$(cut -f1 "$N1_HOME/memory/T-DWC/containers.tsv")"
 n1_containers_teardown T-DWB >/dev/null
 eq "DW9: teardown removes the tracked dependency container only" "dw1" "$(lines "$FAKE/removed")"
 grep -q 'n1_containers_dep_root' "$LT" && ok "W6: run procedure validates the dependency worktree" || no "W6" "missing"
@@ -333,6 +339,8 @@ OUT=$(n1_containers_release -f); RC=$?
 eq "RL4: option-like id rejected without a docker call" "1|0" "$RC|$(wc -l < "$FAKE/calls" | tr -d ' ')"
 OUT=$(FAKE_RM_FAIL=cc03 n1_containers_release cc03); RC=$?
 eq "RL5: rm failure -> rc 1" "1" "$RC"
+
+grep -qF 'never run `docker compose down|stop|rm` in `<DEP_ROOT>`' "$LT" && grep -qF 'no `docker compose down|stop|rm`' "$PL" && ok "W11: cleanup barred from tearing down the dependency stack" || no "W11" "missing"
 
 [ "$FAIL" -eq 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
 exit $FAIL

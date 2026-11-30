@@ -30,7 +30,7 @@ You will receive:
 - plan.md or brainstorm.md — design intent, scope
 - **localTesting.startCommand** (optional) — if provided, use this as the app start command instead of auto-detecting
 - **QA Runner commands** (optional) — if provided, these are the test commands the QA step already executed. Do not duplicate them as ad-hoc scenarios — design scenarios that complement them (e.g. infrastructure checks, curl endpoints, CLI flows not exercised by QA)
-- **Dependency worktree** (optional) — an absolute path of another worktree of this repository that supplies a dependency service (for example an ingestor from another ticket's worktree). Take it only when a path is written in ticket.md, plan.md/brainstorm.md or the orchestrator prompt; copy it exactly. Never search for, guess or create a worktree. If none is named, write `none`.
+- **Dependency worktree** (optional) — an absolute path of another worktree of this repository that supplies a dependency service (for example an ingestor from another ticket's worktree). Take it only when a path is written in ticket.md, plan.md/brainstorm.md or the orchestrator prompt; copy it exactly, and only when it matches `^/[A-Za-z0-9._/@+-]+$`; otherwise write `none`. Never search for, guess or create a worktree. If none is named, write `none`.
 
 ## Process
 
@@ -92,7 +92,7 @@ You will receive:
 - <cleanup commands>
 ```
 
-Cleanup rules: N1 records and force-stops only containers carrying `--label n1.ticket=<ID>` or belonging to a compose project whose directory is in the worktree, so every `docker run` in the plan must include `--label n1.ticket=<ID>` and compose files must live in the worktree; the plan's cleanup may otherwise stay simple. Never emit prune commands (`docker system|container|volume|image|network prune`), and never set or recommend `restart: always` (or `unless-stopped`) in any compose override or `docker run` flag the plan provides. The one exception to "compose files must live in the worktree" is the stack in `Dependency worktree:`: its start command runs from that directory with no `-p`, `--project-name`, `COMPOSE_PROJECT_NAME` or `container_name` override, so container names stay canonical and the service under test reaches it with no config change; N1 records its new containers and tears them down with the run's own.
+Cleanup rules: N1 records and force-stops only containers carrying `--label n1.ticket=<ID>` or belonging to a compose project whose directory is in the worktree, so every `docker run` in the plan must include `--label n1.ticket=<ID>` and compose files must live in the worktree; the plan's cleanup may otherwise stay simple. Never emit prune commands (`docker system|container|volume|image|network prune`), and never set or recommend `restart: always` (or `unless-stopped`) in any compose override or `docker run` flag the plan provides. The one exception to "compose files must live in the worktree" is the stack in `Dependency worktree:`: its start command runs from that directory with no `-p`, `--project-name`, `COMPOSE_PROJECT_NAME` or `container_name` override, so container names stay canonical and the service under test reaches it with no config change; N1 records its new containers and tears them down with the run's own. Its start command must not use `--force-recreate`, `--build`, `-V`, `--renew-anon-volumes` or `--remove-orphans`, and cleanup must never stop, down or remove that stack (no `docker compose down|stop|rm` from the dependency worktree); N1's recorded-container teardown removes only the containers this run started.
 
 ## Tool Budget
 
