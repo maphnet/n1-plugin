@@ -10,7 +10,9 @@
 #   n1_containers_dep_busy <dep-root>      N1-659: rc 0 when containers already belong to that root (reuse it: no start, no root passed to track)
 #   n1_containers_teardown <ID>            stop + remove exactly the recorded containers (never prune, never project-wide down)
 #   n1_containers_live     <ID>            recorded containers still running: "name (short-id)" per line, max 10 (N1-404)
-#   n1_containers_orphans  [--rm]          N1-658: containers whose compose working_dir was deleted; --rm removes the stopped ones
+#   n1_containers_orphans  [--rm]          N1-658: containers whose compose working_dir was deleted; --rm removes the stopped ones.
+#                                          N1-660: only working_dirs under an N1 worktree root of the current repo (<main>/<worktree_root>
+#                                          or the parent of a linked worktree); no git repo -> nothing (a shared socket may serve other distros)
 #   n1_containers_conflict <name-or-id>    N1-658: owner of a container that blocked a start (read-only)
 #   n1_containers_release  <id>            N1-658: user-confirmed stop + rm of one container (no -v, no -f)
 # The N1-658 helpers never read or write the ledger, never prune, never pass -v or -f, and remove by id only.
@@ -172,12 +174,41 @@ _n1_ct_wd_missing() {
     [ ! -e "$wd" ]
 }
 
+# N1-660: N1 worktree roots of the current repository, one per line: <main>/<worktree_root> plus the parent of every linked
+# worktree (Orca's external layout). Not a git repo or git fails -> nothing. ponytail: a linked worktree placed directly in a
+# broad dir (e.g. $HOME) makes that dir a root; accepted, _n1_ct_wd_missing still has to prove deletion.
+_n1_ct_roots() {
+    local main="" p wr
+    wr=$(n1_worktree_root 2>/dev/null) || wr=""
+    while IFS= read -r p; do
+        case "$p" in "worktree "?*) p="${p#worktree }";; *) continue;; esac
+        if [ -z "$main" ]; then main="$p"; printf '%s\n' "$main/${wr:-.claude/worktrees}"
+        else printf '%s\n' "${p%/*}"; fi
+    done < <(env -u GIT_DIR -u GIT_WORK_TREE git worktree list --porcelain 2>/dev/null)
+    return 0
+}
+
+# N1-660: true only when <wd> is absolute, has no "." or ".." segment, and starts with "<root>/" for a root in <roots>
+# (newline-separated). "/" or empty roots never match; the "/" boundary keeps "<root>-evil" out.
+_n1_ct_under_roots() {
+    local wd="${1:-}" r
+    case "$wd" in /*) ;; *) return 1;; esac
+    case "$wd/" in */./*|*/../*) return 1;; esac
+    while IFS= read -r r; do
+        r="${r%/}"; [ -n "$r" ] || continue
+        case "$wd" in "$r"/?*) return 0;; esac
+    done <<<"${2:-}"
+    return 1
+}
+
 n1_containers_orphans() { # [--rm] -> "<state|removed|rm-failed>\t<id>\t<name>\t<project>\t<working_dir>" per orphan
-    local rm="" out cid name st proj wd tag
+    local rm="" out cid name st proj wd tag roots
     [ "${1:-}" = --rm ] && rm=1
+    roots=$(_n1_ct_roots); [ -n "$roots" ] || return 0   # N1-660: no N1 worktree root known -> report nothing (fail closed)
     out=$(docker ps -a --no-trunc --format '{{.ID}}|{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null) || return 0
     while IFS='|' read -r cid name st proj wd; do
         [[ "$cid" =~ ^[0-9a-f]+$ ]] || continue
+        _n1_ct_under_roots "$wd" "$roots" || continue   # N1-660: outside every N1 root (e.g. another distro on a shared socket)
         _n1_ct_wd_missing "$wd" || continue
         tag="$st"
         if [ -n "$rm" ]; then
