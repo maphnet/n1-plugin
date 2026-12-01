@@ -22,6 +22,18 @@ case "$run" in */active-run.json) exit 0 ;; esac
 id=$(jq -r '.ticketId // empty' "$run" 2>/dev/null)
 case "$id" in ""|*[!A-Za-z0-9_-]*) exit 0 ;; esac
 step=$(n1_read_frontmatter "$(n1_home)/memory/$id/overview.md" step)
+# N1-664: mirror the first question for the starting session's n1_run_watch, in the shape of the
+# queue's .question-<ticket>.json. Queue children and headless runs exited above. Fail-open.
+qdir="$(n1_home)/memory/$id"
+[ -d "$qdir" ] && jq -c --arg t "$id" --arg s "${step:-}" '.tool_input.questions[0] | select(.question)
+    | def bare: sub(" ?\\(Recommended\\)$"; "");
+    {ticket: $t, step: $s, question,
+     options: [.options[]?.label | bare],
+     recommended: ([.options[]?.label | select(endswith("(Recommended)")) | bare][0] // ""),
+     alternatives: ([.options[]? | {key: (.label | bare), value: (.description // "")}] | from_entries)}' \
+    <<<"$INPUT" > "$qdir/.question.json.$$" 2>/dev/null && [ -s "$qdir/.question.json.$$" ] \
+    && mv -f "$qdir/.question.json.$$" "$qdir/question.json" 2>/dev/null
+rm -f "$qdir/.question.json.$$" 2>/dev/null
 if [ -n "${ORCA_CLI_COMMAND:-}" ]; then
     cwd=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || cwd=""
     ( cd "${cwd:-.}" 2>/dev/null && n1_orca_sync "waiting: ${step:-answer}" --unread ) >/dev/null 2>&1 &
