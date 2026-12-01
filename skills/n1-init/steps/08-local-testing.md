@@ -128,11 +128,13 @@ Optional: enter a teardown command for cleanup (e.g., docker compose down -v):
 
 ### On reconfiguration (n1-init re-run):
 
-If `localTesting` already exists in the current config, show current state and offer:
+If `localTesting` already exists in the current config, show current state and offer the menu below. Show option 6 only when `n1_compose_file "$(git rev-parse --show-toplevel)"` prints a path (a root `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`); without one, omit option 6, and when the user asked for Auto live, say: "Auto live needs a compose file in the project root." Label option 6 "Turn Auto live off" when `autoLive` is `true` and `mode` is absent; otherwise label it "Turn Auto live on". An explicit mode overrides Auto live; turning Auto live on removes `mode`.
+
+No recommendation. The options are equivalent given the available evidence; select based on team preference.
 ```
 Current local testing configuration:
   Enabled: <true/false>
-  Mode: <current mode, "test (legacy: no live verification)" for "test", or "(not set -- will infer from autoLive + compose file, then startCommand, else none)">
+  Mode: <current mode (live or smoke), or "(not set -- will infer from autoLive + compose file, then startCommand, else none)">
   Auto live: <current autoLive or "false">
   Start command: <current value or "(not set)">
   Teardown command: <current value or "(not set)">
@@ -143,11 +145,24 @@ Current local testing configuration:
 3 — Disable
 4 — Change mode
 5 — Reconfigure start/teardown commands
+6 — Turn Auto live on
 ```
+(With Auto live already on and no `mode`, the last line reads `6 — Turn Auto live off`.)
+
 - **1** → leave unchanged.
 - **2** → set `enabled: true`, `maxFixAttempts: 3`. If `mode` is absent and `autoLive` is not `true`, run the Auto live question and then the mode selection prompt from the fresh-setup flow. Then run the Startup Detection flow above.
 - **3** → set `enabled: false`. Remove `maxFixAttempts`, `startCommand`, `teardownCommand`, `mode`, and `autoLive` keys.
 - **4** → run the mode selection prompt from the fresh-setup flow. Live/Smoke: set `localTesting.mode`; None: delete `localTesting.mode`, `startCommand` and `teardownCommand` and set `localTesting.autoLive: false`. If switching to/from `"smoke"`, adjust related keys accordingly.
 - **5** → run the Startup Detection flow above (regardless of enabled state).
+- **6 (Turn Auto live on)** → set `enabled: true`, `autoLive: true`, keep `maxFixAttempts` (3 when absent), delete `mode`; leave `startCommand` and `teardownCommand` as they are. `n1_resolve_local_testing_mode` then returns `live` because the root compose file exists. **6 (Turn Auto live off)** → set `autoLive: false` only (no other key changes; the resolver falls back to `startCommand`, else none). Apply with the block below:
+
+```bash
+source ~/.n1/preamble.sh
+CFG="$N1_HOME/config.json"
+AUTO_LIVE_ON='.localTesting |= (del(.mode) + {enabled: true, autoLive: true, maxFixAttempts: (.maxFixAttempts // 3)})'
+AUTO_LIVE_OFF='.localTesting.autoLive = false'
+F="$AUTO_LIVE_ON"   # use "$AUTO_LIVE_OFF" for Turn Auto live off
+jq "$F" "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+```
 
 If `localTesting` is absent from the current config, run the fresh-setup flow above.

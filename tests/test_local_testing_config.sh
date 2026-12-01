@@ -203,4 +203,52 @@ assert_eq "W15 (SEC-1): offer decisions record only the kind" "0" "$(grep -cE 'o
 assert_eq "W16 (SEC-1): step passes an edited command via a quoted heredoc" "1" "$(grep -cF "offer_write start-stdin <<'N1CMD'" "$LT")"
 assert_eq "W17 (CR-3): n1-init None also removes startCommand" "1" "$(grep -cF 'None: delete `localTesting.mode`, `startCommand` and `teardownCommand` and set `localTesting.autoLive: false`' "$I08")"
 
+# ---- n1-init reconfigure: Auto live option (N1-560) ----
+assert_eq "W18 (N1-560 AC3): reconfigure menu offers Turn Auto live on" "1" "$(grep -cF '6 — Turn Auto live on' "$I08")"
+assert_eq "W19 (N1-560): reconfigure menu offers Turn Auto live off" "1" "$(grep -cF '6 — Turn Auto live off' "$I08")"
+assert_eq "W20 (N1-560): menu notes that an explicit mode overrides Auto live" "1" "$(grep -cF 'An explicit mode overrides Auto live; turning Auto live on removes `mode`.' "$I08")"
+assert_eq "W21 (N1-560): stale legacy test-mode display text removed" "0" "$(grep -cF 'test (legacy' "$I08")"
+assert_eq "W22 (N1-560): option 6 gated on a root compose file" "1" "$(grep -cF 'Show option 6 only when `n1_compose_file "$(git rev-parse --show-toplevel)"` prints a path' "$I08")"
+assert_eq "W23 (N1-560): reconfigure menu carries the verbatim no-recommendation sentence" "1" "$(grep -cF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$I08")"
+
+AUTO_LIVE_ON=""; AUTO_LIVE_OFF=""
+eval "$(grep -m1 '^AUTO_LIVE_ON=' "$I08" || true)"
+eval "$(grep -m1 '^AUTO_LIVE_OFF=' "$I08" || true)"
+assert_eq "A0 (N1-560): step 08 defines both Auto live jq filters" "yes" "$([ -n "$AUTO_LIVE_ON" ] && [ -n "$AUTO_LIVE_OFF" ] && echo yes || echo no)"
+cfgjq() { jq "$1" "$N1_HOME/config.json" > "$T/cfg.tmp" && mv "$T/cfg.tmp" "$N1_HOME/config.json"; }
+touch "$REPO/compose.yml"
+cfg '{"localTesting":{"enabled":true,"mode":"smoke","maxFixAttempts":2,"startCommand":"make up"}}'
+assert_eq "A1 (N1-560): explicit smoke before Auto live on" "smoke" "$(mode)"
+cfgjq "${AUTO_LIVE_ON:-.}"
+assert_eq "A2 (N1-560 AC3): Auto live on over explicit mode + root compose -> live" "live" "$(mode)"
+assert_eq "A3 (N1-560): Auto live on removes mode and sets autoLive" "|true" "$(n1_config_val '.localTesting.mode')|$(n1_config_val '.localTesting.autoLive')"
+assert_eq "A4 (N1-560): Auto live on keeps enabled, maxFixAttempts and startCommand" "true|2|make up" \
+  "$(n1_config_val '.localTesting.enabled')|$(n1_config_val '.localTesting.maxFixAttempts')|$(n1_config_val '.localTesting.startCommand')"
+cfg '{"localTesting":{"enabled":false}}'
+cfgjq "${AUTO_LIVE_ON:-.}"
+assert_eq "A5 (N1-560): Auto live on from disabled enables with maxFixAttempts 3" "true|3|live" \
+  "$(n1_config_val '.localTesting.enabled')|$(n1_config_val '.localTesting.maxFixAttempts')|$(mode)"
+cfg '{"localTesting":{"enabled":true,"autoLive":true,"maxFixAttempts":3}}'
+cfgjq "${AUTO_LIVE_OFF:-.}"
+assert_eq "A6 (N1-560): Auto live off writes autoLive false -> none" "false|none" "$(n1_config_val '.localTesting.autoLive')|$(mode)"
+cfg '{"localTesting":{"enabled":true,"mode":"smoke"}}'
+cfgjq "${AUTO_LIVE_OFF:-.}"
+assert_eq "A7 (N1-560): Auto live off never touches an explicit mode" "smoke" "$(n1_config_val '.localTesting.mode')"
+rm -f "$REPO/compose.yml"
+
+# ---- n1-init step 01: free-form setting arguments (N1-560) ----
+I01="$R/skills/n1-init/steps/01-prerequisites.md"
+assert_eq "R1 (N1-560 AC1): non-reconfigure arguments go to Setting Arguments" "1" "$(grep -cF 'run the **Setting Arguments** routing below and do not print the status summary' "$I01")"
+assert_eq "R2 (N1-560 AC1): autoLive / auto live route to local testing" "1" "$(grep -cF '| Local testing | `localTesting`, `autoLive`, auto live,' "$I01")"
+assert_eq "R3 (N1-560): fullAuto routes to Autonomy" "1" "$(grep -cF '| Autonomy | `autonomy`, `fullAuto`, full auto |' "$I01")"
+assert_eq "R4 (N1-560): prMode routes to PR mode" "1" "$(grep -cF '| PR mode and branches | `git`, `prMode`,' "$I01")"
+assert_eq "R5 (N1-560 AC2): no-match reply lists the settings" "1" "$(grep -cF 'No n1-init setting matches `<arguments>`. Settings n1-init can change:' "$I01")"
+assert_eq "R6 (N1-560 AC2): never deny a real key" "1" "$(grep -cF 'Never say that a real config key is not an n1-init option' "$I01")"
+assert_eq "R7 (N1-560): status footer names the per-setting form" "1" "$(grep -cF 'To change one setting, run: /n1-init <setting> (for example /n1-init autoLive)' "$I01")"
+assert_eq "R8: reconfigure literal kept" "1" "$(grep -cF '(e.g., `/n1-init reconfigure`)' "$I01")"
+R_ROUTE=$(ln_of "$I01" 'run the **Setting Arguments** routing below'); R_STATUS=$(ln_of "$I01" 'N1 is configured for this project.')
+assert_eq "R9 (N1-560 AC1): routing branch precedes the status print" "yes" \
+  "$([ -n "$R_ROUTE" ] && [ -n "$R_STATUS" ] && [ "$R_ROUTE" -lt "$R_STATUS" ] && echo yes || echo no)"
+assert_eq "R10: Setting Arguments section exists once" "1" "$(grep -cxF '### Setting Arguments' "$I01")"
+
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]

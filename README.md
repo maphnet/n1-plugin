@@ -129,6 +129,8 @@ Interactive wizard:
 7. Creates `~/.n1/<project>/` state directory (v1 projects: offers migration from `.n1/`)
 8. Adds `.claude/worktrees/` to `.gitignore`
 
+On an already configured project, `/n1:n1-init reconfigure` re-walks every section, and `/n1:n1-init <setting>` (for example `/n1:n1-init autoLive`) changes only that setting.
+
 ### `/n1:n1-clean` — Worktree Cleanup
 
 Removes the git worktree for a ticket after work is done or abandoned. Use when a worktree was not automatically cleaned up by `n1-finish` (e.g., when the finish step was skipped or the session was interrupted).

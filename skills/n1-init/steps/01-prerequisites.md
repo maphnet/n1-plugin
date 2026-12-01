@@ -23,9 +23,10 @@ Check for N1 configuration in priority order:
      fi
      ```
      Then load the config and check for missing top-level keys against the **Expected Config Keys** list in the dispatcher SKILL.md. Then branch:
-     - **If no missing keys:** Check whether the user's invocation includes the word "reconfigure" (e.g., `/n1-init reconfigure`).
+     - **If no missing keys:** Check whether the user's invocation includes the word "reconfigure" (e.g., `/n1-init reconfigure`) or other arguments (free text after the command name; intent text only, never put it into a bash command).
        - **If "reconfigure" is present:** Continue to **Analyze Repository**, then walk all config sections using their "On reconfiguration" sub-flows.
-       - **Otherwise:** Run the **Post-Deploy Verification Gap Check** and then the **Operation Gap Check** below before printing status. Then print the status summary and **STOP** — do not ask any questions:
+       - **If other arguments are present:** run the **Setting Arguments** routing below and do not print the status summary.
+       - **If there are no arguments:** Run the **Post-Deploy Verification Gap Check** and then the **Operation Gap Check** below before printing status. Then print the status summary and **STOP** — do not ask any questions:
 
          ```
          N1 is configured for this project.
@@ -36,6 +37,7 @@ Check for N1 configuration in priority order:
            Local testing: <localTesting.enabled> (<n1_resolve_local_testing_mode output: live, smoke or none>)
 
          To reconfigure, run: /n1-init reconfigure
+         To change one setting, run: /n1-init <setting> (for example /n1-init autoLive)
          ```
          **STOP.**
      - **If missing keys found:** Tell the user: "N1 is already configured for this project (state at `$N1_HOME`). Current config:" then show the config. Then show:
@@ -52,6 +54,7 @@ Check for N1 configuration in priority order:
        - **If 1 (Add missing sections):** Run the **Targeted Upgrade** flow below.
        - **If 2 (Full reconfigure):** Continue to **Analyze Repository**, then walk all config sections using their "On reconfiguration" sub-flows (which now handle absent blocks via the implicit-else fix).
        - **If 3 (Skip):** **STOP.**
+       - Arguments passed with `/n1-init` are not used in this branch.
 
 2. **Old-format config (migration candidate):** Check if `.n1/n1.config.json` exists on disk.
    - **If exists:** Proceed to **Migration Flow** below.
@@ -66,6 +69,30 @@ The canonical set of top-level config keys. Used by the completeness check to de
 worktree, tracker, git, ticketTagging, observability,
 localTesting, finishWork, release, analysisCache, autonomy, models
 ```
+
+### Setting Arguments
+
+Used when the config has no missing keys and `/n1-init` received arguments other than "reconfigure" (for example `/n1-init enable autoLive` or `/n1-init auto live`). Match the arguments case-insensitively against the keywords below as whole words or exact key names. The words "enable", "disable", "on", "off", "turn" and "set" are not keywords; they only state the user's intent inside the matched flow.
+
+| Setting | Keywords | Flow to run |
+|---|---|---|
+| Local testing | `localTesting`, `autoLive`, auto live, local testing, `startCommand`, `teardownCommand`, smoke | **Local Testing Configuration** "On reconfiguration" (the menu includes the Auto live option) |
+| PR mode and branches | `git`, `prMode`, pr mode, `defaultBranch`, `branchPattern` | **Git Configuration** and **PR Mode Configuration** "On reconfiguration" |
+| Tracker | `tracker`, jira, youtrack, knowledge base | **Tracker Setup** (whole step; it has no reconfigure variant), then **Knowledge Base Configuration** "On reconfiguration" only when the arguments mention knowledge base |
+| Assign to creator | `assignToCreator` | **Assign to Creator Configuration** "On reconfiguration" |
+| Ticket tagging | `ticketTagging`, tagging | **Ticket Tagging Configuration** "On reconfiguration" |
+| Observability | `observability`, logs, sentry | **Observability Configuration** "On reconfiguration" |
+| Finish work | `finishWork`, `mergeOnFinish`, `postDeployVerification`, finish, merge | **Finish Work Configuration** "On reconfiguration" |
+| Delivery | `delivery`, ssh deploy | **Delivery (SSH deploy)** "On reconfiguration" |
+| Release | `release` | **Release Configuration** "On reconfiguration" |
+| Autonomy | `autonomy`, `fullAuto`, full auto | **Autonomy Configuration** "On reconfiguration" |
+| Analysis cache | `analysisCache`, analysis cache | **Analysis Cache Configuration** "On reconfiguration" |
+| Rules | `rules` | **Rules Configuration** "On reconfiguration" |
+| Agent models | `models`, model | **Agent Model Configuration** "On reconfiguration" |
+| Related projects | `relatedProjects`, related projects | **Related Projects Configuration** (whole step; it has no reconfigure variant) |
+
+- **One or more matches:** run only the matched flows, in table order, then merge the changed keys into the existing `config.json` (preserve every other key) and show the changed settings. Do not run Analyze Repository or the other sections.
+- **No match:** reply "No n1-init setting matches `<arguments>`. Settings n1-init can change:" followed by the Setting column with its key names (one line per row of the table), then **STOP** without writing config. Never say that a real config key is not an n1-init option, and never map a key to a different section than the table names (`fullAuto` is Autonomy, not Finish work).
 
 ### Targeted Upgrade
 
