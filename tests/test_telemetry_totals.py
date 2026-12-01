@@ -30,7 +30,10 @@ class RunTotalsTest(unittest.TestCase):
             parent.write_text(''.join(json.dumps(row)+'\n' for row in records))
             opening = dict(layer='envelope', host='claude-code', session_id='root',
                            session_transcript_path=str(parent))
-            (base / 'raw/steps/run.jsonl').write_text(json.dumps(opening)+'\n')
+            step = dict(layer='step', step='analysis', step_number=1)
+            (base / 'raw/steps/run.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in (
+                opening, dict(step, started_at='2026-01-01T00:00:00Z'),
+                dict(step, completed_at='2026-01-01T00:00:10Z', outcome='pass'))))
             events = [dict(event='stop', agent_id='a', agent_type='n1:developer', transcript_path=str(child))]
             (base / 'raw/agents/run.jsonl').write_text(json.dumps(events[0])+'\n')
             def merge():

@@ -440,6 +440,9 @@ def main() -> int:
     envelope = {**envelope_close, **envelope_open}
     host = envelope.get("host") or "unknown"
     steps = repair_windows(pair_steps(step_events), envelope.get("started_at"), envelope.get("completed_at"))
+    if not steps:
+        print(f"telemetry-merge: {args.run_id} has no steps, no run record written", file=sys.stderr)
+        return 0
     agents_raw = pair_agents(_read_jsonl(agents_file))
 
     agents = []

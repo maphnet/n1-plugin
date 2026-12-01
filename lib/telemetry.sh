@@ -16,6 +16,27 @@ n1_run_begin() {
         [ -n "$transcript" ] || transcript=$(n1_hook_field transcript_path < "$facts")
     fi
     export N1_SESSION_ID="$session"
+    # A live lock (still on disk) for this session and ticket means the run is already open: reuse it
+    # instead of minting a stub envelope per call (N1-662). Newest lock wins; fail-open on bad locks.
+    if [ -n "$session" ]; then
+        local lock run locks i
+        locks=("$tdir"/locks/*.json)
+        for ((i=${#locks[@]}-1; i>=0; i--)); do
+            lock="${locks[i]}"; [ -f "$lock" ] || continue
+            [ "$(n1_hook_field session_id < "$lock")" = "$session" ] || continue
+            [ "$(n1_hook_field ticket_id < "$lock")" = "$ticket" ] || continue
+            run=$(n1_hook_field run_id < "$lock")
+            _n1_valid_run_id "$run" || continue
+            # A run already closed (envelope_close written) is never reused.
+            grep -q '"layer"[[:space:]]*:[[:space:]]*"envelope_close"' "$tdir/raw/steps/$run.jsonl" 2>/dev/null && continue
+            N1_RUN_ID="$run"
+            N1_VERSION=$(n1_hook_field n1_version < "$lock")
+            case "$N1_VERSION" in *[!0-9A-Za-z.+-]*) N1_VERSION="" ;; esac
+            cp "$lock" "$tdir/telemetry.lock"
+            export N1_RUN_ID N1_VERSION
+            return 0
+        done
+    fi
     N1_VERSION=$(n1_plugin_version)
     N1_RUN_ID="$(date -u +n1-run-%Y%m%dT%H%M%SZ)-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
     export N1_RUN_ID N1_VERSION
@@ -284,7 +305,7 @@ n1_remove_run_lock() {
 
 # n1_abandon_run <tdir> <run> <ticket> <version> (N1-486): close a run nobody will finalize.
 # Appends an abandoned envelope_close unless a terminal one exists (type/tier from the ticket's
-# overview.md), merges, and removes the lock once runs/<run>.jsonl is non-empty. Never checks
+# overview.md), merges, and removes the lock once the merge succeeds. Never checks
 # pending agents: the Stop caller gates on them, recovery deliberately does not. Always returns 0.
 n1_abandon_run() {
     local tdir="$1" run="$2" ticket="$3" version="$4" out ov t="" tr=""
@@ -308,8 +329,8 @@ n1_abandon_run() {
             "$(escape_json_val "$run")" "$(escape_json_val "$version")" "$(escape_json_val "$ticket")" \
             "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(escape_json_val "$t")" "$(escape_json_val "$tr")" >> "$out"
     fi
-    bash "${_N1_LIB_DIR}/../hooks/telemetry-merge.sh" "$run" "$tdir" 2>/dev/null || true
-    [ -s "$tdir/runs/$run.jsonl" ] && n1_remove_run_lock "$tdir" "$run"
+    # A step-less run writes no record (N1-662) but its lock must still go: success, not the file, gates removal.
+    bash "${_N1_LIB_DIR}/../hooks/telemetry-merge.sh" "$run" "$tdir" 2>/dev/null && n1_remove_run_lock "$tdir" "$run"
     rmdir "$guard" 2>/dev/null
     return 0
 }

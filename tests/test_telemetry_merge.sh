@@ -138,6 +138,8 @@ echo "{\"run_id\":\"$RUN_ID5\",\"n1_version\":\"3.12.0\"}" > "$TELEM_DIR5/teleme
 # followed by the genuine later outcome — the later one must win.
 cat > "$TELEM_DIR5/raw/steps/$RUN_ID5.jsonl" <<STEPS5
 {"layer":"envelope","started_at":"2026-09-01T10:00:00Z","ticket_id":"TEST-5","session_id":"sess-005","host":"claude-code"}
+{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-09-01T10:00:00Z"}
+{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-09-01T10:03:00Z","outcome":"pass"}
 {"event":"compaction","run_id":"$RUN_ID5","timestamp":"2026-09-01T10:03:00Z"}
 {"layer":"envelope_close","completed_at":"2026-09-01T10:05:00Z","final_outcome":"abandoned"}
 {"layer":"envelope_close","completed_at":"2026-09-01T10:10:00Z","final_outcome":"pr_created"}
@@ -227,6 +229,8 @@ cat > "$TRANSCRIPT8" <<'TRANSCRIPT'
 TRANSCRIPT
 cat > "$TELEM_DIR8/raw/steps/$RUN_ID8.jsonl" <<STEPS8
 {"layer":"envelope","started_at":"2026-09-02T10:00:00Z","ticket_id":"TEST-8","session_id":"sess-008","host":"claude-code","session_transcript_path":"$TRANSCRIPT8"}
+{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-09-02T10:00:00Z"}
+{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-09-02T10:00:00Z","outcome":"pass"}
 {"layer":"envelope_close","completed_at":"2026-09-02T10:30:00Z","final_outcome":"pr_created"}
 STEPS8
 : > "$TELEM_DIR8/raw/agents/$RUN_ID8.jsonl"
@@ -275,6 +279,8 @@ cat > "$TRANSCRIPT10" <<'TRANSCRIPT'
 TRANSCRIPT
 cat > "$TELEM_DIR10/raw/steps/$RUN_ID10.jsonl" <<STEPS10
 {"layer":"envelope","started_at":"2026-09-02T10:00:00Z","ticket_id":"TEST-10","session_id":"sess-010","host":"claude-code","session_transcript_path":"$TRANSCRIPT10"}
+{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-09-02T10:00:00Z"}
+{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-09-02T10:00:00Z","outcome":"pass"}
 {"layer":"envelope_close","completed_at":"2026-09-02T10:30:00Z","final_outcome":"pr_created"}
 STEPS10
 : > "$TELEM_DIR10/raw/agents/$RUN_ID10.jsonl"
@@ -290,6 +296,7 @@ mk_fc() { # id outcome-json-or-empty
     mkdir -p "$d/raw/steps" "$d/raw/agents"
     echo "{\"run_id\":\"r-$1\",\"n1_version\":\"5.0.0\"}" > "$d/telemetry.lock"
     { echo '{"layer":"envelope","started_at":"2026-09-01T10:00:00Z","ticket_id":"'"$1"'","session_id":"s","host":"claude-code"}'
+      echo '{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-09-01T10:00:00Z"}'; echo '{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-09-01T10:00:10Z","outcome":"pass"}'
       [ -z "$2" ] || echo "{\"event\":\"outcome\",\"run_id\":\"r-$1\",\"outcomes\":$2}"
       echo '{"layer":"envelope_close","completed_at":"2026-09-01T10:10:00Z","final_outcome":"pr_created"}'
     } > "$d/raw/steps/r-$1.jsonl"
@@ -309,6 +316,7 @@ FCD="$T/fchome/memory/FC-HOME/telemetry"
 mkdir -p "$FCD/raw/steps" "$FCD/raw/agents"
 echo '{"run_id":"r-FC-HOME","n1_version":"5.0.0"}' > "$FCD/telemetry.lock"
 echo '{"layer":"envelope","started_at":"2026-09-01T10:00:00Z","ticket_id":"FC-HOME","session_id":"s","host":"claude-code"}' > "$FCD/raw/steps/r-FC-HOME.jsonl"
+printf '%s\n' '{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-09-01T10:00:00Z"}' '{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-09-01T10:00:10Z","outcome":"pass"}' >> "$FCD/raw/steps/r-FC-HOME.jsonl"
 : > "$FCD/raw/agents/r-FC-HOME.jsonl"
 N1_HOME="$T/otherproj" bash "$REPO_ROOT/hooks/telemetry-merge.sh" "r-FC-HOME" "$FCD"
 assert_eq "N1-198: TELEM_DIR path wins over N1_HOME for project" "fchome" "$(jq -r '.project' "$FCD/runs/r-FC-HOME.jsonl")"
@@ -388,6 +396,7 @@ mkdir -p "$E453/raw/steps" "$E453/raw/agents"
 echo '{"run_id":"r-E453","n1_version":"5.0.0"}' > "$E453/telemetry.lock"
 printf '{"layer":"envelope","started_at":"2026-09-01T10:00:00Z","ticket_id":"E453","session_id":"%s","host":"claude-code"}\n' \
     "$(escape_json_val $'s\033[0m')" > "$E453/raw/steps/r-E453.jsonl"
+printf '%s\n' '{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-09-01T10:00:00Z"}' '{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-09-01T10:00:10Z","outcome":"pass"}' >> "$E453/raw/steps/r-E453.jsonl"
 : > "$E453/raw/agents/r-E453.jsonl"
 bash "$REPO_ROOT/hooks/telemetry-merge.sh" "r-E453" "$E453" 2>/dev/null
 assert_eq "N1-453: event with raw ESC is kept in merged record" "$(printf 's\033[0m')" "$(jq -r '.session_id' "$E453/runs/r-E453.jsonl")"
