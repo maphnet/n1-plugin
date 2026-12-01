@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lib/worker-step.sh (N1-645): entry, result and question helpers for the ci-worker and local-testing-worker
-# dispatches (skills/n1-start/procedures/step-worker-dispatch.md), plus the local-testing auto-skip check.
+# dispatches (skills/n1-start/procedures/step-worker-dispatch.md), plus the local-testing auto-skip check and the ci no-checks check.
 # Requires lib/preamble.sh first. Needs $N1_HOME and $ID. Never calls step markers (the skill text keeps them; both
 # workers are denied them) and holds no remote-write commands (tests/test_pr_step_lib.sh greps lib/*-step.sh).
 _n1_sw_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,5 +91,19 @@ n1_sw_lt_auto_skip() {
         SKIP=$(n1_classify_local_test_skip "$CHANGED_FILES")
     fi
     n1_record_decision local-testing-auto-skip "$SKIP" '{}' "skip=$SKIP" >&2
+    echo "$SKIP"
+}
+
+n1_sw_ci_no_checks() {
+    # Usage: n1_sw_ci_no_checks <pr> — prints true only when the worktree has no CI config file AND the PR has zero
+    # checks (the n1-ci N1-484 rule, no wait). Any config file, positive count, gh error or timeout, bad PR or empty root
+    # prints false. Always rc 0. Records the ci-no-checks-skip decision.
+    local PR="${1:-}" ROOT CK SKIP=false
+    ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+    if [[ "$PR" =~ ^[0-9]+$ ]] && [ -n "$ROOT" ] && [ -z "$(ls -d "$ROOT"/.github/workflows/*.y*ml "$ROOT"/.circleci "$ROOT"/.gitlab-ci.yml "$ROOT"/Jenkinsfile "$ROOT"/.buildkite "$ROOT"/azure-pipelines.yml "$ROOT"/.travis.yml 2>/dev/null)" ]; then
+        CK=$(timeout 30 gh pr checks "$PR" --json name --jq length 2>&1)
+        if [ "$CK" = 0 ] || [[ "$CK" == *"no checks reported"* ]]; then SKIP=true; fi
+    fi
+    n1_record_decision ci-no-checks-skip "$SKIP" '{}' "skip=$SKIP" >&2
     echo "$SKIP"
 }
