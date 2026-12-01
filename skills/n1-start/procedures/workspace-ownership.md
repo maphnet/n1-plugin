@@ -28,7 +28,7 @@ source ~/.n1/preamble.sh
 ID="<ID>"; FRESH=<1|0>; [ "$FRESH" = 1 ] && n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" step ticket
 n1_orca_handoff "$ID" "<TYPE_OVERRIDE, empty if none>" <create for handoff-create | launch for handoff-launch> "<path; launch only>"
 ```
-- `handoff:ok <name> <handle>` → say "`<ID>` handed off to workspace `<name>` (agent `<handle>`); it continues there." Run `source ~/.n1/preamble.sh; n1_active_run_clear`, and on a fresh run first `n1_step_end "ticket" 1 success '{"handoff":"workspace"}'` (closes the ticket step telemetry and checkbox; the `step: ticket` write above already let the new session resume), then STOP: no further pipeline steps in this session.
+- `handoff:ok <name> <handle>` → say "`<ID>` handed off to workspace `<name>` (agent `<handle>`); it continues there." Run `source ~/.n1/preamble.sh; n1_active_run_clear`, and on a fresh run first `n1_step_end "ticket" 1 success '{"handoff":"workspace"}'` (closes the ticket step telemetry and checkbox; the `step: ticket` write above already let the new session resume). Then, unless `N1_HEADLESS=1`, stream a watch `source ~/.n1/preamble.sh; n1_run_watch "<ID>" "<name>"` (relays the handed-off run's steps, questions, PR link and end); when the host ends the stream at its deadline, start the identical command again, until a line ends with `Watch ended.`. Then STOP: no further pipeline steps in this session.
 - `handoff:failed (<reason>)` → the agent may already be running when `handoff-create` and `source ~/.n1/preamble.sh; n1_find_workspace "<ID>"` prints a path, or either of:
   - the reason starts with `prompt`
   - `handoff-launch` with any reason except an input-validation one (invalid ticket id / type / path), which never started an agent
