@@ -1218,6 +1218,19 @@ rm "$N1_HOME/active-run.s-nq.json"; echo '{"ticketId":"Q-1"}' > "$N1_HOME/active
 nq >/dev/null
 assert_eq "notify-question: unkeyed pointer ignored" "0" "$(nq_calls)"
 rm "$N1_HOME/active-run.json"
+# N1-664: the hook mirrors the first question to memory/<ID>/question.json for the starting session's n1_run_watch.
+echo '{"ticketId":"Q-1","runId":"r1","worktreePath":null,"branch":"b"}' > "$N1_HOME/active-run.s-nq.json"
+NQIN=$(jq -cn --arg c "$NQDIR" '{session_id:"s-nq",tool_name:"AskUserQuestion",cwd:$c,tool_input:{questions:[{question:"Pick a DB?",header:"DB",multiSelect:false,options:[{label:"Postgres (Recommended)",description:"already used"},{label:"SQLite",description:"lighter"}]}]}}')
+QJ="$N1_HOME/memory/Q-1/question.json"; rm -f "$QJ"
+(cd "$NQDIR" && env -u N1_HEADLESS -u N1_QUEUE_RUN_ID -u N1_RUN_ID ORCA_CLI_COMMAND="$NQBIN/fake-orca" bash "$NQ" <<<"$NQIN" >"$T/nq.out" 2>&1); NQRC=$?
+assert_eq "notify-question: question mirror -> exit 0" "0" "$NQRC"
+assert_eq "notify-question: question mirror -> no stdout" "" "$(cat "$T/nq.out")"
+assert_eq "notify-question: question.json shape (N1-664)" "Q-1|analysis|Pick a DB?|Postgres,SQLite|Postgres|lighter" \
+  "$(jq -r '[.ticket,.step,.question,(.options|join(",")),.recommended,.alternatives.SQLite]|join("|")' "$QJ" 2>/dev/null)"
+rm -f "$QJ"
+(cd "$NQDIR" && env -u N1_HEADLESS N1_QUEUE_RUN_ID=q1 ORCA_CLI_COMMAND="$NQBIN/fake-orca" bash "$NQ" <<<"$NQIN" >/dev/null 2>&1)
+assert_eq "notify-question: queue child writes no question.json (N1-664)" "no" "$([ -e "$QJ" ] && echo yes || echo no)"
+rm -f "$N1_HOME/active-run.s-nq.json"
 assert_eq "hooks.json: AskUserQuestion matcher runs notify-question.sh" "1" \
   "$(jq '[.hooks.PreToolUse[] | select(.matcher=="AskUserQuestion") | .hooks[].command | select(test("notify-question.sh"))] | length' "$REPO_ROOT/hooks/hooks.json")"
 

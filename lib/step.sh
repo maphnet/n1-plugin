@@ -18,6 +18,9 @@
 # n1_head_record <from_sha>
 #   Emits a "head" step event {"head":<HEAD>,"from":<from_sha>} for the review-pin head chain (N1-184).
 #
+# n1_run_watch <ID> <workspace-name>   (N1-664)
+#   Starting-session feed for a run handed off to an Orca workspace; see the function comment.
+#
 # Signal scratch file protocol:
 #   Middle bash snippets write one key=value pair per line to:
 #     $N1_HOME/memory/$ID/step_signals.tmp
@@ -148,4 +151,85 @@ n1_head_record() {
         completed_at=now outcome=success "metadata={\"head\":\"$to\",\"from\":\"$from\"}" \
         || { echo "HEAD_RECORD_FAILED emit"; return 1; }
     return 0
+}
+
+# _n1_rw_clean <text>: control/bidi characters to spaces, capped at 300 chars (n1_queue_watch's class).
+_n1_rw_clean() {
+    printf '%s' "$1" | jq -Rrs 'gsub("[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\u061c\u00ad\u200b-\u200d\u2060-\u2064\ufeff\\x{E0000}-\\x{E007F}]"; " ") | .[:300]' 2>/dev/null
+}
+
+# _n1_rw_sample: sets n_step n_cur n_pr n_qh from $dir (locals of the calling n1_run_watch).
+_n1_rw_sample() {
+    local ov="$dir/overview.md"
+    n_step=$(_n1_rw_clean "$(n1_read_frontmatter "$ov" step 2>/dev/null)")
+    n_cur=$(_n1_rw_clean "$(n1_read_frontmatter "$ov" current_step 2>/dev/null)")
+    n_pr=$(_n1_rw_clean "$(awk '/^## (Pending|Finish)/{f=1;next} /^## /{f=0} f && /^pr_url:/{sub(/^pr_url:[[:space:]]*/,""); print; exit}' "$ov" 2>/dev/null)")
+    n_qh=""; [ -f "$dir/question.json" ] && n_qh=$(cksum < "$dir/question.json" | cut -d' ' -f1)
+}
+
+# n1_run_watch <ID> <workspace-name> (N1-664): after handoff:ok the starting session streams this.
+# Every ${N1_RUN_WATCH_POLL:-5}s compares overview.md step/current_step/pr_url and question.json
+# (written by hooks/notify-question.sh) with the saved state and prints one "n1-run <ID>: ..." line per change.
+# State "start live step cur pr qhash" (\x1f-separated) lives in memory/<ID>/.watch.<sid>: re-running the
+# identical command after a host deadline resumes with no gap and no duplicates; with no state it
+# baselines current values (no replay of earlier steps); a question.json written within the grace window is announced, an older one is stale.
+# Ends with "Watch ended." (state removed, rc 0) on step: done, when the agent was owner:live and no
+# longer is, or when it never goes live within ${N1_RUN_WATCH_GRACE:-300}s of the first start.
+# ponytail: last-value polling collapses a step that starts and ends within one poll into its finished line; follow raw/steps jsonl if per-step detail is needed.
+# ponytail: a question re-asked with identical content keeps the same hash and is not re-announced; a PostToolUse clear hook is the upgrade.
+# ponytail: question render is a trimmed copy of n1_queue_watch's qrender (lib/queue.sh); extract a shared def if a third caller appears.
+n1_run_watch() {
+    local id="$1" name sid dir state poll grace start live step cur pr qh n_step n_cur n_pr n_qh alive qbody
+    local qrender='def s: tostring | gsub("[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\u061c\u00ad\u200b-\u200d\u2060-\u2064\ufeff\\x{E0000}-\\x{E007F}]"; " ") | .[:1000];
+        (.recommended // "" | s) as $rec
+        | "  Q: \(.question | s)",
+          (((.alternatives | objects) // {}) as $alt | .options | arrays | .[:10] | .[] | "  - \(s)", ($alt[.]? // empty | s | select(. != "") | "      \(.)")),
+          (select($rec != "") | "  Recommended: \($rec)")'
+    command -v jq >/dev/null 2>&1 || { echo "n1-run: jq is required" >&2; return 1; }
+    [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "n1-run: bad ticket id" >&2; return 1; }
+    sid=$(n1_session_id); sid="${sid:-nosession}"
+    case "$sid" in *[!a-zA-Z0-9_-]*) echo "n1-run: bad session id" >&2; return 1 ;; esac
+    name=$(_n1_rw_clean "${2:-}")
+    poll="${N1_RUN_WATCH_POLL:-5}"; case "$poll" in ''|*[!0-9]*) poll=5 ;; esac
+    grace="${N1_RUN_WATCH_GRACE:-300}"; case "$grace" in ''|*[!0-9]*) grace=300 ;; esac
+    dir="$(n1_home)/memory/$id"; state="$dir/.watch.$sid"
+    if ! { [ -f "$state" ] && IFS=$'\x1f' read -r start live step cur pr qh < "$state" \
+            && [[ "$start" =~ ^[0-9]+$ ]] && [[ "$live" =~ ^[01]$ ]]; }; then
+        _n1_rw_sample
+        start=$(date +%s); live=0; step="$n_step"; cur="$n_cur"; pr="$n_pr"; qh="$n_qh"
+        # A question written since the handoff began (within the grace window) is announced; older ones are stale.
+        [ -n "$qh" ] && [ $(( start - $(stat -c %Y "$dir/question.json" 2>/dev/null || echo 0) )) -le "$grace" ] && qh=""
+    fi
+    while true; do
+        # Liveness first, so lines the agent wrote just before exiting are relayed before the exit line.
+        # N1_HEADLESS is unset: under it n1_owner_check appends a HEADLESS ESCALATION to overview.md.
+        alive=0
+        case "$( unset N1_HEADLESS; n1_owner_check "$id" 2>/dev/null )" in owner:live*) alive=1 ;; esac
+        _n1_rw_sample
+        if [ -n "$n_step" ] && [ "$n_step" != "$step" ]; then
+            case "$n_step" in
+                done) ;;
+                escalated|failed|blocked) printf 'n1-run %s: %s, needs attention in workspace %s\n' "$id" "$n_step" "$name" ;;
+                *) printf 'n1-run %s: finished %s\n' "$id" "$n_step" ;;
+            esac
+        fi
+        [ -n "$n_cur" ] && [ "$n_cur" != "$cur" ] && printf 'n1-run %s: started %s\n' "$id" "$n_cur"
+        [ -n "$n_pr" ] && [ "$n_pr" != "$pr" ] && printf 'n1-run %s: PR %s\n' "$id" "$n_pr"
+        if [ -n "$n_qh" ] && [ "$n_qh" != "$qh" ]; then
+            qbody=$(jq -r "$qrender" "$dir/question.json" 2>/dev/null)
+            [ -n "$qbody" ] && printf 'n1-run %s: %s needs you (answer in Orca workspace %s):\n%s\n' "$id" "$id" "$name" "$qbody"
+        fi
+        step="$n_step"; cur="$n_cur"; pr="$n_pr"; qh="$n_qh"
+        if [ "$step" = done ]; then
+            printf 'n1-run %s: run finished. Watch ended.\n' "$id"; rm -f "$state"; return 0
+        fi
+        if [ "$alive" = 1 ]; then live=1
+        elif [ "$live" = 1 ]; then
+            printf 'n1-run %s: agent in workspace %s exited without finishing. Watch ended.\n' "$id" "$name"; rm -f "$state"; return 0
+        elif [ $(( $(date +%s) - start )) -gt "$grace" ]; then
+            printf 'n1-run %s: agent in workspace %s did not start within %ss. Watch ended.\n' "$id" "$name" "$grace"; rm -f "$state"; return 0
+        fi
+        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$start" "$live" "$step" "$cur" "$pr" "$qh" > "$state.tmp" 2>/dev/null && mv -f "$state.tmp" "$state" 2>/dev/null
+        sleep "$poll"
+    done
 }

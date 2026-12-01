@@ -554,7 +554,7 @@ Re-evaluation: after about 25 runs on the new setting, re-run `/n1:n1-benchmark`
 
 ## Question Notifier Hook
 
-`hooks/notify-question.sh` is a PreToolUse hook on `AskUserQuestion`. When an interactive run blocks on a question it sets the unread mark on the run's Orca workspace card (`n1_orca_sync ... --unread`, backgrounded so the question is never delayed); it sends no desktop notification. It stays silent for headless or queue children (`N1_HEADLESS=1`, `N1_QUEUE_RUN_ID`) and when this session has no keyed active-run pointer (questions outside an N1 run). It is advisory and fail-open: every path exits 0 with no output.
+`hooks/notify-question.sh` is a PreToolUse hook on `AskUserQuestion`. When an interactive run blocks on a question it sets the unread mark on the run's Orca workspace card (`n1_orca_sync ... --unread`, backgrounded so the question is never delayed); it sends no desktop notification. It also mirrors the first question to `memory/<ID>/question.json` (queue `.question-<ticket>.json` shape) for the starting session's `n1_run_watch`. It stays silent for headless or queue children (`N1_HEADLESS=1`, `N1_QUEUE_RUN_ID`) and when this session has no keyed active-run pointer (questions outside an N1 run). It is advisory and fail-open: every path exits 0 with no output.
 
 ## Escalation Model
 
