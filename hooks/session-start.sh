@@ -388,17 +388,18 @@ if [ -z "$AGENT_ID" ] && [ -n "$n1_root" ] && [ -d "${n1_root}/memory" ] && comm
         pr_num=$(grep -m1 '^pr: ' "$ov" | sed 's/^pr: //' | tr -d '[:space:]') || true
         created=$(grep -m1 '^created: ' "$ov" | sed 's/^created: //' | tr -d '[:space:]') || true
         last=$(grep -m1 '^last_checked: ' "$ov" | sed 's/^last_checked: //' | tr -d '[:space:]') || true
-        # 14-day expiry
+        # N1-665: >14 days is a flag, not a skip: stale tickets still go through the cap, throttle and gh
+        stale=0
         created_epoch=$(date -d "$created" +%s 2>/dev/null || echo 0)
-        if [ "$created_epoch" -gt 0 ] && [ $(( now_epoch - created_epoch )) -gt 1209600 ]; then
-            pending_context="${pending_context}
-- ${tid}: pending merge is stale (>14 days) — consider /n1:n1-clean"
-            continue
-        fi
+        [ "$created_epoch" -gt 0 ] && [ $(( now_epoch - created_epoch )) -gt 1209600 ] && stale=1
         # 30-min throttle
         last_epoch=$(date -d "$last" +%s 2>/dev/null || echo 0)
         [ "$last_epoch" -gt 0 ] && [ $(( now_epoch - last_epoch )) -lt 1800 ] && continue
-        [ -n "$pr_num" ] || continue
+        if [ -z "$pr_num" ]; then
+            [ "$stale" = 1 ] && pending_context="${pending_context}
+- ${tid}: pending merge is stale (>14 days), no PR recorded; inspect memory/${tid}/overview.md"
+            continue
+        fi
         checked=$(( checked + 1 ))
         out=$(timeout 5 gh pr view "$pr_num" --json state,baseRefName \
             --jq '.state + " " + .baseRefName' 2>/dev/null) || out=""
@@ -419,6 +420,8 @@ if [ -z "$AGENT_ID" ] && [ -n "$n1_root" ] && [ -d "${n1_root}/memory" ] && comm
                         pending_context="${pending_context}
 - ${tid}: PR #${pr_num} merged into integration branch ${base}; finish happens with the final PR (/n1:n1-finish <final PR>)"
                     fi
+                elif [ "$stale" = 1 ] && grep -q '^step: done$' "$ov" 2>/dev/null && n1_pending_clear "$ov" 2>/dev/null; then
+                    : # N1-665: stale marker of a finished, merged ticket is cleared silently
                 else
                     pending_context="${pending_context}
 - ${tid}: PR #${pr_num} was MERGED externally — finish is pending. Suggested next action: run /n1:n1-finish ${tid}"
@@ -426,7 +429,11 @@ if [ -z "$AGENT_ID" ] && [ -n "$n1_root" ] && [ -d "${n1_root}/memory" ] && comm
                 ;;
             CLOSED)
                 pending_context="${pending_context}
-- ${tid}: PR #${pr_num} was closed without merging — run /n1:n1-finish ${tid} to record it, or /n1:n1-clean"
+- ${tid}: PR #${pr_num} was closed without merging; the pending marker stays until you remove it by hand or reopen the PR"
+                ;;
+            *)
+                [ "$stale" = 1 ] && pending_context="${pending_context}
+- ${tid}: pending merge is stale (>14 days); PR #${pr_num} is ${state:-unreadable (gh failed)}"
                 ;;
         esac
     done
