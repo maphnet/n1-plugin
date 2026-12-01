@@ -95,6 +95,39 @@ assert_eq "finish skip: gh not called for finished tickets" 0 "$(grep -cE 'pr vi
 rm -rf "$N1_HOME"/memory/T-19 "$N1_HOME"/memory/T-2[0-6]
 printf '#!/usr/bin/env bash\necho MERGED\n' > "$T/ghbin/gh"
 
+# session-start (N1-665): stale (>14 days) pending-merge tickets are checked via gh, cleared only when merged and done
+st_ov() { mkdir -p "$N1_HOME/memory/$1"; printf -- '---\nstep: %s\nawaiting: merge\npr: %s\ncreated: 2020-01-01T00:00:00Z\nlast_checked: 2026-01-01T00:00:00Z\n---\n# %s\n' "$2" "$3" "$1" > "$N1_HOME/memory/$1/overview.md"; }
+st_ctx() { printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho "%s"\n' "$T/gh665.calls" "$1" > "$T/ghbin/gh"; : > "$T/gh665.calls"
+    echo '{"session_id":"s-stale","source":"startup"}' | PATH="$T/ghbin:$PATH" bash "$REPO_ROOT/hooks/session-start.sh" 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext' 2>/dev/null || true; }
+st_ov T-30 done 30
+CTX6=$(st_ctx "MERGED main")
+assert_eq "stale merged+done: marker cleared" 0 "$(grep -c '^awaiting: merge' "$N1_HOME/memory/T-30/overview.md" || true)"
+assert_eq "stale merged+done: no hint line" 0 "$(grep -cF 'T-30:' <<< "$CTX6" || true)"
+st_ov T-30 pr 30
+CTX6=$(st_ctx "MERGED main")
+assert_eq "stale merged without done: not cleared" 1 "$(grep -c '^awaiting: merge' "$N1_HOME/memory/T-30/overview.md" || true)"
+assert_eq "stale merged without done: finish hint" 1 "$(grep -cF 'T-30: PR #30 was MERGED externally' <<< "$CTX6" || true)"
+st_ov T-30 done 30
+CTX6=$(st_ctx "MERGED story/S-1")
+assert_eq "stale merged into story base: not cleared" 1 "$(grep -c '^awaiting: merge' "$N1_HOME/memory/T-30/overview.md" || true)"
+st_ov T-30 done 30   # earlier runs refreshed last_checked
+CTX6=$(st_ctx "OPEN main")
+assert_eq "stale open: not cleared" 1 "$(grep -c '^awaiting: merge' "$N1_HOME/memory/T-30/overview.md" || true)"
+assert_eq "stale open: stale line" 1 "$(grep -cF 'T-30: pending merge is stale' <<< "$CTX6" || true)"
+assert_eq "stale open: no n1-clean" 0 "$(grep -cF 'n1-clean' <<< "$CTX6" || true)"
+st_ov T-30 done 30
+CTX6=$(st_ctx "CLOSED main")
+assert_eq "stale closed: not cleared" 1 "$(grep -c '^awaiting: merge' "$N1_HOME/memory/T-30/overview.md" || true)"
+assert_eq "stale closed: finish hint" 1 "$(grep -cF 'T-30: PR #30 was closed without merging' <<< "$CTX6" || true)"
+assert_eq "stale closed: no n1-clean" 0 "$(grep -cF 'n1-clean' <<< "$CTX6" || true)"
+rm -rf "$N1_HOME"/memory/T-30
+for n in 31 32 33 34 35 36 37; do st_ov "T-$n" done "$n"; done
+CTX6=$(st_ctx "OPEN main")
+assert_eq "stale tickets count toward the gh cap" 5 "$(wc -l < "$T/gh665.calls" | tr -d ' ')"
+assert_eq "stale tickets: cap line shown" 1 "$(grep -cF 'scan capped at 5' <<< "$CTX6" || true)"
+rm -rf "$N1_HOME"/memory/T-3[0-7]
+printf '#!/usr/bin/env bash\necho MERGED\n' > "$T/ghbin/gh"
+
 # session-start: awaiting-merge overview with missing created/pr/last_checked fields must not crash the hook (NP-232)
 MEM3="$N1_HOME/memory/T-11"; mkdir -p "$MEM3"
 printf -- '---\nstep: pr\nawaiting: merge\n---\n' > "$MEM3/overview.md"
