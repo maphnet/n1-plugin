@@ -50,9 +50,10 @@ n1_pr_rebump() {
     [[ "$MAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$OLD" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
     [ "$(printf '%s\n%s\n' "$OLD" "$MAIN" | sort -V | tail -n1)" = "$MAIN" ] || return 0
     NEW="${MAIN%.*}.$(( ${MAIN##*.} + 1 ))"
-    bash scripts/bump-version.sh "$NEW" >/dev/null 2>&1 || { echo "REBUMP_FAILED bump-version"; return 1; }
+    local R="git reset -q; git checkout -q -- .claude-plugin/plugin.json .claude-plugin/marketplace.json"  # failure restores the manifests so a re-run re-bumps
+    bash scripts/bump-version.sh "$NEW" >/dev/null 2>&1 || { eval "$R" 2>/dev/null; echo "REBUMP_FAILED bump-version"; return 1; }
     git add .claude-plugin/plugin.json .claude-plugin/marketplace.json \
-        && git commit -q -m "chore: bump version to $NEW (${ID:-unknown})" || { echo "REBUMP_FAILED commit"; return 1; }
+        && git commit -q -m "chore: bump version to $NEW (${ID:-unknown})" || { eval "$R" 2>/dev/null; echo "REBUMP_FAILED commit"; return 1; }
     echo "REBUMPED $OLD $NEW"
 }
 
