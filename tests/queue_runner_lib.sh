@@ -741,6 +741,7 @@ queue_final_merge_fixture() {
     mkdir -p "$tmp/n1home/queue"; ln -s "$tmp" "$tmp/n1home/queue/sq"   # n1_queue_final_landed reads queue.md under $N1_HOME/queue/*/
     rm -f "$tmp/fake/final-create"
     printf '[{"url":"https://github.com/o/r/pull/9","isDraft":false,"headRefName":"%s","baseRefName":"main","isCrossRepository":false,"headRepositoryOwner":{"login":"o"}}]\n' "$QB" > "$tmp/fake/gh-final-list.main"
+    echo "$QB" > "$tmp/fake/gh-headref.9"   # N1-623: fake gh defaults headRefName to story/S-1; the final PR head is the queue branch
 }
 run_fm() { N1_STATE_DIR="$1/state" run_bg_queue "$1"; }   # <tmp> — Codex receipts under <tmp>, never in ~/.n1
 fin_note() { fin_row "$1" "$1/repo" | cut -f4; }            # <tmp>
