@@ -236,4 +236,19 @@ cfgjq "${AUTO_LIVE_OFF:-.}"
 assert_eq "A7 (N1-560): Auto live off never touches an explicit mode" "smoke" "$(n1_config_val '.localTesting.mode')"
 rm -f "$REPO/compose.yml"
 
+# ---- n1-init step 01: free-form setting arguments (N1-560) ----
+I01="$R/skills/n1-init/steps/01-prerequisites.md"
+assert_eq "R1 (N1-560 AC1): non-reconfigure arguments go to Setting Arguments" "1" "$(grep -cF 'run the **Setting Arguments** routing below and do not print the status summary' "$I01")"
+assert_eq "R2 (N1-560 AC1): autoLive / auto live route to local testing" "1" "$(grep -cF '| Local testing | `localTesting`, `autoLive`, auto live,' "$I01")"
+assert_eq "R3 (N1-560): fullAuto routes to Autonomy" "1" "$(grep -cF '| Autonomy | `autonomy`, `fullAuto`, full auto |' "$I01")"
+assert_eq "R4 (N1-560): prMode routes to PR mode" "1" "$(grep -cF '| PR mode and branches | `git`, `prMode`,' "$I01")"
+assert_eq "R5 (N1-560 AC2): no-match reply lists the settings" "1" "$(grep -cF 'No n1-init setting matches `<arguments>`. Settings n1-init can change:' "$I01")"
+assert_eq "R6 (N1-560 AC2): never deny a real key" "1" "$(grep -cF 'Never say that a real config key is not an n1-init option' "$I01")"
+assert_eq "R7 (N1-560): status footer names the per-setting form" "1" "$(grep -cF 'To change one setting, run: /n1-init <setting> (for example /n1-init autoLive)' "$I01")"
+assert_eq "R8: reconfigure literal kept" "1" "$(grep -cF '(e.g., `/n1-init reconfigure`)' "$I01")"
+R_ROUTE=$(ln_of "$I01" 'run the **Setting Arguments** routing below'); R_STATUS=$(ln_of "$I01" 'N1 is configured for this project.')
+assert_eq "R9 (N1-560 AC1): routing branch precedes the status print" "yes" \
+  "$([ -n "$R_ROUTE" ] && [ -n "$R_STATUS" ] && [ "$R_ROUTE" -lt "$R_STATUS" ] && echo yes || echo no)"
+assert_eq "R10: Setting Arguments section exists once" "1" "$(grep -cxF '### Setting Arguments' "$I01")"
+
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]
