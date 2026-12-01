@@ -118,8 +118,9 @@ assert_eq "stale open: no n1-clean" 0 "$(grep -cF 'n1-clean' <<< "$CTX6" || true
 st_ov T-30 done 30
 CTX6=$(st_ctx "CLOSED main")
 assert_eq "stale closed: not cleared" 1 "$(grep -c '^awaiting: merge' "$N1_HOME/memory/T-30/overview.md" || true)"
-assert_eq "stale closed: finish hint" 1 "$(grep -cF 'T-30: PR #30 was closed without merging' <<< "$CTX6" || true)"
+assert_eq "stale closed: closed hint" 1 "$(grep -cF 'T-30: PR #30 was closed without merging' <<< "$CTX6" || true)"
 assert_eq "stale closed: no n1-clean" 0 "$(grep -cF 'n1-clean' <<< "$CTX6" || true)"
+assert_eq "stale closed: no n1-finish" 0 "$(grep -cF 'n1-finish' <<< "$CTX6" || true)"
 rm -rf "$N1_HOME"/memory/T-30
 for n in 31 32 33 34 35 36 37; do st_ov "T-$n" done "$n"; done
 CTX6=$(st_ctx "OPEN main")

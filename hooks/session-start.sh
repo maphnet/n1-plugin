@@ -429,7 +429,7 @@ if [ -z "$AGENT_ID" ] && [ -n "$n1_root" ] && [ -d "${n1_root}/memory" ] && comm
                 ;;
             CLOSED)
                 pending_context="${pending_context}
-- ${tid}: PR #${pr_num} was closed without merging — run /n1:n1-finish ${tid} to record it"
+- ${tid}: PR #${pr_num} was closed without merging; the pending marker stays until you remove it by hand or reopen the PR"
                 ;;
             *)
                 [ "$stale" = 1 ] && pending_context="${pending_context}
