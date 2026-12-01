@@ -203,4 +203,37 @@ assert_eq "W15 (SEC-1): offer decisions record only the kind" "0" "$(grep -cE 'o
 assert_eq "W16 (SEC-1): step passes an edited command via a quoted heredoc" "1" "$(grep -cF "offer_write start-stdin <<'N1CMD'" "$LT")"
 assert_eq "W17 (CR-3): n1-init None also removes startCommand" "1" "$(grep -cF 'None: delete `localTesting.mode`, `startCommand` and `teardownCommand` and set `localTesting.autoLive: false`' "$I08")"
 
+# ---- n1-init reconfigure: Auto live option (N1-560) ----
+assert_eq "W18 (N1-560 AC3): reconfigure menu offers Turn Auto live on" "1" "$(grep -cF '6 — Turn Auto live on' "$I08")"
+assert_eq "W19 (N1-560): reconfigure menu offers Turn Auto live off" "1" "$(grep -cF '6 — Turn Auto live off' "$I08")"
+assert_eq "W20 (N1-560): menu notes that an explicit mode overrides Auto live" "1" "$(grep -cF 'An explicit mode overrides Auto live; turning Auto live on removes `mode`.' "$I08")"
+assert_eq "W21 (N1-560): stale legacy test-mode display text removed" "0" "$(grep -cF 'test (legacy' "$I08")"
+assert_eq "W22 (N1-560): option 6 gated on a root compose file" "1" "$(grep -cF 'Show option 6 only when `n1_compose_file "$(git rev-parse --show-toplevel)"` prints a path' "$I08")"
+assert_eq "W23 (N1-560): reconfigure menu carries the verbatim no-recommendation sentence" "1" "$(grep -cF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$I08")"
+
+AUTO_LIVE_ON=""; AUTO_LIVE_OFF=""
+eval "$(grep -m1 '^AUTO_LIVE_ON=' "$I08" || true)"
+eval "$(grep -m1 '^AUTO_LIVE_OFF=' "$I08" || true)"
+assert_eq "A0 (N1-560): step 08 defines both Auto live jq filters" "yes" "$([ -n "$AUTO_LIVE_ON" ] && [ -n "$AUTO_LIVE_OFF" ] && echo yes || echo no)"
+cfgjq() { jq "$1" "$N1_HOME/config.json" > "$T/cfg.tmp" && mv "$T/cfg.tmp" "$N1_HOME/config.json"; }
+touch "$REPO/compose.yml"
+cfg '{"localTesting":{"enabled":true,"mode":"smoke","maxFixAttempts":2,"startCommand":"make up"}}'
+assert_eq "A1 (N1-560): explicit smoke before Auto live on" "smoke" "$(mode)"
+cfgjq "${AUTO_LIVE_ON:-.}"
+assert_eq "A2 (N1-560 AC3): Auto live on over explicit mode + root compose -> live" "live" "$(mode)"
+assert_eq "A3 (N1-560): Auto live on removes mode and sets autoLive" "|true" "$(n1_config_val '.localTesting.mode')|$(n1_config_val '.localTesting.autoLive')"
+assert_eq "A4 (N1-560): Auto live on keeps enabled, maxFixAttempts and startCommand" "true|2|make up" \
+  "$(n1_config_val '.localTesting.enabled')|$(n1_config_val '.localTesting.maxFixAttempts')|$(n1_config_val '.localTesting.startCommand')"
+cfg '{"localTesting":{"enabled":false}}'
+cfgjq "${AUTO_LIVE_ON:-.}"
+assert_eq "A5 (N1-560): Auto live on from disabled enables with maxFixAttempts 3" "true|3|live" \
+  "$(n1_config_val '.localTesting.enabled')|$(n1_config_val '.localTesting.maxFixAttempts')|$(mode)"
+cfg '{"localTesting":{"enabled":true,"autoLive":true,"maxFixAttempts":3}}'
+cfgjq "${AUTO_LIVE_OFF:-.}"
+assert_eq "A6 (N1-560): Auto live off writes autoLive false -> none" "false|none" "$(n1_config_val '.localTesting.autoLive')|$(mode)"
+cfg '{"localTesting":{"enabled":true,"mode":"smoke"}}'
+cfgjq "${AUTO_LIVE_OFF:-.}"
+assert_eq "A7 (N1-560): Auto live off never touches an explicit mode" "smoke" "$(n1_config_val '.localTesting.mode')"
+rm -f "$REPO/compose.yml"
+
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]
