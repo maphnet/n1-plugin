@@ -429,6 +429,17 @@ n1_review_artifacts_ok() {
     return 1
 }
 
+n1_unresolved_review_findings() {
+    # N1-584. Prints the "- [" lines of review.md's "## For Human Review" section (to the next "## "),
+    # minus the [FIX-CAP]/[UNREVIEWED-HEAD] marker lines. Silent rc 0 with no file, a "### Verdict: PASS"
+    # first verdict (same check as n1_review_artifacts_ok) or no section. A plain filter: no field parsing.
+    local f="${1:-}"
+    [ -n "$f" ] && [ -f "$f" ] || return 0
+    [ "$(grep -m1 '^### Verdict:' "$f" 2>/dev/null | tr -d '\r')" = "### Verdict: PASS" ] && return 0
+    awk '{sub(/\r$/,"")} /^## /{s=($0 ~ /^## For Human Review[ \t]*$/); next} s && /^- \[/ && !/^- \[(FIX-CAP|UNREVIEWED-HEAD)\]/' "$f"
+    return 0
+}
+
 n1_review_reviewed_head() {
     # N1-439. Prints metadata.head (40-hex) of the last ended "review" step event of the active-run
     # ticket, over its run files in chronological order (same pointer guards as n1_review_artifacts_ok);
