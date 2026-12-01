@@ -55,23 +55,26 @@ test "$N1_LOCK_RUN_ID" = "$SECOND"
 echo 'PASS: ambiguous same-session run rejected'
 
 # --- n1_run_begin reuses a live run for the same session+ticket (N1-662) ---
-export N1_SESSION_ID=thread-burst
-unset N1_RUN_ID
-n1_run_begin NP-BURST
-BURST="$N1_RUN_ID"
-for _ in 1 2 3 4; do unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" = "$BURST"; done
-BT="$N1_HOME/memory/NP-BURST/telemetry"
-test "$(ls "$BT/locks" | wc -l)" = 1
-test "$(ls "$BT/raw/steps" | wc -l)" = 1
-test "$(n1_hook_field run_id < "$BT/telemetry.lock")" = "$BURST"
-# Another ticket in the same session still mints its own run; a closed run (no lock) is not reused.
-unset N1_RUN_ID; n1_run_begin NP-BURST2; test "$N1_RUN_ID" != "$BURST"
-rm "$BT/locks/$BURST.json"
-unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" != "$BURST"
+burst_case() {
+    export N1_SESSION_ID=thread-burst
+    unset N1_RUN_ID
+    n1_run_begin NP-BURST
+    BURST="$N1_RUN_ID"
+    for _ in 1 2 3 4; do unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" = "$BURST" || return 1; done
+    BT="$N1_HOME/memory/NP-BURST/telemetry"
+    test "$(ls "$BT/locks" | wc -l)" = 1 || return 1
+    test "$(ls "$BT/raw/steps" | wc -l)" = 1 || return 1
+    test "$(n1_hook_field run_id < "$BT/telemetry.lock")" = "$BURST" || return 1
+    # Another ticket in the same session still mints its own run; a closed run (no lock) is not reused.
+    unset N1_RUN_ID; n1_run_begin NP-BURST2; test "$N1_RUN_ID" != "$BURST" || return 1
+    rm "$BT/locks/$BURST.json"
+    unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" != "$BURST" || return 1
+}
+burst_case || { echo "FAIL: repeated n1_run_begin reuses the live run" >&2; exit 1; }
 echo 'PASS: repeated n1_run_begin reuses the live run'
 # A step-less envelope merges to no run record.
 python3 "$ROOT/hooks/telemetry-merge.py" "$N1_RUN_ID" "$BT" 2>/dev/null
-test ! -e "$BT/runs/$N1_RUN_ID.jsonl"
+test ! -e "$BT/runs/$N1_RUN_ID.jsonl" || { echo "FAIL: step-less run writes no run record" >&2; exit 1; }
 echo 'PASS: step-less run writes no run record'
 
 # --- n1_restore_run_identity (N1-32) ---
@@ -333,3 +336,4 @@ abrun AB-NOJQ n1-run-abnojq s-nojq "$LIVE" 1
 untouched AB-NOJQ n1-run-abnojq || { echo 'FAIL: live owner not protected without jq' >&2; exit 1; }
 kill "$LIVE" 2>/dev/null || true
 echo 'PASS: n1_merge_pending abandons dead idle runs and keeps live, fresh and own runs'
+
