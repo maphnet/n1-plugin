@@ -72,11 +72,12 @@ cfg '{}'
 has "wiring: pr.md points at the printed prMode= line" "$(cat "$REPO_ROOT/skills/n1-start/steps/pr.md")" 'the `prMode=` line printed by `n1_pr_entry`'
 
 # --- n1_pr_rebump (N1-566) ---
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 R="$T/r"; git init -q -b main "$R"; mkdir -p "$R/.claude-plugin" "$R/scripts"; cp "$REPO_ROOT/scripts/bump-version.sh" "$R/scripts/"
 echo '{"version":"1.2.3"}' > "$R/.claude-plugin/plugin.json"; echo '{"plugins":[{"version":"1.2.3"}]}' > "$R/.claude-plugin/marketplace.json"
-rg() { git -C "$R" -c user.email=t@t -c user.name=t "$@"; }
-rg add -A; rg commit -q -m base; rg update-ref refs/remotes/origin/main HEAD
-rg checkout -q -b feat
+rgit() { git -C "$R" -c user.email=t@t -c user.name=t "$@"; }
+rgit add -A; rgit commit -q -m base; rgit update-ref refs/remotes/origin/main HEAD
+rgit checkout -q -b feat
 cd "$R" || exit 1
 # main equals branch (bump dropped): re-bump to main patch+1
 BEFORE=$(git rev-parse HEAD)
@@ -88,10 +89,17 @@ eq "rebump: commit on top, subject names the ID" "chore: bump version to 1.2.4 (
 HEADB=$(git rev-parse HEAD)
 eq "rebump: branch above main -> silent" "" "$(n1_pr_rebump main)"
 eq "rebump: branch above main -> no commit" "$HEADB" "$(git rev-parse HEAD)"
+# two-digit patch part (lexical sort would get both wrong)
+setv() { jq --arg v "$1" '.version=$v' .claude-plugin/plugin.json > p.tmp && mv p.tmp .claude-plugin/plugin.json; git commit -qam "v$1"; }
+setv 1.2.9; git update-ref refs/remotes/origin/main HEAD; setv 1.2.10
+eq "rebump: branch 1.2.10 above main 1.2.9 -> silent" "" "$(n1_pr_rebump main)"
+setv 1.2.10; git update-ref refs/remotes/origin/main HEAD; setv 1.2.3
+eq "rebump: branch 1.2.3 below main 1.2.10 -> 1.2.11" "REBUMPED 1.2.3 1.2.11" "$(n1_pr_rebump main)"
 # no bump script: no-op
 rm -rf scripts; git update-ref refs/remotes/origin/main "$BEFORE"; jq '.version="1.2.3"' .claude-plugin/plugin.json > p.tmp && mv p.tmp .claude-plugin/plugin.json
 eq "rebump: no bump script -> silent no-op" "0:" "$(n1_pr_rebump main; echo "$?:")"
 git checkout -q -- . ; cd "$G" || exit 1
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
 # --- step wiring ---
 STEP="$REPO_ROOT/skills/n1-start/steps/pr.md"
