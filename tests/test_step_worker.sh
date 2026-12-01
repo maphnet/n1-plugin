@@ -21,6 +21,17 @@ sw() { # <helper> [args...] — runs one lib helper in a fresh shell against the
     (cd "$WT" && export HOME="$T/home" N1_ROOT="$REPO" N1_HOME="$T/n1" ID=T-1 \
         && source "$REPO/lib/preamble.sh" >/dev/null 2>&1; source "$REPO/lib/worker-step.sh" && "$@")
 }
+mkdir -p "$T/bin"
+cat > "$T/bin/gh" <<'EOG'
+#!/usr/bin/env bash
+case "${GH_MODE:-}" in
+  none) echo "no checks reported on the 'feat/x' branch" >&2; exit 1 ;;
+  zero) echo 0 ;;
+  two) echo 2 ;;
+  *) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
+esac
+EOG
+chmod +x "$T/bin/gh"
 line() { sed -n "s/^$1://p" <<<"$2" | head -1; }
 
 # entry
@@ -37,6 +48,17 @@ sw n1_sw_entry lt >/dev/null
 eq "entry lt: input file" "$(printf 'mode: live\nqa_runner_cmds: |\n  bash tests/run.sh\n  pytest -q')" "$(cat "$MEM/lt-input.md")"
 rm -f "$MEM/qa.md"; sw n1_sw_entry lt >/dev/null
 eq "entry lt: no qa.md -> empty block" "$(printf 'mode: live\nqa_runner_cmds: |')" "$(cat "$MEM/lt-input.md")"
+
+# ci no-checks probe
+nc() { GH_MODE=$1 PATH="$T/bin:$PATH" sw n1_sw_ci_no_checks "${2:-42}" 2>/dev/null; }
+eq "no-checks: none -> true" true "$(nc none)"
+eq "no-checks: zero -> true" true "$(nc zero)"
+eq "no-checks: two -> false" false "$(nc two)"
+eq "no-checks: gh error -> false" false "$(nc err)"
+eq "no-checks: bad PR -> false" false "$(nc zero 'x;y')"
+mkdir -p "$WT/.github/workflows"; : > "$WT/.github/workflows/ci.yml"
+eq "no-checks: CI config present + zero checks -> false" false "$(nc zero)"
+rm -rf "$WT/.github"
 
 # result
 printf 'status: complete\nreason: -\noutcome: success\nmetadata: \n' > "$MEM/ci-result.md"
@@ -218,6 +240,7 @@ has "ci: inline fallback keeps n1-ci" $CI 'n1:n1-ci'
 has "ci: no-pr goes inline" $CI 'ci-worker:no-pr'
 has "ci: prMode skip guard kept" $CI '\*\*If `prMode` is `"skip"`\*\*'
 eq "ci: at most 2 bash fences in the step" yes "$([ "$(grep -c '^```bash' $CI)" -le 2 ] && echo yes || echo no)"
+has "ci: no-checks fence skip" $CI 'n1_sw_ci_no_checks "\$PR".*skip_reason":"no_checks'
 has "ci: end block never after a worker result" $CI 'never after a worker result'
 has "dispatch: verbatim no-recommendation sentence" $D 'No recommendation\. The options are equivalent given the available evidence; select based on team preference\.'
 has "dispatch: headless escalation includes the run-ending recommended branch" $D 'including the guard.s branch for a recommended option that ends the run'

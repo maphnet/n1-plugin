@@ -28,7 +28,7 @@ Carry `N1_SESSION_ID` and `N1_RUN_ID` from the session routing context and `n1_r
 | 10 | `fix` | `{}` |
 | 11 | `local-testing` | run: `{"action_type":"live\|test_only","infra_started":<bool>,"app_started":<bool>,"services":[...],"scenario_types":[...],"qa_overlap_pct":<int\|null>}`; skip: `{"action_type":"skipped\|smoke_deferred","skip_reason":"<reason>"}` |
 | 12 | `pr` | `{}` |
-| 13 | `ci` | `{}` |
+| 13 | `ci` | `{}`; fence skip: `{"skip_reason":"no_checks"}` |
 | 14 | `finish` | `{}` |
 | 15 | `release` | `{}` |
 | 16 | `investigation-deliverable` | `{}` |
