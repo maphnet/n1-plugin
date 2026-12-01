@@ -71,6 +71,28 @@ cfg '{"git":{"prMode":"skip"}}'; eq "gate: skip returns early" "PRE_PR_GATE=0" "
 cfg '{}'
 has "wiring: pr.md points at the printed prMode= line" "$(cat "$REPO_ROOT/skills/n1-start/steps/pr.md")" 'the `prMode=` line printed by `n1_pr_entry`'
 
+# --- n1_pr_rebump (N1-566) ---
+R="$T/r"; git init -q -b main "$R"; mkdir -p "$R/.claude-plugin" "$R/scripts"; cp "$REPO_ROOT/scripts/bump-version.sh" "$R/scripts/"
+echo '{"version":"1.2.3"}' > "$R/.claude-plugin/plugin.json"; echo '{"plugins":[{"version":"1.2.3"}]}' > "$R/.claude-plugin/marketplace.json"
+rg() { git -C "$R" -c user.email=t@t -c user.name=t "$@"; }
+rg add -A; rg commit -q -m base; rg update-ref refs/remotes/origin/main HEAD
+rg checkout -q -b feat
+cd "$R" || exit 1
+# main equals branch (bump dropped): re-bump to main patch+1
+BEFORE=$(git rev-parse HEAD)
+eq "rebump: equal version -> REBUMPED" "REBUMPED 1.2.3 1.2.4" "$(n1_pr_rebump main)"
+eq "rebump: both manifests bumped" "1.2.4 1.2.4" "$(jq -r .version .claude-plugin/plugin.json) $(jq -r '.plugins[0].version' .claude-plugin/marketplace.json)"
+eq "rebump: commit on top, subject names the ID" "chore: bump version to 1.2.4 (PR-1)" "$(git log -1 --format=%s)"
+[ "$(git rev-parse HEAD~1)" = "$BEFORE" ] && ok "rebump: one new commit" || no "rebump: one new commit"
+# branch already above main: no-op
+HEADB=$(git rev-parse HEAD)
+eq "rebump: branch above main -> silent" "" "$(n1_pr_rebump main)"
+eq "rebump: branch above main -> no commit" "$HEADB" "$(git rev-parse HEAD)"
+# no bump script: no-op
+rm -rf scripts; git update-ref refs/remotes/origin/main "$BEFORE"; jq '.version="1.2.3"' .claude-plugin/plugin.json > p.tmp && mv p.tmp .claude-plugin/plugin.json
+eq "rebump: no bump script -> silent no-op" "0:" "$(n1_pr_rebump main; echo "$?:")"
+git checkout -q -- . ; cd "$G" || exit 1
+
 # --- step wiring ---
 STEP="$REPO_ROOT/skills/n1-start/steps/pr.md"
 fence() { awk -v n="$2" '/^```bash$/{c++; if (c==n) {f=1; next}} /^```$/{f=0} f' "$1" | sed '/^source /d'; }

@@ -39,6 +39,23 @@ n1_pr_entry() {
     IFS=$'\t' read -r PM _ < <(n1_resolve_agent pr-worker); echo "model:$PM memory:$N1_HOME/memory/$ID n1_root:$N1_ROOT worktree:$(git rev-parse --show-toplevel)"
 }
 
+n1_pr_rebump() {
+    # Usage: n1_pr_rebump <default-branch> — after a rebase (N1-566): when the branch plugin version is <= origin/<branch>'s
+    # (the rebase dropped the bump), re-bump to main patch+1 and commit both manifests. No-op without the convention.
+    # Prints REBUMPED <old> <new>, or REBUMP_FAILED <reason> with rc 1. Needs $ID for the commit message; never pushes.
+    local B="$1" M=.claude-plugin/plugin.json OLD MAIN NEW
+    [ -f scripts/bump-version.sh ] && [ -f "$M" ] || return 0
+    MAIN=$(git show "origin/$B:$M" 2>/dev/null | jq -r '.version // empty' 2>/dev/null) || return 0
+    OLD=$(jq -r '.version // empty' "$M" 2>/dev/null)
+    [[ "$MAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$OLD" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+    [ "$(printf '%s\n%s\n' "$OLD" "$MAIN" | sort -V | tail -n1)" = "$MAIN" ] || return 0
+    NEW="${MAIN%.*}.$(( ${MAIN##*.} + 1 ))"
+    bash scripts/bump-version.sh "$NEW" >/dev/null 2>&1 || { echo "REBUMP_FAILED bump-version"; return 1; }
+    git add .claude-plugin/plugin.json .claude-plugin/marketplace.json \
+        && git commit -q -m "chore: bump version to $NEW (${ID:-unknown})" || { echo "REBUMP_FAILED commit"; return 1; }
+    echo "REBUMPED $OLD $NEW"
+}
+
 n1_pr_outcome() {
     # Usage: n1_pr_outcome — emits the run outcome record (n1_emit_outcome); rc 1 with an error when implementation.md is missing.
     local QA_FIX REVIEW_FIX QA_FIRST REVIEW_FIRST FIX_TOTAL FP_FILE C0 HARD_FIRST="" BLOCKING_C1 BC_VERDICT DISCARDED
