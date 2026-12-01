@@ -78,7 +78,7 @@ Used when the config has no missing keys and `/n1-init` received arguments other
 |---|---|---|
 | Local testing | `localTesting`, `autoLive`, auto live, local testing, `startCommand`, `teardownCommand`, smoke | **Local Testing Configuration** "On reconfiguration" (the menu includes the Auto live option) |
 | PR mode and branches | `git`, `prMode`, pr mode, `defaultBranch`, `branchPattern` | **Git Configuration** and **PR Mode Configuration** "On reconfiguration" |
-| Tracker | `tracker`, jira, youtrack, knowledge base | **Tracker Setup** "On reconfiguration" |
+| Tracker | `tracker`, jira, youtrack, knowledge base | **Tracker Setup** (whole step; it has no reconfigure variant), then **Knowledge Base Configuration** "On reconfiguration" only when the arguments mention knowledge base |
 | Assign to creator | `assignToCreator` | **Assign to Creator Configuration** "On reconfiguration" |
 | Ticket tagging | `ticketTagging`, tagging | **Ticket Tagging Configuration** "On reconfiguration" |
 | Observability | `observability`, logs, sentry | **Observability Configuration** "On reconfiguration" |
