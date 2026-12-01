@@ -562,7 +562,7 @@ test_story_base_wiring() {
     assert_eq "story-wiring: prepare bump skip" "yes" "$(grep -q 'Story child or queue child: make no version-bump commit' "$pp" && echo yes || echo no)"
     assert_eq "story-wiring: rebase target via DEFAULT_BRANCH" "yes" "$(grep -qF 'git rebase "origin/$DEFAULT_BRANCH"' "$pc" && echo yes || echo no)"
     assert_eq "story-wiring: PR base via DEFAULT_BRANCH" "yes" "$(grep -qF -- '--base "$DEFAULT_BRANCH"' "$pc" && echo yes || echo no)"
-    assert_eq "story-wiring: every push-create snippet re-derives the base from n1_story_base (SEC-1)" "4" "$(grep -c 'DEFAULT_BRANCH="\$SB"' "$pc")"
+    assert_eq "story-wiring: every push-create snippet re-derives the base from n1_story_base (SEC-1)" "5" "$(grep -c 'DEFAULT_BRANCH="\$SB"' "$pc")"
     assert_eq "story-wiring: adopt checkout re-anchors branch-point (CR-2)" "yes" \
         "$(grep -qF 'rev-parse "origin/$SB" > "$BP"' "$REPO_ROOT/skills/n1-start/procedures/workspace-isolation.md" && echo yes || echo no)"
     local sc="$REPO_ROOT/skills/n1-pr/procedures/story-child.md"

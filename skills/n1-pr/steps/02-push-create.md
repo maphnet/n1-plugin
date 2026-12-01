@@ -41,6 +41,25 @@ git rebase "origin/$DEFAULT_BRANCH" && { n1_head_record "$PRE_REBASE"; n1_review
 
 `HEAD_RECORD_FAILED` in the rebase output: the rebased head is not recorded and `n1_review_pin set` will refuse it. Do not push; fix the cause the marker names (set `ID` to the ticket ID when it says `unbound`), re-run `n1_head_record "$(git rev-parse ORIG_HEAD)"`, and push only when it prints nothing.
 
+**After a successful rebase, re-bump if the rebase dropped the version bump** (skip for a story or queue child: `SB` non-empty; it makes no bump). When the branch plugin version is not above `origin/${DEFAULT_BRANCH}`'s, this commits a new bump (main patch+1) and records the new head; nothing is printed otherwise:
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/codex-review.sh"
+source "$N1_ROOT/lib/pr-step.sh"
+ID="<ticket ID from Step 1, or empty>"
+case "$ID" in *[!A-Za-z0-9_-]*) ID="";; esac
+DEFAULT_BRANCH="<DEFAULT_BRANCH printed by prepare>"
+SB=$(n1_story_base) || { echo "invalid story base: STOP"; exit 1; }; [ -z "$SB" ] || DEFAULT_BRANCH="$SB"
+if [ -z "$SB" ]; then
+  FROM=$(git rev-parse HEAD)
+  OUT=$(n1_pr_rebump "$DEFAULT_BRANCH"); echo "$OUT"
+  case "$OUT" in REBUMPED*) n1_head_record "$FROM"; n1_review_reanchor "$FROM";; esac
+fi
+```
+
+`REBUMP_FAILED` or `HEAD_RECORD_FAILED` in that output: do not push; fix the cause the marker names and re-run the snippet.
+
 **If rebase succeeds (exit 0):** Branch is clean. Push using `--force-with-lease` (required because rebase rewrites history):
 
 ```bash
