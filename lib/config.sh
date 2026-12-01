@@ -435,7 +435,7 @@ n1_unresolved_review_findings() {
     # first verdict (same check as n1_review_artifacts_ok) or no section. A plain filter: no field parsing.
     local f="${1:-}"
     [ -n "$f" ] && [ -f "$f" ] || return 0
-    [ "$(grep -m1 '^### Verdict:' "$f" 2>/dev/null)" = "### Verdict: PASS" ] && return 0
+    [ "$(grep -m1 '^### Verdict:' "$f" 2>/dev/null | tr -d '\r')" = "### Verdict: PASS" ] && return 0
     awk '{sub(/\r$/,"")} /^## /{s=($0 ~ /^## For Human Review[ \t]*$/); next} s && /^- \[/ && !/^- \[(FIX-CAP|UNREVIEWED-HEAD)\]/' "$f"
     return 0
 }

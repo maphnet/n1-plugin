@@ -42,6 +42,8 @@ printf '### Verdict: FAIL\n## For Human Review\n\n## Next\n- [CR-1] x — y\n' >
 expect "empty section prints nothing" "" "$(n1_unresolved_review_findings "$T/empty.md")"
 printf '### Verdict: FAIL\r\n## For Human Review\r\n- [CR-1] Medium a.sh:3 — t\r\n' > "$T/crlf.md"
 expect "CRLF heading and line stripped" "- [CR-1] Medium a.sh:3 — t" "$(n1_unresolved_review_findings "$T/crlf.md")"
+printf '### Verdict: PASS\r\n## For Human Review\r\n- [CR-1] Medium a.sh:3 — t\r\n' > "$T/crlfpass.md"
+expect "CRLF PASS verdict yields nothing" "" "$(n1_unresolved_review_findings "$T/crlfpass.md")"
 printf '### Verdict: FAIL\n## For Human Review  \n- [CR-1] Medium a.sh:3 — t\n' > "$T/sp.md"
 expect "trailing-space heading matches" "- [CR-1] Medium a.sh:3 — t" "$(n1_unresolved_review_findings "$T/sp.md")"
 expect "missing file prints nothing" "" "$(n1_unresolved_review_findings "$T/none.md")"
