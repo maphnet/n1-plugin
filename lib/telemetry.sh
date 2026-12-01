@@ -19,12 +19,16 @@ n1_run_begin() {
     # A live lock (still on disk) for this session and ticket means the run is already open: reuse it
     # instead of minting a stub envelope per call (N1-662). Newest lock wins; fail-open on bad locks.
     if [ -n "$session" ]; then
-        local lock run
-        for lock in $(ls -r "$tdir"/locks/*.json 2>/dev/null); do
+        local lock run locks i
+        locks=("$tdir"/locks/*.json)
+        for ((i=${#locks[@]}-1; i>=0; i--)); do
+            lock="${locks[i]}"; [ -f "$lock" ] || continue
             [ "$(n1_hook_field session_id < "$lock")" = "$session" ] || continue
             [ "$(n1_hook_field ticket_id < "$lock")" = "$ticket" ] || continue
             run=$(n1_hook_field run_id < "$lock")
             _n1_valid_run_id "$run" || continue
+            # A run already closed (envelope_close written) is never reused.
+            grep -q '"layer"[[:space:]]*:[[:space:]]*"envelope_close"' "$tdir/raw/steps/$run.jsonl" 2>/dev/null && continue
             N1_RUN_ID="$run"
             N1_VERSION=$(n1_hook_field n1_version < "$lock")
             case "$N1_VERSION" in *[!0-9A-Za-z.+-]*) N1_VERSION="" ;; esac

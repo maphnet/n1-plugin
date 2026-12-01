@@ -29,4 +29,6 @@ fi
 
 "$PY" "${SCRIPT_DIR}/telemetry-merge.py" "$RUN_ID" "$TELEM_DIR" \
     --n1-version "$N1_VERSION" --project "$PROJECT_NAME"
-echo "Telemetry merged: ${TELEM_DIR}/runs/${RUN_ID}.jsonl" >&2
+if [ -f "${TELEM_DIR}/runs/${RUN_ID}.jsonl" ]; then
+    echo "Telemetry merged: ${TELEM_DIR}/runs/${RUN_ID}.jsonl" >&2
+fi

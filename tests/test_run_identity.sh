@@ -67,6 +67,9 @@ burst_case() {
     test "$(n1_hook_field run_id < "$BT/telemetry.lock")" = "$BURST" || return 1
     # Another ticket in the same session still mints its own run; a closed run (no lock) is not reused.
     unset N1_RUN_ID; n1_run_begin NP-BURST2; test "$N1_RUN_ID" != "$BURST" || return 1
+    printf '{"layer":"envelope_close","run_id":"%s"}\n' "$BURST" >> "$BT/raw/steps/$BURST.jsonl"
+    unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" != "$BURST" || return 1
+    BURST="$N1_RUN_ID"
     rm "$BT/locks/$BURST.json"
     unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" != "$BURST" || return 1
 }
@@ -222,7 +225,7 @@ if ! jq -e '.layer == "envelope_close"' <<< "$L" >/dev/null 2>&1; then echo "FAI
 echo 'PASS: n1_close_run escapes overview values in envelope_close'
 
 # N1-479: close with ID unset derives the ticket from the bound run's lock; unresolvable run writes nothing
-ID=CL-F; n1_run_begin "$ID"; CF="$N1_RUN_ID"
+ID=CL-F; n1_run_begin "$ID"; CF="$N1_RUN_ID"; add_step CL-F "$CF"
 unset ID
 FINAL_OUTCOME=pr_created ESTIMATED_TIER=simple n1_close_run
 test -s "$N1_HOME/memory/CL-F/telemetry/runs/$CF.jsonl"
