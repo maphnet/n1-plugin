@@ -1393,6 +1393,13 @@ escape_json_val() {
     s="${s//$'\n'/\\n}"
     s="${s//$'\r'/\\r}"
     s="${s//$'\t'/\\t}"
+    # Remaining C0 controls (0x01-0x1F) are invalid raw in a JSON string; \n \r \t are handled above.
+    local i c e
+    for i in {1..8} 11 12 {14..31}; do
+        printf -v e '\\u%04x' "$i"
+        printf -v c "\\x$(printf '%02x' "$i")"
+        s="${s//"$c"/$e}"
+    done
     printf '%s' "$s"
 }
 

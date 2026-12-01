@@ -373,6 +373,25 @@ assert_eq "N1-593: head (end-only raw events) keeps one window" "1" \
   "$(jq '[.steps[] | select(.step=="head")] | length' "$OUT11")"
 assert_eq "N1-593: total windows (head, qa, 3 review, 3 fix, local-testing)" "9" "$(jq '.steps | length' "$OUT11")"
 
+# ==== Test N1-453: escape_json_val escapes every C0 control character ====
+source "$REPO_ROOT/lib/config.sh"
+ALLC0_OK=1
+for i in {1..31}; do
+    printf -v ch "\\x$(printf '%02x' "$i")"
+    [ "$(printf '"%s"' "$(escape_json_val "a${ch}b")" | jq -j . | od -An -tx1 | tr -d ' \n')" = "61$(printf '%02x' "$i")62" ] || { ALLC0_OK=0; echo "C0 0x$(printf '%02x' "$i") failed"; }
+done
+assert_eq "N1-453: bytes 0x01-0x1F round-trip through jq" "1" "$ALLC0_OK"
+assert_eq "N1-453: existing escapes unchanged" 'a\\b\"c\nd\re\tf' "$(escape_json_val $'a\\b"c\nd\re\tf')"
+assert_eq "N1-453: ESC becomes \\u001b" 'x\u001by' "$(escape_json_val $'x\033y')"
+E453="$T/home/memory/E453/telemetry"
+mkdir -p "$E453/raw/steps" "$E453/raw/agents"
+echo '{"run_id":"r-E453","n1_version":"5.0.0"}' > "$E453/telemetry.lock"
+printf '{"layer":"envelope","started_at":"2026-09-01T10:00:00Z","ticket_id":"E453","session_id":"%s","host":"claude-code"}\n' \
+    "$(escape_json_val $'s\033[0m')" > "$E453/raw/steps/r-E453.jsonl"
+: > "$E453/raw/agents/r-E453.jsonl"
+bash "$REPO_ROOT/hooks/telemetry-merge.sh" "r-E453" "$E453" 2>/dev/null
+assert_eq "N1-453: event with raw ESC is kept in merged record" "$(printf 's\033[0m')" "$(jq -r '.session_id' "$E453/runs/r-E453.jsonl")"
+
 echo "---"
 echo "$((PASS+FAIL)) tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
