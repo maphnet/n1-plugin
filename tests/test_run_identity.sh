@@ -73,7 +73,8 @@ burst_case() {
 burst_case || { echo "FAIL: repeated n1_run_begin reuses the live run" >&2; exit 1; }
 echo 'PASS: repeated n1_run_begin reuses the live run'
 # A step-less envelope merges to no run record.
-python3 "$ROOT/hooks/telemetry-merge.py" "$N1_RUN_ID" "$BT" 2>/dev/null
+out=$(python3 "$ROOT/hooks/telemetry-merge.py" "$N1_RUN_ID" "$BT" 2>&1) || { echo "FAIL: step-less merge exits 0 (crashed: $out)" >&2; exit 1; }
+case "$out" in *"no steps"*) ;; *) echo "FAIL: step-less merge reports no steps (got: $out)" >&2; exit 1 ;; esac
 test ! -e "$BT/runs/$N1_RUN_ID.jsonl" || { echo "FAIL: step-less run writes no run record" >&2; exit 1; }
 echo 'PASS: step-less run writes no run record'
 
@@ -310,6 +311,9 @@ abrun AB-FRESH n1-run-abfresh s-fresh - 0           # pid-less pointer, active w
 abrun AB-LEGACY n1-run-ablegacy s-legacy - 1        # pid-less pointer, idle: age decides
 abrun AB-NOPTR n1-run-abnoptr s-noptr none 1        # pointer cleared (handoff), idle
 abrun AB-SELF n1-run-abself s-self none 1           # the current session's own lock
+abrun AB-NOSTEP n1-run-abnostep s-nostep - 1        # step-less, pointer without pid, idle
+printf '%s\n' '{"layer":"envelope","run_id":"n1-run-abnostep","session_id":"s-nostep","started_at":"2026-01-01T00:00:00Z"}' > "$AB/memory/AB-NOSTEP/telemetry/raw/steps/n1-run-abnostep.jsonl"
+touch -d '2 days ago' "$AB/memory/AB-NOSTEP/telemetry/raw/steps/n1-run-abnostep.jsonl"
 ( export N1_HOME="$AB" N1_SESSION_ID=s-self; unset N1_RUN_ID; n1_merge_pending "$AB/memory" )
 abandoned() { # <ticket> <run>: merged as abandoned, both locks gone
     grep -Eq '"final_outcome": ?"abandoned"' "$AB/memory/$1/telemetry/runs/$2.jsonl" 2>/dev/null \
@@ -325,6 +329,11 @@ done
 grep envelope_close "$AB/memory/AB-DEAD/telemetry/raw/steps/n1-run-abdead.jsonl" \
     | jq -e '.final_outcome == "abandoned" and .type == "bug" and .estimated_tier == "standard" and .ticket_id == "AB-DEAD"' >/dev/null \
     || { echo 'FAIL: abandoned envelope lacks overview type/tier' >&2; exit 1; }
+# Step-less abandoned run: no run record, but locks and pointer are removed and the close is written.
+{ grep -q '"final_outcome": *"abandoned"' "$AB/memory/AB-NOSTEP/telemetry/raw/steps/n1-run-abnostep.jsonl" \
+    && [ ! -e "$AB/memory/AB-NOSTEP/telemetry/runs/n1-run-abnostep.jsonl" ] \
+    && [ ! -e "$AB/memory/AB-NOSTEP/telemetry/locks/n1-run-abnostep.json" ] \
+    && [ ! -e "$AB/memory/AB-NOSTEP/telemetry/telemetry.lock" ]; } || { echo 'FAIL: step-less abandoned run removes both locks without a run record' >&2; exit 1; }
 for c in AB-LIVE:n1-run-ablive AB-FRESH:n1-run-abfresh AB-SELF:n1-run-abself; do
     untouched "${c%%:*}" "${c#*:}" || { echo "FAIL: $c was merged" >&2; exit 1; }
 done
