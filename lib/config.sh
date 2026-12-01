@@ -436,7 +436,7 @@ n1_unresolved_review_findings() {
     local f="${1:-}"
     [ -n "$f" ] && [ -f "$f" ] || return 0
     [ "$(grep -m1 '^### Verdict:' "$f" 2>/dev/null)" = "### Verdict: PASS" ] && return 0
-    awk '/^## /{s=($0=="## For Human Review"); next} s && /^- \[/ && !/^- \[(FIX-CAP|UNREVIEWED-HEAD)\]/' "$f"
+    awk '{sub(/\r$/,"")} /^## /{s=($0 ~ /^## For Human Review[ \t]*$/); next} s && /^- \[/ && !/^- \[(FIX-CAP|UNREVIEWED-HEAD)\]/' "$f"
     return 0
 }
 
