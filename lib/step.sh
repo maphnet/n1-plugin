@@ -172,7 +172,7 @@ _n1_rw_sample() {
 # (written by hooks/notify-question.sh) with the saved state and prints one "n1-run <ID>: ..." line per change.
 # State "start live step cur pr qhash" (\x1f-separated) lives in memory/<ID>/.watch.<sid>: re-running the
 # identical command after a host deadline resumes with no gap and no duplicates; with no state it
-# baselines current values (no replay of earlier steps or a stale question.json).
+# baselines current values (no replay of earlier steps); a question.json written within the grace window is announced, an older one is stale.
 # Ends with "Watch ended." (state removed, rc 0) on step: done, when the agent was owner:live and no
 # longer is, or when it never goes live within ${N1_RUN_WATCH_GRACE:-300}s of the first start.
 # ponytail: last-value polling collapses a step that starts and ends within one poll into its finished line; follow raw/steps jsonl if per-step detail is needed.
@@ -197,6 +197,8 @@ n1_run_watch() {
             && [[ "$start" =~ ^[0-9]+$ ]] && [[ "$live" =~ ^[01]$ ]]; }; then
         _n1_rw_sample
         start=$(date +%s); live=0; step="$n_step"; cur="$n_cur"; pr="$n_pr"; qh="$n_qh"
+        # A question written since the handoff began (within the grace window) is announced; older ones are stale.
+        [ -n "$qh" ] && [ $(( start - $(stat -c %Y "$dir/question.json" 2>/dev/null || echo 0) )) -le "$grace" ] && qh=""
     fi
     while true; do
         # Liveness first, so lines the agent wrote just before exiting are relayed before the exit line.
@@ -227,7 +229,7 @@ n1_run_watch() {
         elif [ $(( $(date +%s) - start )) -gt "$grace" ]; then
             printf 'n1-run %s: agent in workspace %s did not start within %ss. Watch ended.\n' "$id" "$name" "$grace"; rm -f "$state"; return 0
         fi
-        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$start" "$live" "$step" "$cur" "$pr" "$qh" > "$state" 2>/dev/null
+        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$start" "$live" "$step" "$cur" "$pr" "$qh" > "$state.tmp" 2>/dev/null && mv -f "$state.tmp" "$state" 2>/dev/null
         sleep "$poll"
     done
 }
