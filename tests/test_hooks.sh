@@ -973,6 +973,8 @@ AB_TELEM="$N1_HOME/memory/T-ABANDON/telemetry"
 mkdir -p "$AB_TELEM/locks" "$AB_TELEM/raw/steps" "$AB_TELEM/runs"
 echo '{"run_id":"n1-run-abhook","n1_version":"3.14.1","host":"claude-code","session_id":"s-gone"}' > "$AB_TELEM/locks/n1-run-abhook.json"
 echo '{"layer":"envelope","run_id":"n1-run-abhook","started_at":"2026-01-01T00:00:00Z"}' > "$AB_TELEM/raw/steps/n1-run-abhook.jsonl"
+echo '{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-01-01T00:00:00Z"}' >> "$AB_TELEM/raw/steps/n1-run-abhook.jsonl"
+echo '{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-01-01T00:00:10Z","outcome":"pass"}' >> "$AB_TELEM/raw/steps/n1-run-abhook.jsonl"
 AB_DEAD=99999; while kill -0 "$AB_DEAD" 2>/dev/null; do AB_DEAD=$((AB_DEAD-1)); done
 echo "{\"ticketId\":\"T-ABANDON\",\"runId\":\"n1-run-abhook\",\"pid\":$AB_DEAD}" > "$N1_HOME/active-run.s-gone.json"
 touch -d '2 days ago' "$AB_TELEM/locks/n1-run-abhook.json" "$AB_TELEM/raw/steps/n1-run-abhook.jsonl"
@@ -1078,6 +1080,8 @@ tail_msg() { echo '{"type":"assistant","timestamp":"'"$2"'","message":{"id":"'"$
 tail_msg a 2026-01-01T00:00:30.000Z > "$TAIL_TR"
 {
     echo '{"layer":"envelope","run_id":"run-stop-tail","host":"claude-code","session_id":"s-stop-tail","session_transcript_path":"'"$TAIL_TR"'","started_at":"2026-01-01T00:00:00Z"}'
+    echo '{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-01-01T00:00:00Z"}'
+    echo '{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-01-01T00:00:10Z","outcome":"pass"}'
     echo '{"layer":"envelope_close","run_id":"run-stop-tail","completed_at":"2026-01-01T00:01:00Z","final_outcome":"pr_created"}'
 } > "$TAIL_TELEM/raw/steps/run-stop-tail.jsonl"
 echo '{"run_id":"run-stop-tail","n1_version":"3.14.1","host":"claude-code","session_id":"s-stop-tail"}' > "$TAIL_TELEM/locks/run-stop-tail.json"

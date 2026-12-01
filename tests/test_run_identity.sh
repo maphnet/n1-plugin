@@ -44,8 +44,8 @@ assert row['host'] == 'claude-code' and row['session_id'] == 'thread-a'
 assert row['run_id'] and row['started_at']
 PY
 echo 'PASS: concurrent run/session isolation'
-# Same-session overlapping runs require an explicit run, not latest-mtime.
-n1_run_begin NP-A
+# Same-session overlapping runs (different tickets) require an explicit run, not latest-mtime.
+n1_run_begin NP-A2
 SECOND="$N1_RUN_ID"
 unset N1_RUN_ID
 if n1_read_lock "$N1_HOME/memory"; then echo 'ambiguous same-session run selected' >&2; exit 1; fi
@@ -53,6 +53,26 @@ export N1_RUN_ID="$SECOND"
 n1_read_lock "$N1_HOME/memory"
 test "$N1_LOCK_RUN_ID" = "$SECOND"
 echo 'PASS: ambiguous same-session run rejected'
+
+# --- n1_run_begin reuses a live run for the same session+ticket (N1-662) ---
+export N1_SESSION_ID=thread-burst
+unset N1_RUN_ID
+n1_run_begin NP-BURST
+BURST="$N1_RUN_ID"
+for _ in 1 2 3 4; do unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" = "$BURST"; done
+BT="$N1_HOME/memory/NP-BURST/telemetry"
+test "$(ls "$BT/locks" | wc -l)" = 1
+test "$(ls "$BT/raw/steps" | wc -l)" = 1
+test "$(n1_hook_field run_id < "$BT/telemetry.lock")" = "$BURST"
+# Another ticket in the same session still mints its own run; a closed run (no lock) is not reused.
+unset N1_RUN_ID; n1_run_begin NP-BURST2; test "$N1_RUN_ID" != "$BURST"
+rm "$BT/locks/$BURST.json"
+unset N1_RUN_ID; n1_run_begin NP-BURST; test "$N1_RUN_ID" != "$BURST"
+echo 'PASS: repeated n1_run_begin reuses the live run'
+# A step-less envelope merges to no run record.
+python3 "$ROOT/hooks/telemetry-merge.py" "$N1_RUN_ID" "$BT" 2>/dev/null
+test ! -e "$BT/runs/$N1_RUN_ID.jsonl"
+echo 'PASS: step-less run writes no run record'
 
 # --- n1_restore_run_identity (N1-32) ---
 R="$T/restore"; mkdir -p "$R"
@@ -145,7 +165,9 @@ echo 'PASS: emitters drop events with empty run id'
 
 # --- n1_close_run binds to the ticket (N1-193 CR-1) ---
 export N1_SESSION_ID=thread-close N1_ROOT="$ROOT"
-ID=CL-A; n1_run_begin "$ID"; CA="$N1_RUN_ID"
+# Step-less runs write no record (N1-662), so runs that must merge get one step.
+add_step() { printf '%s\n' '{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-01-01T00:00:00Z"}' '{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-01-01T00:00:10Z","outcome":"pass"}' >> "$N1_HOME/memory/$1/telemetry/raw/steps/$2.jsonl"; }
+ID=CL-A; n1_run_begin "$ID"; CA="$N1_RUN_ID"; add_step CL-A "$CA"
 ID=CL-B; n1_run_begin "$ID"; CB="$N1_RUN_ID"
 ID=CL-A; N1_RUN_ID="$CB"   # pointer/ambient overwritten by ticket B
 FINAL_OUTCOME=pr_created ESTIMATED_TIER=simple n1_close_run
@@ -159,7 +181,7 @@ test -f "$N1_HOME/memory/CL-B/telemetry/locks/$CB.json"
 echo 'PASS: n1_close_run closes the ticket own run'
 
 # N1-434: close without FINAL_OUTCOME/ESTIMATED_TIER in env derives them from overview.md
-ID=CL-D; n1_run_begin "$ID"; CD="$N1_RUN_ID"
+ID=CL-D; n1_run_begin "$ID"; CD="$N1_RUN_ID"; add_step CL-D "$CD"
 printf -- '---\ntier: standard\n---\n# CL-D\n\n## Pending\nawaiting: merge\npr: 123\n' > "$N1_HOME/memory/CL-D/overview.md"
 (unset FINAL_OUTCOME ESTIMATED_TIER; n1_close_run)
 for f in steps runs; do
@@ -173,7 +195,7 @@ grep envelope_close "$N1_HOME/memory/CL-D/telemetry/raw/steps/$CD.jsonl" | tail 
 echo 'PASS: n1_close_run derives outcome and tier from overview.md, env wins'
 
 # N1-482: frontmatter pr_url and a ## Finish pr_url also derive pr_created; other sections do not
-ID=CL-F; n1_run_begin "$ID"; CF="$N1_RUN_ID"
+ID=CL-F; n1_run_begin "$ID"; CF="$N1_RUN_ID"; add_step CL-F "$CF"
 printf -- '---\ntier: simple\npr_url: https://example.test/pr/7\n---\n# CL-F\n' > "$N1_HOME/memory/CL-F/overview.md"
 (unset FINAL_OUTCOME ESTIMATED_TIER; n1_close_run)
 grep envelope_close "$N1_HOME/memory/CL-F/telemetry/raw/steps/$CF.jsonl" | tail -1 | grep -q '"final_outcome":"pr_created"' || { echo "FAIL: n1_close_run derives pr_created from frontmatter pr_url" >&2; exit 1; }
@@ -210,7 +232,7 @@ echo 'PASS: n1_close_run with ID unset derives the ticket from the run lock, no-
 
 # --- N1-646: n1-finish closes this session's n1-start run that FINALIZE never closed (compaction) ---
 export N1_SESSION_ID=thread-fin
-ID=FN-A; n1_run_begin "$ID"; FA="$N1_RUN_ID"
+ID=FN-A; n1_run_begin "$ID"; FA="$N1_RUN_ID"; add_step FN-A "$FA"
 unset N1_RUN_ID N1_VERSION
 SA="$N1_HOME/memory/FN-A/telemetry/raw/steps/$FA.jsonl"
 n1_close_unfinalized_run FN-A pr_created
@@ -234,7 +256,11 @@ export N1_SESSION_ID=thread-fin
 n1_close_unfinalized_run FN-C pr_created
 if grep -q envelope_close "$N1_HOME/memory/FN-C/telemetry/raw/steps/$FC.jsonl"; then echo 'FAIL: foreign run closed' >&2; exit 1; fi
 # Two unfinalized runs of this session on one ticket: ambiguous, no guess.
-ID=FN-D; n1_run_begin "$ID"; FD1="$N1_RUN_ID"; n1_run_begin "$ID"; FD2="$N1_RUN_ID"; unset N1_RUN_ID
+# n1_run_begin now reuses a live run (N1-662), so forge the second run as a copy under another id.
+ID=FN-D; n1_run_begin "$ID"; FD1="$N1_RUN_ID"; FD2="${FD1}x"; unset N1_RUN_ID
+FDT="$N1_HOME/memory/FN-D/telemetry"
+sed "s/$FD1/$FD2/" "$FDT/locks/$FD1.json" > "$FDT/locks/$FD2.json"
+sed "s/$FD1/$FD2/" "$FDT/raw/steps/$FD1.jsonl" > "$FDT/raw/steps/$FD2.jsonl"
 n1_close_unfinalized_run FN-D pr_created
 if grep -q envelope_close "$N1_HOME/memory/FN-D/telemetry/raw/steps/$FD1.jsonl" "$N1_HOME/memory/FN-D/telemetry/raw/steps/$FD2.jsonl"; then
     echo 'FAIL: ambiguous run closed' >&2; exit 1; fi
@@ -264,6 +290,7 @@ abrun() { # <ticket> <run> <session> <pid|-|none> <aged 1|0>   "-" = pointer wit
     printf '{"run_id":"%s","n1_version":"9.9.9","ticket_id":"%s","host":"claude-code","session_id":"%s"}\n' "$2" "$1" "$3" > "$td/locks/$2.json"
     cp "$td/locks/$2.json" "$td/telemetry.lock"
     printf '{"layer":"envelope","run_id":"%s","session_id":"%s","started_at":"2026-01-01T00:00:00Z"}\n' "$2" "$3" > "$td/raw/steps/$2.jsonl"
+    printf '%s\n' '{"layer":"step","step":"analysis","step_number":1,"started_at":"2026-01-01T00:00:00Z"}' '{"layer":"step","step":"analysis","step_number":1,"completed_at":"2026-01-01T00:00:10Z","outcome":"pass"}' >> "$td/raw/steps/$2.jsonl"
     case "$4" in
         none) ;;
         -) printf '{"ticketId":"%s","runId":"%s","worktreePath":null,"branch":""}\n' "$1" "$2" > "$AB/active-run.$3.json" ;;
