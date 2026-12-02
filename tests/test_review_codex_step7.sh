@@ -158,6 +158,17 @@ eq "fix scope: no new commit -> push:none" "push:none" "$(n1_review_fix_scope "$
 has "fix scope: invalid pre-fix SHA fails closed" "$(n1_review_fix_scope HEAD~1)" "kept="
 [ -e "$MEM/codex-gate-blocked" ] && ok "fix scope: kept= writes the push block" || no "fix scope: kept= writes the push block"
 rm -f "$MEM/codex-gate-blocked" "$MEM"/codex-bg.* "$MEM/codex-blocked-fix.patch"
+# N1-668 SEC-4: in-diff CI path passes only with the exact re-reviewed opt-in.
+printf '%s %s\n' "$(date +%s)" "$BASE_SHA" > "$MEM/codex-bg.started"
+mkdir -p .github; echo a > .github/ci.yml; git add .github/ci.yml; gc -m add-ci
+for arg in "" strict ci-exact; do
+  START=$(git rev-parse HEAD); echo b >> .github/ci.yml; gc -am ci-fix
+  OUT=$(n1_review_fix_scope "$START" $arg); has "fix scope: CI edit blocked with arg '$arg'" "$OUT" "push:blocked"
+  eq "fix scope: HEAD reset with arg '$arg'" "$START" "$(git rev-parse HEAD)"
+done
+START=$(git rev-parse HEAD); echo b >> .github/ci.yml; gc -am ci-fix
+eq "fix scope: CI edit passes with re-reviewed" "push:ok" "$(n1_review_fix_scope "$START" re-reviewed)"
+rm -f "$MEM/codex-gate-blocked" "$MEM"/codex-bg.* "$MEM/codex-blocked-fix.patch"
 
 # --- validate phase wiring (codex-triage-worker.md) ---
 W="$REPO_ROOT/skills/n1-pr/procedures/codex-triage-worker-validate.md"
@@ -190,6 +201,8 @@ has "fix.md: kept= stops and escalates" "$(cat "$FX")" '`kept=` or `tree:restore
 has "review-codex.md: validate failure removes the codex-step7 marker" "$(cat "$RC")" 'rm -f "$N1_HOME/memory/$ID/codex-step7" "$N1_HOME/memory/$ID/codex-step7.pending"'
 SOFT_BLOCK=$(sed -n '/^SOFT-ONLY, after the developer returns/,/^\*\*Security findings/p' "$FX")
 has "fix.md: SOFT-ONLY runs the scope gate" "$SOFT_BLOCK" 'n1_review_fix_scope "$PRE_FIX_SHA"'
+has "fix.md: FAIL-only gate passes re-reviewed" "$(sed -n '/^FAIL-only:/,$p' "$FX")" 'n1_review_fix_scope "$PRE_FIX_SHA" re-reviewed'
+lacks "fix.md: SOFT-ONLY gate stays strict" "$SOFT_BLOCK" 're-reviewed'
 has "fix.md: SOFT-ONLY gate only when CX findings exist" "$SOFT_BLOCK" "grep -q '^- \[CX-[0-9]'"
 
 # --- n1-pr wiring (01-prepare.md, 03-codex-review.md) ---

@@ -196,7 +196,8 @@ n1_review_codex_index() {
 }
 
 n1_review_fix_scope() {
-    # Usage: n1_review_fix_scope <START sha> — N1-517: the N1-405 scope gate for a Step 8 FAIL pass that fixed [CX-N] findings.
+    # Usage: n1_review_fix_scope <START sha> [re-reviewed] — N1-517: the N1-405 scope gate for a Step 8 FAIL pass that fixed [CX-N] findings.
+    # Only the exact literal "re-reviewed" (caller returns to Step 7 re-review) lets in-diff CI paths pass; anything else is strict (N1-668).
     # Allowlist = files of the Step 7 branch diff (codex-bg.started base...START). Prints one push: line; fails closed
     # (kept= writes the codex-gate-blocked marker that every push path refuses on). No head record: Step 7 re-reviews the fix.
     local START="${1:-}" MEM="$N1_HOME/memory/$ID" BASE TIP T OUT
@@ -206,7 +207,7 @@ n1_review_fix_scope() {
     [[ "${ID:-}" =~ ^[A-Za-z0-9_-]+$ && -n "$T" && $START =~ ^[0-9a-f]{40,64}$ && $BASE =~ ^[0-9a-f]{40,64}$ ]] \
       && git -c core.quotePath=false diff --no-renames --name-only "$BASE...$START" > "$T/allowed.txt" && printf '%s\n' "$START" > "$T/start" \
       || { n1_codex_gate_block "${ID:-}" "$START"; [ -z "$T" ] || rm -rf "$T"; echo "push:blocked paths=gate-unavailable kept=$TIP"; return 0; }
-    OUT=$(bash "$_n1_review_step_dir/../scripts/codex-push-gate.sh" "$T/start" "$T/allowed.txt" "$MEM/codex-blocked-fix.patch") || OUT=""
+    OUT=$(bash "$_n1_review_step_dir/../scripts/codex-push-gate.sh" "$T/start" "$T/allowed.txt" "$MEM/codex-blocked-fix.patch" ${2:+"$([ "$2" = re-reviewed ] && echo ci-exact)"}) || OUT=""
     rm -rf "$T"
     case "$OUT" in push:ok|push:none|push:blocked\ *) ;; *) OUT="push:blocked paths=gate-unavailable";; esac
     if [ "$OUT" = "push:blocked paths=gate-unavailable" ]; then
