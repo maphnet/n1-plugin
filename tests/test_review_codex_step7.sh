@@ -169,6 +169,16 @@ done
 START=$(git rev-parse HEAD); echo b >> .github/ci.yml; gc -am ci-fix
 eq "fix scope: CI edit passes with re-reviewed" "push:ok" "$(n1_review_fix_scope "$START" re-reviewed)"
 rm -f "$MEM/codex-gate-blocked" "$MEM"/codex-bg.* "$MEM/codex-blocked-fix.patch"
+# N1-605: a fix commit mixing in-scope and out-of-scope files keeps the in-scope change; the out-of-scope file stays blocked.
+printf '%s %s\n' "$(date +%s)" "$BASE_SHA" > "$MEM/codex-bg.started"
+git config user.name t; git config user.email t@t; git config commit.gpgsign false
+START=$(git rev-parse HEAD); echo fix2 >> a.txt; echo out > b.txt; git add -A; gc -m mixed
+OUT=$(n1_review_fix_scope "$START")
+has "fix scope: mixed fix blocks the out-of-scope file" "$OUT" "push:blocked paths=b.txt"
+has "fix scope: mixed fix is trimmed, not reset" "$OUT" "trimmed="
+eq "fix scope: in-scope change kept" "a.txt" "$(git diff --name-only "$START" HEAD)"
+[ -e "$MEM/codex-gate-blocked" ] && no "fix scope: trim leaves no push block" || ok "fix scope: trim leaves no push block"
+rm -f "$MEM/codex-gate-blocked" "$MEM"/codex-bg.* "$MEM/codex-blocked-fix.patch"
 
 # --- validate phase wiring (codex-triage-worker.md) ---
 W="$REPO_ROOT/skills/n1-pr/procedures/codex-triage-worker-validate.md"
@@ -198,6 +208,7 @@ G=$(line_of 'n1_review_fix_scope "$PRE_FIX_SHA"' "$FX"); D=$(line_of 'FIX_CHANGE
 [ -n "$G" ] && [ -n "$D" ] && [ "$G" -lt "$D" ] && ok "fix.md: scope gate runs before fix.diff" || no "fix.md: scope gate runs before fix.diff"
 has "fix.md: gate only when CX findings exist" "$(cat "$FX")" "grep -q '^- \[CX-[0-9]'"
 has "fix.md: kept= stops and escalates" "$(cat "$FX")" '`kept=` or `tree:restore-failed`: STOP and escalate'
+has "fix.md: trimmed= keeps the in-scope fix" "$(cat "$FX")" 'trimmed=<sha>`: only the blocked paths were removed'
 has "review-codex.md: validate failure removes the codex-step7 marker" "$(cat "$RC")" 'rm -f "$N1_HOME/memory/$ID/codex-step7" "$N1_HOME/memory/$ID/codex-step7.pending"'
 SOFT_BLOCK=$(sed -n '/^SOFT-ONLY, after the developer returns/,/^\*\*Security findings/p' "$FX")
 has "fix.md: SOFT-ONLY runs the scope gate" "$SOFT_BLOCK" 'n1_review_fix_scope "$PRE_FIX_SHA"'
