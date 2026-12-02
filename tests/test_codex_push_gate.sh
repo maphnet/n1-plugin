@@ -33,7 +33,11 @@ eq "gate script has no push or gh call" "0" "$(grep -cE 'git push|gh (pr|api|rep
 git reset -q --hard HEAD~1
 # N1-668: a CI file already in the branch diff may be fixed; one outside it stays blocked and its patch is kept.
 echo z >> .github/ci.yml; git commit -qam ci
-eq "in-diff CI file fix passes" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+eq "in-diff CI file fix passes with ci-exact" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed" "" ci-exact)"
+# N1-668 SEC-1: callers without a re-review (n1-pr triage) omit ci-exact, so the same fix is blocked there.
+CITIP=$(git rev-parse HEAD)
+eq "in-diff CI file fix blocked without ci-exact" "push:blocked paths=.github/ci.yml reset=$CITIP patch=$TMP/ci.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/ci.patch")"
+git reset -q --hard "$CITIP"
 git reset -q --hard HEAD~1
 echo o > .github/other.yml; git add .github/other.yml; git commit -qm ci-out; CTIP=$(git rev-parse HEAD)
 rm -f "$TMP/fix.patch"
@@ -47,7 +51,7 @@ mkdir -p conf; echo s > .env; echo s > conf/credentials.json; echo s > k.pem; gi
 eq "secret paths blocked even if allowed" "push:blocked paths=.env conf/credentials.json k.pem" "$(bash "$G" "$TMP/start" "$TMP/allowed-sec")"
 git reset -q --hard HEAD~1
 echo e > .env.example; git add .env.example; git commit -qm envex
-eq "in-diff .env.example passes" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed-sec")"
+eq "in-diff .env.example passes" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed-sec" "" ci-exact)"
 eq "out-of-diff .env.example blocked" "push:blocked paths=.env.example" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
 git reset -q --hard HEAD~1
 echo e > .env.example.bak; git add .env.example.bak; git commit -qm envbak

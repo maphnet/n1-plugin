@@ -206,7 +206,7 @@ n1_review_fix_scope() {
     [[ "${ID:-}" =~ ^[A-Za-z0-9_-]+$ && -n "$T" && $START =~ ^[0-9a-f]{40,64}$ && $BASE =~ ^[0-9a-f]{40,64}$ ]] \
       && git -c core.quotePath=false diff --no-renames --name-only "$BASE...$START" > "$T/allowed.txt" && printf '%s\n' "$START" > "$T/start" \
       || { n1_codex_gate_block "${ID:-}" "$START"; [ -z "$T" ] || rm -rf "$T"; echo "push:blocked paths=gate-unavailable kept=$TIP"; return 0; }
-    OUT=$(bash "$_n1_review_step_dir/../scripts/codex-push-gate.sh" "$T/start" "$T/allowed.txt" "$MEM/codex-blocked-fix.patch") || OUT=""
+    OUT=$(bash "$_n1_review_step_dir/../scripts/codex-push-gate.sh" "$T/start" "$T/allowed.txt" "$MEM/codex-blocked-fix.patch" ci-exact) || OUT=""
     rm -rf "$T"
     case "$OUT" in push:ok|push:none|push:blocked\ *) ;; *) OUT="push:blocked paths=gate-unavailable";; esac
     if [ "$OUT" = "push:blocked paths=gate-unavailable" ]; then

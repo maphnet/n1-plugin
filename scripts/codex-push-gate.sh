@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Fail-closed pre-push scope gate for Codex fix commits (N1-405). Prints one status line, exits 0; never pushes.
-# Usage: bash scripts/codex-push-gate.sh START_FILE ALLOWED_FILE [PATCH_FILE]
+# Usage: bash scripts/codex-push-gate.sh START_FILE ALLOWED_FILE [PATCH_FILE [ci-exact]]
+# CI paths and .env.example pass as exact allowed.txt paths only with 4th arg ci-exact, set by callers that re-review the fix (n1_review_fix_scope); otherwise they are blocked.
 # push:none = no change since START; push:ok = every changed path is allowed (safe to push); push:blocked paths=<...>.
 # With PATCH_FILE, a blocked fix is saved there (git diff --binary START HEAD, mode 600; not saved when a SECDENY path matched) and the
 # branch is reset --keep to START: the status line gains " reset=<old tip>" plus " patch=<PATCH_FILE>" when saved, or " kept=<tip>" if not safe.
 set -uo pipefail
-START_FILE=${1:-}; ALLOWED_FILE=${2:-}; PATCH_FILE=${3:-}
+START_FILE=${1:-}; ALLOWED_FILE=${2:-}; PATCH_FILE=${3:-}; CI_MODE=${4:-}
 blocked() { echo "push:blocked paths=$1"; exit 0; }
 START=$(cat "$START_FILE" 2>/dev/null) || START=""
 [[ $START =~ ^[0-9a-f]{40,64}$ ]] || blocked gate-unavailable
@@ -25,14 +26,14 @@ SIBDENY='(^|/)((CLAUDE|AGENTS|GEMINI)[^/]*\.md|(docker-)?compose[^/]*\.ya?ml|act
 # Secret-bearing paths: always blocked, never copied into a patch. A trailing .env.example is stripped first (it is a template).
 SECDENY='(^|/)\.env|credentials|\.pem$'
 secret() { grep -qE "$SECDENY" <<<"${1%.env.example}"; }
-# CI paths and .env.example: pass only as an exact allowed.txt path (already in the branch diff), never as a sibling.
+# CI paths and .env.example: pass only as an exact allowed.txt path (already in the branch diff) and only with ci-exact (re-reviewed caller), never as a sibling.
 CIDENY='^\.github/|\.gitlab-ci|Jenkinsfile|\.circleci/|azure-pipelines|(^|/)\.env\.example$'
 CHANGED=$(printf '%s\n%s\n' "$LOGP" "$DIFFP" | sed '/^$/d' | sort -u)
 [ -n "$CHANGED" ] || { echo "push:none"; exit 0; }
 # Secrets first; then allowed.txt; then CI paths (exact match only); then a new file in the exact dir of an allowed path (never root, never a dot component).
 BAD=$(while IFS= read -r p; do
   secret "$p" && { printf '%s\n' "$p"; continue; }
-  grep -qxF -- "$p" "$ALLOWED_FILE" && continue
+  grep -qxF -- "$p" "$ALLOWED_FILE" && { [ "$CI_MODE" = ci-exact ] || ! grep -qE "$CIDENY" <<<"$p"; } && continue
   grep -qE "$CIDENY" <<<"$p" && { printf '%s\n' "$p"; continue; }
   [[ $p == */* && /$p != */.* ]] && grep -qxF -- "$p" <<<"$ADDED" && ! grep -qxF -- "$p" <<<"$NONREG" && [[ ${p##*/} == *.?* ]] && ! grep -qiE "$SIBDENY" <<<"$p" && grep -qxF -- "${p%/*}/${p##*.}" <<<"$ALLOWED_DIR_EXTS" && continue
   printf '%s\n' "$p"
