@@ -209,5 +209,26 @@ rm -f b.txt "$TMP/fix.patch"; git reset -q --hard "$BASE"
 echo a8 >> a.txt; echo b8 >> b.txt; git commit -qam dirty; MTIP=$(git rev-parse HEAD); echo local >> .github/ci.yml
 eq "trim: dirty tree falls back to whole reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
 git checkout -q -- .github/ci.yml; git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Trim with ci-exact: the in-diff CI path is kept and only b.txt is trimmed; the recursive re-check must receive ci-exact too.
+echo z >> .github/ci.yml; echo b9 >> b.txt; git commit -qam cimix; MTIP=$(git rev-parse HEAD)
+eq "trim+ci-exact: CI path kept, other path trimmed" "push:blocked paths=b.txt trimmed=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" ci-exact trim)"
+eq "trim+ci-exact: only the CI path differs from START" ".github/ci.yml" "$(git diff --name-only "$START" HEAD)"
+git reset -q --hard "$MTIP"; rm -f "$TMP/fix.patch"
+eq "trim without ci-exact: CI path blocked too, whole range empties" "push:blocked paths=.github/ci.yml b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Fail-closed: when the re-check after trim is not push:ok/none, the old tip is restored and the whole range is reset with a full patch.
+# The re-check is the script's own `bash` call; a PATH shim reports it as blocked (the outer call uses /bin/bash directly).
+mkdir "$TMP/shim"; cat > "$TMP/shim/bash" <<'EOF'
+#!/bin/sh
+[ -z "$4" ] && { echo "push:blocked paths=shim"; exit 0; }
+exec /bin/bash "$@"
+EOF
+chmod +x "$TMP/shim/bash"
+echo a10 >> a.txt; echo b10 >> b.txt; git commit -qam recheck; MTIP=$(git rev-parse HEAD)
+eq "trim: failed re-check -> whole-range reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(PATH="$TMP/shim:$PATH" /bin/bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "trim: failed re-check -> HEAD back at START" "$START" "$(git rev-parse HEAD)"
+eq "trim: failed re-check -> patch holds the whole range" "diff --git a/a.txt b/a.txt
+diff --git a/b.txt b/b.txt" "$(grep '^diff --git' "$TMP/fix.patch")"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
 eq "remote still untouched after every case" "$REMOTE0" "$(git -C "$TMP/remote.git" rev-parse feat)"
 exit $FAIL
