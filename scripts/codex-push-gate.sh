@@ -5,7 +5,7 @@
 # push:none = no change since START; push:ok = every changed path is allowed (safe to push); push:blocked paths=<...>.
 # With PATCH_FILE, a blocked fix is saved there (git diff --binary START HEAD, mode 600; not saved when a SECDENY path matched) and the
 # branch is reset --keep to START: the status line gains " reset=<old tip>" plus " patch=<PATCH_FILE>" when saved, or " kept=<tip>" if not safe.
-# 5th arg trim (n1_review_fix_scope only, N1-605): with no secret path and a clean tree, START..HEAD is rewritten into one commit
+# 5th arg trim (n1_review_fix_scope only, N1-605): with no secret path, a clean tree and no untracked file at a blocked path, START..HEAD is rewritten into one commit
 # without the blocked paths (-C <tip>), the patch holds only those paths, and the status gains " trimmed=<old tip>"; a re-run of
 # this gate must then pass, otherwise the whole-range reset above applies.
 set -uo pipefail
@@ -52,8 +52,12 @@ if [ -n "$(while IFS= read -r p; do secret "$p" && echo x; done <<<"$BAD")" ]; t
   exit 0
 fi
 # N1-605 trim: keep in-scope changes, drop only the blocked paths from the unpushed history. Any failure restores <tip>
-# and falls through to the whole-range reset below.
-if [ "$TRIM" = trim ] && git diff --quiet HEAD -- 2>/dev/null && git diff --cached --quiet HEAD -- 2>/dev/null; then
+# and falls through to the whole-range reset below. An untracked file (or dir/symlink) at a trimmed path would be overwritten by the
+# restore, so trim is skipped then and reset --keep refuses to touch it (kept=<tip>).
+untracked_at_bad() { local p; while IFS= read -r p; do
+  { [ -e "$p" ] || [ -L "$p" ]; } && ! git --literal-pathspecs ls-files --error-unmatch -- "$p" >/dev/null 2>&1 && return 0
+done <<<"$BAD"; return 1; }
+if [ "$TRIM" = trim ] && ! untracked_at_bad && git diff --quiet HEAD -- 2>/dev/null && git diff --cached --quiet HEAD -- 2>/dev/null; then
   BADP=(); while IFS= read -r p; do BADP+=("$p"); done <<<"$(sort -u <<<"$BAD")"
   trim_bad() {
     local p

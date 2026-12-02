@@ -197,6 +197,14 @@ git rev-parse HEAD > "$TMP/s4"; echo b6 >> b.txt; git commit -qam allbad; MTIP=$
 eq "trim: all paths blocked -> reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/s4" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
 eq "trim: all blocked -> HEAD at range start" "$(cat "$TMP/s4")" "$(git rev-parse HEAD)"
 git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Untracked file recreated at a path the fix deleted: trim must not overwrite it (N1-605 CX-1/SEC-2).
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+echo a6 >> a.txt; git rm -q b.txt; git commit -qam delb; UTIP=$(git rev-parse HEAD)
+echo mine > b.txt
+eq "trim: untracked file at deleted path -> no trim, kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "trim: untracked file content preserved" "mine" "$(cat b.txt)"
+eq "trim: HEAD untouched with untracked clash" "$UTIP" "$(git rev-parse HEAD)"
+rm -f b.txt "$TMP/fix.patch"; git reset -q --hard "$BASE"
 # Dirty tracked tree: no trim, fall back to the whole-range reset (the local edit is kept by reset --keep).
 echo a8 >> a.txt; echo b8 >> b.txt; git commit -qam dirty; MTIP=$(git rev-parse HEAD); echo local >> .github/ci.yml
 eq "trim: dirty tree falls back to whole reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
