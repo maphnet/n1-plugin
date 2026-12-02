@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Fail-closed pre-push scope gate for Codex fix commits (N1-405). Prints one status line, exits 0; never pushes.
-# Usage: bash scripts/codex-push-gate.sh START_FILE ALLOWED_FILE [PATCH_FILE [ci-exact]]
+# Usage: bash scripts/codex-push-gate.sh START_FILE ALLOWED_FILE [PATCH_FILE [ci-exact|"" [trim]]]
 # CI paths and .env.example pass as exact allowed.txt paths only with 4th arg ci-exact, set by callers that re-review the fix (n1_review_fix_scope); otherwise they are blocked.
 # push:none = no change since START; push:ok = every changed path is allowed (safe to push); push:blocked paths=<...>.
 # With PATCH_FILE, a blocked fix is saved there (git diff --binary START HEAD, mode 600; not saved when a SECDENY path matched) and the
 # branch is reset --keep to START: the status line gains " reset=<old tip>" plus " patch=<PATCH_FILE>" when saved, or " kept=<tip>" if not safe.
+# 5th arg trim (n1_review_fix_scope only, N1-605): with no secret path and a clean tree, START..HEAD is rewritten into one commit
+# without the blocked paths (-C <tip>), the patch holds only those paths, and the status gains " trimmed=<old tip>"; a re-run of
+# this gate must then pass, otherwise the whole-range reset above applies.
 set -uo pipefail
-START_FILE=${1:-}; ALLOWED_FILE=${2:-}; PATCH_FILE=${3:-}; CI_MODE=${4:-}
+START_FILE=${1:-}; ALLOWED_FILE=${2:-}; PATCH_FILE=${3:-}; CI_MODE=${4:-}; TRIM=${5:-}
 blocked() { echo "push:blocked paths=$1"; exit 0; }
 START=$(cat "$START_FILE" 2>/dev/null) || START=""
 [[ $START =~ ^[0-9a-f]{40,64}$ ]] || blocked gate-unavailable
@@ -47,6 +50,27 @@ if [ -n "$(while IFS= read -r p; do secret "$p" && echo x; done <<<"$BAD")" ]; t
   rm -f "$PATCH_FILE"
   if git reset -q --keep "$START" 2>/dev/null; then echo "$S reset=$tip"; else echo "$S kept=$tip"; fi
   exit 0
+fi
+# N1-605 trim: keep in-scope changes, drop only the blocked paths from the unpushed history. Any failure restores <tip>
+# and falls through to the whole-range reset below.
+if [ "$TRIM" = trim ] && git diff --quiet HEAD -- 2>/dev/null && git diff --cached --quiet HEAD -- 2>/dev/null; then
+  BADP=(); while IFS= read -r p; do BADP+=("$p"); done <<<"$(sort -u <<<"$BAD")"
+  trim_bad() {
+    local p
+    (umask 077; rm -f "$PATCH_FILE"; git --literal-pathspecs -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --binary --no-color --no-ext-diff --no-textconv "$START" "$tip" -- "${BADP[@]}" > "$PATCH_FILE") || return 1
+    git reset -q --soft "$START" || return 1
+    for p in "${BADP[@]}"; do
+      if git cat-file -e "$START:$p" 2>/dev/null; then git --literal-pathspecs checkout -q "$START" -- "$p" || return 1
+      else git --literal-pathspecs rm -q -f --ignore-unmatch -- "$p" >/dev/null || return 1; fi
+    done
+    git diff --cached --quiet "$START" || git commit -q --no-verify -C "$tip" >/dev/null || return 1
+    case "$(bash "$0" "$START_FILE" "$ALLOWED_FILE" "" "$CI_MODE")" in push:ok|push:none) ;; *) return 1;; esac
+  }
+  if trim_bad 2>/dev/null; then
+    if [ "$(git rev-parse HEAD)" = "$START" ]; then echo "$S reset=$tip patch=$PATCH_FILE"; else echo "$S trimmed=$tip patch=$PATCH_FILE"; fi
+    exit 0
+  fi
+  git reset -q --hard "$tip" 2>/dev/null || { echo "$S kept=$tip"; exit 0; }
 fi
 if { (umask 077; rm -f "$PATCH_FILE"; git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --binary --no-color --no-ext-diff --no-textconv "$START" HEAD > "$PATCH_FILE"); } 2>/dev/null && [ -s "$PATCH_FILE" ] && git reset -q --keep "$START" 2>/dev/null; then
   echo "$S reset=$tip patch=$PATCH_FILE"
