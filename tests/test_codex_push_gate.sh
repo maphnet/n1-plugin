@@ -31,8 +31,27 @@ eq "Codex edit outside the branch diff is blocked" "push:blocked paths=b.txt" "$
 eq "gate never pushes" "$REMOTE0" "$(git -C "$TMP/remote.git" rev-parse feat)"
 eq "gate script has no push or gh call" "0" "$(grep -cE 'git push|gh (pr|api|repo)' "$G")"
 git reset -q --hard HEAD~1
+# N1-668: a CI file already in the branch diff may be fixed; one outside it stays blocked and its patch is kept.
 echo z >> .github/ci.yml; git commit -qam ci
-eq "denylisted path even if allowed" "push:blocked paths=.github/ci.yml" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+eq "in-diff CI file fix passes" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+git reset -q --hard HEAD~1
+echo o > .github/other.yml; git add .github/other.yml; git commit -qm ci-out; CTIP=$(git rev-parse HEAD)
+rm -f "$TMP/fix.patch"
+eq "CI file outside the branch diff: reset with patch" "push:blocked paths=.github/other.yml reset=$CTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "CI block: patch saved with mode 600" "600" "$(stat -c %a "$TMP/fix.patch" 2>/dev/null || stat -f %Lp "$TMP/fix.patch")"
+eq "CI block: HEAD back at START" "$(cat "$TMP/start")" "$(git rev-parse HEAD)"
+git reset -q --hard "$CTIP"; git reset -q --hard HEAD~1; rm -f "$TMP/fix.patch"
+# Secret paths stay blocked even when listed in allowed.txt; .env.example behaves like a CI path.
+printf 'a.txt\n.env\nconf/credentials.json\nk.pem\n.env.example\n.env.example.bak\n' > "$TMP/allowed-sec"
+mkdir -p conf; echo s > .env; echo s > conf/credentials.json; echo s > k.pem; git add -A; git commit -qm secrets
+eq "secret paths blocked even if allowed" "push:blocked paths=.env conf/credentials.json k.pem" "$(bash "$G" "$TMP/start" "$TMP/allowed-sec")"
+git reset -q --hard HEAD~1
+echo e > .env.example; git add .env.example; git commit -qm envex
+eq "in-diff .env.example passes" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed-sec")"
+eq "out-of-diff .env.example blocked" "push:blocked paths=.env.example" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+git reset -q --hard HEAD~1
+echo e > .env.example.bak; git add .env.example.bak; git commit -qm envbak
+eq ".env.example variant stays secret" "push:blocked paths=.env.example.bak" "$(bash "$G" "$TMP/start" "$TMP/allowed-sec")"
 git reset -q --hard HEAD~1
 git mv b.txt c.txt; git commit -qm rename; printf 'a.txt\nc.txt\n' > "$TMP/allowed-c"
 eq "rename source not hidden" "push:blocked paths=b.txt" "$(bash "$G" "$TMP/start" "$TMP/allowed-c")"
@@ -112,7 +131,7 @@ START=$(cat "$TMP/start")
 echo b3 >> b.txt; git commit -qam outside2; TIP=$(git rev-parse HEAD)
 eq "no patch arg: blocked line unchanged" "push:blocked paths=b.txt" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
 eq "no patch arg: HEAD untouched" "$TIP" "$(git rev-parse HEAD)"
-eq "blocked fix saved and reset" "push:blocked paths=b.txt reset=$TIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "blocked fix saved and reset" "push:blocked paths=b.txt reset=$TIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
 eq "blocked reset lands on START" "$START" "$(git rev-parse HEAD)"
 eq "saved patch applies on START" "ok" "$([ -s "$TMP/fix.patch" ] && git apply --check "$TMP/fix.patch" && echo ok)"
 eq "saved patch is mode 600" "600" "$(stat -c %a "$TMP/fix.patch" 2>/dev/null || stat -f %Lp "$TMP/fix.patch")"
