@@ -53,6 +53,15 @@ git reset -q --hard HEAD~1
 echo e > .env.example.bak; git add .env.example.bak; git commit -qm envbak
 eq ".env.example variant stays secret" "push:blocked paths=.env.example.bak" "$(bash "$G" "$TMP/start" "$TMP/allowed-sec")"
 git reset -q --hard HEAD~1
+mkdir -p credentials; echo e > credentials/.env.example; git add credentials; git commit -qm credex
+printf 'a.txt\ncredentials/.env.example\n' > "$TMP/allowed-cx"
+eq "credentials/.env.example is secret even if allowed" "push:blocked paths=credentials/.env.example" "$(bash "$G" "$TMP/start" "$TMP/allowed-cx")"
+git reset -q --hard HEAD~1
+# Mixed secret + CI blocked set: no patch (it would copy the secret), reset reported without patch=.
+echo s > .env; echo o > .github/other.yml; git add -A; git commit -qm mixed; MTIP=$(git rev-parse HEAD); rm -f "$TMP/fix.patch"
+eq "secret+CI block: reset, no patch token" "push:blocked paths=.env .github/other.yml reset=$MTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "secret+CI block: patch not written" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
+git reset -q --hard "$MTIP"; git reset -q --hard HEAD~1
 git mv b.txt c.txt; git commit -qm rename; printf 'a.txt\nc.txt\n' > "$TMP/allowed-c"
 eq "rename source not hidden" "push:blocked paths=b.txt" "$(bash "$G" "$TMP/start" "$TMP/allowed-c")"
 git reset -q --hard HEAD~2
