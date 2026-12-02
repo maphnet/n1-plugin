@@ -65,7 +65,7 @@ FAIL-only:
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/review-step.sh"
 PRE_FIX_SHA=$(cat "$N1_HOME/memory/$ID/pre-fix-sha" 2>/dev/null || echo "HEAD~1")
-grep -q '^- \[CX-[0-9]' "$N1_HOME/memory/$ID/review.md" 2>/dev/null && n1_review_fix_scope "$PRE_FIX_SHA"
+grep -q '^- \[CX-[0-9]' "$N1_HOME/memory/$ID/review.md" 2>/dev/null && n1_review_fix_scope "$PRE_FIX_SHA" re-reviewed
 FIX_CHANGED=$(git diff --name-only "$PRE_FIX_SHA" HEAD)
 echo "$FIX_CHANGED" > "$N1_HOME/memory/$ID/fix-changed-files"
 git diff "$PRE_FIX_SHA" HEAD > "$N1_HOME/memory/$ID/fix.diff"
