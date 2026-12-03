@@ -161,5 +161,74 @@ mkdir -p d; echo n > d/new.txt; git add d/new.txt; git commit -qm sibling
 eq "new regular file next to an allowed path passes" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed-d")"
 echo n > "d/with space.txt"; git add "d/with space.txt"; git commit -qm spaced
 eq "new file with a space in its name passes" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed-d")"
+# N1-605: trim (5th arg) keeps in-scope changes and removes only the blocked paths from the unpushed history.
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+echo a5 >> a.txt; echo b5 >> b.txt; git commit -qam mixed; MTIP=$(git rev-parse HEAD)
+eq "trim: mixed commit status" "push:blocked paths=b.txt trimmed=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "trim: only the in-scope file differs from START" "a.txt" "$(git diff --name-only "$START" HEAD)"
+eq "trim: in-scope fix kept" "a5" "$(tail -n 1 a.txt)"
+eq "trim: range collapsed into one commit" "1" "$(git rev-list --count "$START"..HEAD)"
+eq "trim: tip commit message reused" "mixed" "$(git log -1 --format=%s)"
+eq "trim: patch holds only the blocked path" "diff --git a/b.txt b/b.txt" "$(grep '^diff --git' "$TMP/fix.patch")"
+eq "trim: patch is mode 600" "600" "$(stat -c %a "$TMP/fix.patch" 2>/dev/null || stat -f %Lp "$TMP/fix.patch")"
+eq "trim: clean tree after trim" "" "$(git status --porcelain --untracked-files=no)"
+eq "trim: result passes the gate" "push:ok" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Without trim (triage) the same mixed commit is still reset as a whole.
+echo a5 >> a.txt; echo b5 >> b.txt; git commit -qam mixed; MTIP=$(git rev-parse HEAD)
+eq "no trim: mixed commit reset as a whole" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "no trim: HEAD back at START" "$START" "$(git rev-parse HEAD)"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Deleted file, SIBDENY new file and add-then-delete path across two commits: all trimmed, gone from history.
+mkdir -p d; echo n > d/conftest.py; echo q > tmpf.txt; echo a6 >> a.txt; git rm -q b.txt; git add -A; git commit -qm m1
+git rm -q tmpf.txt; git commit -qm m2; MTIP=$(git rev-parse HEAD)
+eq "trim: delete, loader file, add-then-delete" "push:blocked paths=b.txt d/conftest.py tmpf.txt trimmed=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed-d" "$TMP/fix.patch" "" trim)"
+eq "trim: history lists only the in-scope file" "a.txt" "$(git log --no-renames --name-only --format= "$START"..HEAD | sed '/^$/d' | sort -u)"
+eq "trim: deleted file restored from START" "b" "$(git show HEAD:b.txt)"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Secret path mixed with an in-scope file: whole reset, no patch.
+echo s > .env; echo a7 >> a.txt; git add -A; git commit -qm sec; MTIP=$(git rev-parse HEAD)
+eq "trim: secret path still resets the whole range" "push:blocked paths=.env reset=$MTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "trim: secret -> no patch written" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
+eq "trim: secret -> HEAD back at START" "$START" "$(git rev-parse HEAD)"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Every path blocked: reset= and HEAD back at the range start.
+git rev-parse HEAD > "$TMP/s4"; echo b6 >> b.txt; git commit -qam allbad; MTIP=$(git rev-parse HEAD)
+eq "trim: all paths blocked -> reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/s4" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "trim: all blocked -> HEAD at range start" "$(cat "$TMP/s4")" "$(git rev-parse HEAD)"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Untracked file recreated at a path the fix deleted: trim must not overwrite it (N1-605 CX-1/SEC-2).
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+echo a6 >> a.txt; git rm -q b.txt; git commit -qam delb; UTIP=$(git rev-parse HEAD)
+echo mine > b.txt
+eq "trim: untracked file at deleted path -> no trim, kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "trim: untracked file content preserved" "mine" "$(cat b.txt)"
+eq "trim: HEAD untouched with untracked clash" "$UTIP" "$(git rev-parse HEAD)"
+rm -f b.txt "$TMP/fix.patch"; git reset -q --hard "$BASE"
+# Dirty tracked tree: no trim, fall back to the whole-range reset (the local edit is kept by reset --keep).
+echo a8 >> a.txt; echo b8 >> b.txt; git commit -qam dirty; MTIP=$(git rev-parse HEAD); echo local >> .github/ci.yml
+eq "trim: dirty tree falls back to whole reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+git checkout -q -- .github/ci.yml; git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Trim with ci-exact: the in-diff CI path is kept and only b.txt is trimmed; the recursive re-check must receive ci-exact too.
+echo z >> .github/ci.yml; echo b9 >> b.txt; git commit -qam cimix; MTIP=$(git rev-parse HEAD)
+eq "trim+ci-exact: CI path kept, other path trimmed" "push:blocked paths=b.txt trimmed=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" ci-exact trim)"
+eq "trim+ci-exact: only the CI path differs from START" ".github/ci.yml" "$(git diff --name-only "$START" HEAD)"
+git reset -q --hard "$MTIP"; rm -f "$TMP/fix.patch"
+eq "trim without ci-exact: CI path blocked too, whole range empties" "push:blocked paths=.github/ci.yml b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# Fail-closed: when the re-check after trim is not push:ok/none, the old tip is restored and the whole range is reset with a full patch.
+# The re-check is the script's own `bash` call; a PATH shim reports it as blocked (the outer call uses /bin/bash directly).
+mkdir "$TMP/shim"; cat > "$TMP/shim/bash" <<'EOF'
+#!/bin/sh
+[ -z "$4" ] && { echo "push:blocked paths=shim"; exit 0; }
+exec /bin/bash "$@"
+EOF
+chmod +x "$TMP/shim/bash"
+echo a10 >> a.txt; echo b10 >> b.txt; git commit -qam recheck; MTIP=$(git rev-parse HEAD)
+eq "trim: failed re-check -> whole-range reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(PATH="$TMP/shim:$PATH" /bin/bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "trim: failed re-check -> HEAD back at START" "$START" "$(git rev-parse HEAD)"
+eq "trim: failed re-check -> patch holds the whole range" "diff --git a/a.txt b/a.txt
+diff --git a/b.txt b/b.txt" "$(grep '^diff --git' "$TMP/fix.patch")"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
 eq "remote still untouched after every case" "$REMOTE0" "$(git -C "$TMP/remote.git" rev-parse feat)"
 exit $FAIL
