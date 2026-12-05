@@ -224,6 +224,7 @@ idle_owed_run() {   # <tmp> <idle|beacon|active|nohb>: T-A pr, worker live, no w
     printf '%s\tpr\n' "$(( $(date +%s) - 7200 ))" > "$tmp/fake/hb.old"
     case "$2" in
         idle|active) printf 'cp "%s" "%s/.hb-T-A"\n' "$tmp/fake/hb.old" "$tmp" >> "$tmp/fake/at.3" ;;
+        nobeacon) printf 'cp "%s" "%s/.hb-T-A"\n' "$tmp/fake/hb.old" "$tmp" >> "$tmp/fake/at.6" ;;
         beacon) local i; for i in 3 4 5 6 7 8; do printf "printf '%%s\\tci\\n' \"\$(date +%%s)\" > '%s/.hb-T-A'\n" "$tmp" >> "$tmp/fake/at.$i"; done ;;
     esac
     # active: ticket memory stays fresh (worker-start wrote the overview at launch); every other case ages it.
@@ -240,10 +241,15 @@ test_orca_idle_owed_releases_slot() {
     assert_eq "idle-owed: settled by defer (task kept owed)" "yes" "$([ -e "$tmp/.deferred-task-T-A" ] && echo yes || echo no)"
     assert_eq "idle-owed: logged" "1" "$(grep -c 'T-A idle after its PR' "$tmp/output.txt" || true)"
     rm -rf "$tmp"
+    # CR-1: no beacon after finalize: a baseline starts the window at first sight; once it elapses the slot is released.
+    tmp=$(mktemp -d); idle_owed_run "$tmp" nobeacon
+    assert_eq "idle-owed nobeacon: released after the window" "1" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
     for c in beacon active nohb; do
         tmp=$(mktemp -d); idle_owed_run "$tmp" "$c"
         assert_eq "idle-owed $c: worker not released" "0" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
         assert_eq "idle-owed $c: T-B waits" "0" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
+        [ "$c" != nohb ] || assert_eq "idle-owed nohb: baseline written at first sight" "yes" "$([ -s "$tmp/.hb-T-A" ] && echo yes || echo no)"
         rm -rf "$tmp"
     done
 }

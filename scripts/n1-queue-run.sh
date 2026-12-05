@@ -1560,7 +1560,7 @@ orca_merged_sweep() {
 # orca_idle_settle — N1-674 D3: an owed pr row whose worker Orca still reports live but that shows no beacon, no commit
 # and no ticket-memory write for queue.stallMinutes (600 s when 0) is released by defer: its slot is freed, it is never
 # chained or stopped (N1-422), and worker_done, the merged sweep or the owed expiry still settle it. Runs every tick
-# (no rate limit). Fails closed: no readable beacon or no readable worker list settles nothing. Uses run_orca's
+# (no rate limit). No readable beacon: a baseline is written and the window starts then. No readable worker list settles nothing. Uses run_orca's
 # OWED/DEFERRED/LIVE/LIVE_OK/STALL_SECS (dynamic scope).
 orca_idle_settle() {
     local TASK T DISP L N1H HB now WIN
@@ -1575,7 +1575,10 @@ orca_idle_settle() {
         N1H=$(n1_queue_pending_rows "$QUEUE" pr | awk -F'\t' -v t="$T" '$2 == t { print $4 }' | tail -1)
         [ -n "$N1H" ] || continue
         HB=$(cut -f1 "$N1_QUEUE_DIR/.hb-$T" 2>/dev/null)
-        [[ "$HB" =~ ^[0-9]+$ ]] && [ $((now - HB)) -gt "$WIN" ] || continue
+        if ! [[ "$HB" =~ ^[0-9]+$ ]]; then   # finalize removed .hb: no beacon since the PR; start the window at first sight
+            printf '%s\t-\n' "$now" > "$N1_QUEUE_DIR/.hb-$T"; continue
+        fi
+        [ $((now - HB)) -gt "$WIN" ] || continue
         n1_queue_recent_activity "$N1H" "$T" "$WIN" && continue   # valid only after the beacon-age check (lib comment)
         echo "[orca] $T idle after its PR (no beacon or activity for $((WIN / 60)) min): releasing its slot"
         orca_settle "$TASK" defer
