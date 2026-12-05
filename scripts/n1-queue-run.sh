@@ -132,6 +132,25 @@ hb_rebase() {   # N1-315: <ticket> — a wait the worker cannot beacon through (
     printf '%s\t%s\n' "$(date +%s)" "${p:--}" > "$N1_QUEUE_DIR/.hb-$1"; rm -f "$N1_QUEUE_DIR/.stall-$1"
 }
 
+# ask_answered_here <ticket> <n1home> — N1-676 D1: exit 0 when an Orca worker parked on a question shows a commit or a
+# ticket-memory write at least 60 s after its .ask-<ticket> marker: the user answered in the worker's own session.
+# Activity inside the first 60 s (the runner's own writes around the park) never counts; open subagents never count.
+ask_answered_here() {
+    local m age
+    m=$(stat -c %Y "$N1_QUEUE_DIR/.ask-$1" 2>/dev/null || stat -f %m "$N1_QUEUE_DIR/.ask-$1" 2>/dev/null) || return 1
+    [[ "$m" =~ ^[0-9]+$ ]] || return 1
+    age=$(( $(date +%s) - m ))
+    [ "$age" -gt 60 ] || return 1
+    n1_queue_recent_activity "$2" "$1" "$((age - 60))" nosub
+}
+
+# ev_resumed <ticket> <session> — N1-676 D2: a parked bg child seen working again. Right after n1_queue_answer's relay
+# (marker under 2 min) it is the silent unblocked; otherwise the user answered in the child's own session: answered.
+ev_resumed() {
+    if n1_queue_relay_active "$N1_QUEUE_DIR" "$1"; then ev unblocked ticket="$1" session="$2"
+    else ev answered ticket="$1" session="$2" reason=worktree; fi
+}
+
 # escalate <ticket> <n1-home> [session-state] — escalated event. session-state "stopped" means
 # the bg session is draining (success-path finalize; stopped once idle): the event gets outcome=terminal.
 # N1-60: when the child has mirrored a question to .question-<ticket>.json, that file's full
@@ -471,7 +490,7 @@ drain_stop() {
             *)  # back to working (question answered): re-arm so a later question escalates too
                 DRAIN_ESCALATED=($(printf '%s\n' "${DRAIN_ESCALATED[@]+"${DRAIN_ESCALATED[@]}"}" | grep -vxF -- "$sid"))
                 rm -f "$N1_QUEUE_DIR/.esc-reason-$ticket"
-                ev unblocked ticket="$ticket" session="$sid"
+                ev_resumed "$ticket" "$sid"
                 keep+=("$entry") ;;
         esac
     done
@@ -1321,7 +1340,7 @@ run_bg() {
                     if [ "$STATUS" = "awaiting-human" ]; then
                         n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
                         rm -f "$N1_QUEUE_DIR/.esc-reason-$TICKET"
-                        ev unblocked ticket="$TICKET" session="$SID"
+                        ev_resumed "$TICKET" "$SID"
                     fi
                     WORKED[NUM]=$(( ${WORKED[NUM]:-0} + POLL ))
                     if [ "${WORKED[NUM]}" -le "$TIMEOUT_SECS" ]; then WORKING=1; continue; fi
@@ -1832,10 +1851,16 @@ run_orca() {
                     PARKED[NUM]=1; SINCE_PARK=0
                     echo "[$NUM] $TICKET -> awaiting-human"
                     escalate "$TICKET" "$N1H" "" "$(sed -n 2p "$N1_QUEUE_DIR/.ask-$TICKET" 2>/dev/null)"   # N1-622: question text
+                    continue
                 fi
-                continue
-            fi
-            if [ "$STATUS" = awaiting-human ]; then
+                # N1-676 D1: no --answer, but the worker shows work after the park: answered in its own session.
+                ask_answered_here "$TICKET" "$N1H" || continue
+                rm -f "$N1_QUEUE_DIR/.ask-$TICKET" "$N1_QUEUE_DIR/.question-$TICKET.json" "$N1_QUEUE_DIR/.esc-reason-$TICKET"
+                n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
+                echo "[$NUM] $TICKET answered in its worktree -> in-progress"
+                ev answered ticket="$TICKET" session="$SID" reason=worktree
+                hb_rebase "$TICKET"
+            elif [ "$STATUS" = awaiting-human ]; then
                 # n1-queue --answer replied and removed the .ask marker: the child continues.
                 n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
                 rm -f "$N1_QUEUE_DIR/.esc-reason-$TICKET"
