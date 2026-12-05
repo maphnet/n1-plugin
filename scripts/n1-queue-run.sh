@@ -1904,7 +1904,7 @@ run_orca() {
                 done
                 if [ "$OWED" != " " ] && [ -z "$OWED_NOTED" ]; then
                     OWED_NOTED=1
-                    echo "Queue $QUEUE_ID: worker(s)${OWED% } still running after their PR; not released. Resume: /n1:n1-queue --run $QUEUE_ID"
+                    echo "Queue $QUEUE_ID: worker(s)${OWED% } still running after their PR; not released. The runner keeps waiting; /n1:n1-queue --stop $QUEUE_ID ends it"
                 fi
             fi
             # N1-64/N1-114: held rows start only once their blocker's PR is merged (no Orca --deps).
@@ -1923,17 +1923,21 @@ run_orca() {
                 # Finished rows whose worker has not reported done yet: wait so it is released (and chained).
                 OWED_WAIT=$((OWED_WAIT + CHARGE))
             elif [ -n "$(n1_queue_parked_rows "$QUEUE")" ]; then
+                # N1-674 D1: parked rows keep the runner (and the queue session watch) alive with no time bound. Held
+                # and gated rows keep their old bound (subtaskTimeoutMinutes after the last park). A stop or halt
+                # drain keeps the old bounded exit, so --stop and halt still end the runner.
                 HELD_WAIT=0
                 if [ "$SINCE_PARK" -ge "$TIMEOUT_SECS" ]; then
-                    [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; }
-                    echo "awaiting-human rows left for the user; queue done"
-                    break
+                    [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; echo "held rows expired (blocker not merged)"; }
+                    if [ -n "$HALT_DRAIN" ]; then echo "awaiting-human rows left for the user; queue done"; break; fi
                 fi
             elif [ "$HELD" -gt 0 ] && [ "$HELD_WAIT" -lt "$TIMEOUT_SECS" ]; then
                 HELD_WAIT=$((HELD_WAIT + CHARGE))
             else
                 [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; echo "held rows expired (blocker not merged)"; }
-                break
+                # N1-674 D1: an owed worker past its expiry (live, so never settled above; deferred ones included) keeps
+                # the runner alive; it ends via worker_done, the merged sweep, the idle settle or a proven exit.
+                [ "$OWED" != " " ] && [ -z "$HALT_DRAIN" ] || break
             fi
         fi
         SINCE_PARK=$((SINCE_PARK + CHARGE))
