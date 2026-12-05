@@ -548,6 +548,20 @@ test_bg_escalation_dedupe() {
     rm -rf "$tmp"
 }
 
+# N1-675. Bug caught: the unread mark was gated on workspace_path alone, so a bg row whose checkout is Orca-owned got marked.
+test_bg_escalation_no_unread_mark() {
+    local tmp; tmp=$(mktemp -d); mkdir "$tmp/ws"; git init -q "$tmp/ws"
+    mk_bg "$tmp" bgq "T-A:blocked blocked blocked"; mk_orca "$tmp"
+    printf '{"queue":{"backend":"bg","pollSeconds":30,"subtaskTimeoutMinutes":5}}\n' > "$tmp/n1home/config.json"
+    printf '{"path":"%s"}' "$tmp/ws" > "$tmp/fake/worktrees"
+    printf -- '---\nstep: implementation\nworkspace_path: %s\n---\n# T\n\n## Escalations\n- [headless] plan: pick A or B\n' "$tmp/ws" > "$tmp/fake/overview.T-A.1"
+    run_bg_queue "$tmp" ORCA_CLI_COMMAND="$tmp/bin/fake-orca" >/dev/null
+    assert_eq "bg-unread: escalated once" "1" \
+        "$(jq -c 'select(.event == "escalated" and .ticket == "T-A")' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
+    assert_eq "bg-unread: no worktree --unread call" "0" "$(grep -c -- 'worktree set .*--unread' "$tmp/fake/orca-calls" 2>/dev/null || true)"
+    rm -rf "$tmp"
+}
+
 # N1-241: same as above, but the child mirrored a question file at park time (reason packed from
 # it) and finalize removes it before drain; the drain escalate must still dedupe on the overview text.
 test_bg_escalation_dedupe_question_file() {
@@ -1353,6 +1367,7 @@ test_bg_drain_defers_until_idle
 test_bg_drain_rearms_after_answer
 test_bg_drain_benign_reason
 test_bg_escalation_dedupe
+test_bg_escalation_no_unread_mark
 test_bg_escalation_dedupe_question_file
 test_bg_escalation_rearm_on_new_entry
 test_bg_halt_drains

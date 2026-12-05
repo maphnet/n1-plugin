@@ -394,6 +394,43 @@ test_orca_needs_input_parks() {
     rm -rf "$tmp"
 }
 
+# N1-675. Bug caught: a runner-side escalation left the child's Orca worktree without an unread mark, so the user
+# saw no signal. Fixture: child overview carries workspace_path of a real checkout listed as an Orca worktree.
+orca_unread_fixture() { # <tmp> <workspace_path-or-empty>
+    local tmp="$1" ws="$2"
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    : > "$tmp/fake/nodone.T-A"
+    printf -- '---\nstep: implement\n%s---\n## Pending\n' "${ws:+workspace_path: $ws
+}" > "$tmp/fake/overview.T-A"
+    orca_msg escalation task-T-A m-un1 needs-input "Worker stopped without reporting" "Which DB?" > "$tmp/fake/question"
+}
+unread_count() { grep -c -- 'worktree set .*--unread' "$1/fake/orca-calls" || true; }
+
+test_orca_escalation_marks_unread() {
+    local tmp; tmp=$(mktemp -d); mkdir "$tmp/ws"; git init -q "$tmp/ws"
+    orca_unread_fixture "$tmp" "$tmp/ws"
+    printf '{"path":"%s"}' "$tmp/ws" > "$tmp/fake/worktrees"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+    assert_eq "unread: exactly one mark despite replayed escalation" "1" "$(unread_count "$tmp")"
+    assert_eq "unread: comment names the step" "1" "$(grep -c -- "--worktree path:$tmp/ws --comment waiting: implement --unread" "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
+}
+
+# Fail-open: no mark is attempted when the child reports no workspace_path or the listed workspace dir is gone.
+# (Exit code and parked row hold regardless of the mark code, so only the mark count carries signal.)
+test_orca_escalation_unread_fail_open() {
+    local tmp how ws
+    for how in no-path gone; do
+        tmp=$(mktemp -d); ws="$tmp/ws"; [ "$how" = no-path ] && ws=""
+        orca_unread_fixture "$tmp" "$ws"
+        [ -n "$ws" ] && printf '{"path":"%s"}' "$ws" > "$tmp/fake/worktrees"
+        run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+        assert_eq "unread fail-open ($how): no mark attempted" "0" "$(unread_count "$tmp")"
+        rm -rf "$tmp"
+    done
+}
+
 # N1-674 AC4 on a final row: a pr row keeps its status (merge detection, N1-676), escalates once and frees its owed slot.
 test_orca_needs_input_on_pr_row() {
     local tmp; tmp=$(mktemp -d)
@@ -1473,6 +1510,8 @@ test_orca_stop_notice_then_timeout
 test_orca_stop_notice_then_timeout_merged
 test_orca_needs_input_parks
 test_orca_needs_input_on_pr_row
+test_orca_escalation_marks_unread
+test_orca_escalation_unread_fail_open
 test_orca_exited_merged
 test_orca_plain_escalation_reason
 test_orca_json_subject_not_packed

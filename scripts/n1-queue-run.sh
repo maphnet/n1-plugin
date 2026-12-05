@@ -141,7 +141,7 @@ hb_rebase() {   # N1-315: <ticket> — a wait the worker cannot beacon through (
 # N1-359: optional 4th arg = fallback reason (the Orca subject; N1-622: or the Orca question text) used when overview.md
 # has no ## Escalations entry.
 escalate() {
-    local sid q qfile qfull reason mark key fb
+    local sid q qfile qfull reason mark key fb ws ws_step
     sid=$(n1_queue_session_id "$QUEUE" "$1")
     # N1-241: newest entry, so an appended entry changes the reason and the watch dedupe relays it.
     q=$(n1_queue_escalation_text "$2/memory/$1/overview.md" last)
@@ -195,6 +195,13 @@ escalate() {
         return 0
     fi
     [ -n "$mark" ] && { printf '%s' "$key" > "$mark"; } 2>/dev/null || true
+    # N1-675: flag the child's Orca worktree unread (Orca runs only: ORCA_RUN is empty on the bg path, whose overviews may still carry an Orca-owned workspace_path). Best effort:
+    # n1_orca_sync returns 0 without the Orca CLI or an Orca-owned checkout; the dedupe above makes it one mark per escalation.
+    ws=$(n1_read_frontmatter "$2/memory/$1/overview.md" workspace_path 2>/dev/null) || ws=""
+    if [ -n "${ORCA_RUN:-}" ] && [ -n "$ws" ] && [ -d "$ws" ]; then
+        ws_step=$(n1_read_frontmatter "$2/memory/$1/overview.md" step 2>/dev/null) || ws_step=""
+        ( cd "$ws" && n1_orca_sync "waiting: ${ws_step:-answer}" --unread ) >/dev/null 2>&1 || true
+    fi
     if [ "${3:-}" = "stopped" ]; then
         ev escalated ticket="$1" session="$sid" reason="$reason" outcome=terminal
     else
