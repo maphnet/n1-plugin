@@ -1703,7 +1703,7 @@ run_orca() {
                 # (orca_park_question). A question for a settled final row is stale: no marker, no alert.
                 question) orca_park_question "$T" "$TASK" "$MSG" "$EXTRA" || continue ;;
                 escalation) escalate "$T" "$(orca_n1h_of "$T")" "" "$EXTRA" ;;
-                # N1-359: Orca's "worker stopped without reporting" notice is not a human question (except needs-input, below): record it; the row is
+                # N1-359: Orca's "worker stopped without reporting" notice is not a human question (except needs-input, below): record it; except needs-input, the row is
                 # never changed here. N1-394/N1-422: a "finished" notice for a final row releases the worker and frees its
                 # owed slot after the row loop (orca_settle defer), but never chains: the worker only ended a turn and may
                 # resume and merge its own PR. worker_done, reconcile (worker exited/done) and the owed expiry settle it later.

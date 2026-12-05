@@ -617,7 +617,7 @@ test_orca_resume_no_duplicate() {   # AC4
     mkdir -p "$tmp/n1home/memory/T-A"; printf -- '---\nstep: implement\n---\n' > "$tmp/n1home/memory/T-A/overview.md"
     wl_set "$tmp" "$(wl_row T-A running unverifiable)"
     echo term-sink > "$tmp/fake/sink"; n1_write_frontmatter "$tmp/queue.md" orca_coord_terminal term-old
-    assert_eq "orca-resume: exit 0" "0" "$(run_orca_queue "$tmp" ORCA_TERMINAL_HANDLE=term-launch)"
+    assert_eq "orca-resume: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" ORCA_TERMINAL_HANDLE=term-launch N1_QUEUE_TEST_MAX_TICKS=8)"
     # N1-270: a resume rebinds the Run to a fresh sink and closes the previous one.
     assert_eq "orca-resume: run-use as the new sink" "1" "$(grep -c '^orchestration run-use term-sink$' "$tmp/fake/orca-handles")"
     assert_eq "orca-resume: new sink stored" "term-sink" "$(n1_read_frontmatter "$tmp/queue.md" orca_coord_terminal)"
@@ -661,7 +661,7 @@ test_orca_timeout_open_pr() {
     touch -d "+1 hour" "$tmp/n1home/memory/T-A/telemetry/raw/steps/r1.jsonl"  # as if written after launch: the runner ignores an envelope older than the child start, and the start can land in the next second
     git -C "$tmp" init -q; git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q --allow-empty -m i; git -C "$tmp" branch me/T-A
     printf 'https://github.com/o/r/pull/239\t%s\n' "$(git -C "$tmp" rev-parse refs/heads/me/T-A)" > "$tmp/fake/gh-pr"
-    assert_eq "orca-timeout-pr: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-timeout-pr: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6)"
     assert_eq "orca-timeout-pr: row is pr, not subtask-timeout, no retry row" "pr||1" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)|$(awk -F'|' '$2 ~ /^ *[0-9]+ *$/' "$tmp/queue.md" | wc -l | tr -d ' ')"
     assert_eq "orca-timeout-pr: Runs records the PR" "https://github.com/o/r/pull/239" \
@@ -684,27 +684,27 @@ test_orca_usage_stall() {
     # (a) stalled ticks 1-3, the worker finishes on tick 4 -> pr (unpaused: failed on tick 3).
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST" "$MARK"
     printf 'cp "%s" "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" > "$tmp/fake/at.4"
-    assert_eq "orca-stall: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc")"
+    assert_eq "orca-stall: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=8)"
     assert_eq "orca-stall: stalled worker not charged, finishes as pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
     rm -rf "$tmp"
     # (b) stalled tick 1, reset on tick 2, charged 30/60/90 on ticks 2-4 -> subtask-timeout before the tick-6 finish.
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST" "$MARK"
     printf 'cat "%s" >> "%s"\n' "$tmp/fake/asst" "$tmp/cc/projects/-orca-wt-T-A/s1.jsonl" > "$tmp/fake/at.2"
     printf 'cp "%s" "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" > "$tmp/fake/at.6"
-    assert_eq "orca-stall-reset: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc")"
+    assert_eq "orca-stall-reset: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=10)"
     assert_eq "orca-stall-reset: charging resumes after the reset" "failed|subtask-timeout" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
     rm -rf "$tmp"
     # (c) notice never clears: stall budget (2x timeout) runs out, the row still times out and the runner exits.
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST" "$MARK"
-    assert_eq "orca-stall-ceiling: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=10)"
+    assert_eq "orca-stall-ceiling: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=10)"
     assert_eq "orca-stall-ceiling: times out despite a stale notice" "failed|subtask-timeout" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
     rm -rf "$tmp"
     # (d) control: no notice -> charged, times out on tick 3 before the tick-4 finish.
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST"
     printf 'cp "%s" "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" > "$tmp/fake/at.4"
-    assert_eq "orca-stall-control: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc")"
+    assert_eq "orca-stall-control: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=8)"
     assert_eq "orca-stall-control: working worker is charged" "failed|subtask-timeout" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
     rm -rf "$tmp"
@@ -933,7 +933,7 @@ test_orca_adopt_launch() {   # AC4: runner died between worker-start and the Run
     echo "R1 task-T-A" > "$tmp/.launch-1"
     mkdir -p "$tmp/n1home/memory/T-A"; printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://x/pr/A\n' > "$tmp/n1home/memory/T-A/overview.md"
     wl_set "$tmp" "$(wl_row T-A running unverifiable)"
-    assert_eq "orca-adopt: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-adopt: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6)"
     assert_eq "orca-adopt: no relaunch" "0" "$(grep -cE 'task-create|worker-start' "$tmp/fake/orca-calls" || true)"
     assert_eq "orca-adopt: Runs row adopted" "1" "$(grep -c '| orca:task-T-A/d-T-A |' "$tmp/queue.md")"
     assert_eq "orca-adopt: row reaches pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
