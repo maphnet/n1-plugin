@@ -177,6 +177,10 @@ test_list_input_wiring() {
     printf '%s\n' '{"ticketTagging":{"enabled":false,"service":"Assistant"}}' > "$svc_home/config.json"
     svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw")
     assert_eq "goal-input: 3a disabled tagging means no service (N1-672)" "SERVICE_LABEL= SERVICE_NAME= SERVICE_JQL=" "$(grep '^SERVICE_' <<<"$svc_out" | tr '\n' ' ' | sed 's/ $//')"
+    printf '%s\n' '{"ticketTagging":{"enabled":true,"service":"A\"b\\c"}}' > "$svc_home/config.json"
+    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw")
+    assert_eq "goal-input: 3a escapes quote and backslash in SERVICE_JQL only (N1-672)" 'SERVICE_NAME=A"b\c|SERVICE_JQL=A\"b\\c' \
+        "$(grep '^SERVICE_NAME=' <<<"$svc_out")|$(grep '^SERVICE_JQL=' <<<"$svc_out")"
     rm -rf "$svc_home"
     # N1-441: steps/goal.md
     local gm="$s/steps/goal.md"
