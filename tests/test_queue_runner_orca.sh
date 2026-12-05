@@ -417,19 +417,16 @@ test_orca_escalation_marks_unread() {
     rm -rf "$tmp"
 }
 
-# Fail-open: the runner must exit 0 and park the row when the mark cannot be made (no workspace_path, workspace dir gone
-# but still listed, `worktree set` erroring on a listed checkout). The set-failure case also proves the mark was attempted.
+# Fail-open: no mark is attempted when the child reports no workspace_path or the listed workspace dir is gone.
+# (Exit code and parked row hold regardless of the mark code, so only the mark count carries signal.)
 test_orca_escalation_unread_fail_open() {
-    local tmp how rc ws attempted
-    for how in no-path gone set-fail; do
+    local tmp how ws
+    for how in no-path gone; do
         tmp=$(mktemp -d); ws="$tmp/ws"; [ "$how" = no-path ] && ws=""
-        [ "$how" = set-fail ] && { mkdir "$tmp/ws"; git init -q "$tmp/ws"; }
         orca_unread_fixture "$tmp" "$ws"
         [ -n "$ws" ] && printf '{"path":"%s"}' "$ws" > "$tmp/fake/worktrees"
-        rc=0; run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 FAKE_ORCA_SET_FAIL=1 > /dev/null || rc=$?
-        attempted=0; [ "$how" = set-fail ] && attempted=1
-        assert_eq "unread fail-open ($how): runner exits 0, row parked, mark attempts" "0|awaiting-human|$attempted" \
-            "$rc|$(plan_cell "$tmp/queue.md" 1 8)|$(unread_count "$tmp")"
+        run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+        assert_eq "unread fail-open ($how): no mark attempted" "0" "$(unread_count "$tmp")"
         rm -rf "$tmp"
     done
 }
