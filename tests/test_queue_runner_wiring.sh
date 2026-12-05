@@ -144,7 +144,7 @@ test_list_input_wiring() {
     assert_eq "list-input: no bare mkdir -p for interactive ids (N1-440)" "0" "$(grep -c 'mkdir -p "$N1_HOME/queue/$QUEUE_ID"' "$in")"
     # N1-441: --goal input (input.md)
     assert_eq "goal-input: --goal is a flag operand, never a token" "yes" "$(hasF '`--goal "<text>"` (the quoted value, or the words up to the next flag; it is never a token and never reaches bash)' "$in")"
-    assert_eq "goal-input: empty goal stops" "yes" "$(hasF 'Goal text is empty.' "$in")"
+    assert_eq "goal-input: empty goal without a service stops" "yes" "$(hasF 'Empty-goal flag set in item 2 and `SERVICE_LABEL` empty: print "Goal text is empty." **STOP.**' "$in")"
     assert_eq "goal-input: a flag right after --goal counts as empty (N1-441)" "yes" "$(hasF 'or a flag right after it (for example `--goal --dry-run`)' "$in")"
     assert_eq "goal-input: apostrophe in goal stops" "yes" "$(hasF "Invalid goal: remove the apostrophe (')." "$in")"
     assert_eq "goal-input: item 3 asks for --goal too" "yes" "$(hasF 'no `--story` and no `--goal` (prose alone counts as no input)' "$in")"
@@ -179,7 +179,7 @@ test_list_input_wiring() {
     assert_eq "goal-input: 3a disabled tagging means no service (N1-672)" "SERVICE_LABEL= SERVICE_NAME= SERVICE_JQL=" "$(grep '^SERVICE_' <<<"$svc_out" | tr '\n' ' ' | sed 's/ $//')"
     printf '%s\n' '{"ticketTagging":{"enabled":true,"service":"A\"b\\c"}}' > "$svc_home/config.json"
     svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw" || true)
-    assert_eq "goal-input: 3a escapes quote and backslash in SERVICE_JQL only (N1-672)" 'SERVICE_NAME=A"b\c|SERVICE_JQL=A\"b\\c' \
+    assert_eq "goal-input: 3a escapes quote and backslash in SERVICE_JQL only (N1-672)" 'SERVICE_NAME=A"b\c|SERVICE_JQL=A\\\"b\\\\c' \
         "$(grep '^SERVICE_NAME=' <<<"$svc_out")|$(grep '^SERVICE_JQL=' <<<"$svc_out")"
     rm -rf "$svc_home"
     # N1-441: steps/goal.md
@@ -201,6 +201,7 @@ test_list_input_wiring() {
     assert_eq "goal-input: pool keys validated (SEC-L4)" "yes" "$(hasF '^[A-Z][A-Z0-9_]*-[0-9]+$' "$gm")"
     assert_eq "goal-input: ranking reads no ticket" "no" "$(hasF 'READ_OP' "$gm")"
     assert_eq "goal-input: ranking marks no ticket" "no" "$(hasF 'n1_desc_mark' "$gm")"
+    assert_eq "goal-input: YouTrack service filter pages before the limit (CX-2)" "yes" "$(hasF 'fetch the next page (the search op'"'"'s offset or page parameter), at most 5 pages' "$gm")"
     assert_eq "goal-input: goal.md runs no bash" "no" "$(has '^```bash' "$gm")"
     assert_eq "goal-input: reason is one sanitized line" "yes" "$(hasF '`|` and newlines replaced by a space, at most 80 characters' "$gm")"
     assert_eq "goal-input: empty pool stops (N1-672)" "yes" "$(hasF 'No matching tickets in the pool.' "$gm")"

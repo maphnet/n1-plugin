@@ -34,12 +34,12 @@ SERVICE_LABEL=$(n1_tag_label)
 SERVICE_NAME=""; SERVICE_JQL=""
 if [ -n "$SERVICE_LABEL" ]; then
   SERVICE_NAME=$(n1_config_val '.ticketTagging.service' | tr -d '\000-\037')
-  SERVICE_JQL=$(printf '%s' "$SERVICE_NAME" | sed 's/[\\"]/\\&/g')
+  SERVICE_JQL=$(printf '%s' "$SERVICE_NAME" | sed 's/[\\"]/\\&/g' | sed 's/[\\"]/\\&/g')
 fi
 echo "SERVICE_LABEL=$SERVICE_LABEL"; echo "SERVICE_NAME=$SERVICE_NAME"; echo "SERVICE_JQL=$SERVICE_JQL"
 ```
 
-`SERVICE_LABEL` is empty unless `ticketTagging.enabled` is true and `ticketTagging.service` normalizes to a non-empty label (references/ticket-tagging.md § Resolve); an empty `SERVICE_LABEL` means no service and no service filter. `SERVICE_NAME` is the service with control characters removed, used for the title-prefix check. `SERVICE_JQL` is the same value with `\` and `"` escaped, used only inside a quoted query string. Empty-goal flag set in item 2 and `SERVICE_LABEL` empty: print "Goal text is empty." **STOP.** Empty goal with a service: goal.md proposes the newest service tickets without ranking. Pass `SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL` and the empty-goal flag to item 3b. The goal text never reaches this bash.
+`SERVICE_LABEL` is empty unless `ticketTagging.enabled` is true and `ticketTagging.service` normalizes to a non-empty label (references/ticket-tagging.md § Resolve); an empty `SERVICE_LABEL` means no service and no service filter. `SERVICE_NAME` is the service with control characters removed, used for the title-prefix check. `SERVICE_JQL` is the same value with `\` and `"` escaped twice (first for the text phrase, then for the JQL string around it), used only inside the quoted phrase of the query. Empty-goal flag set in item 2 and `SERVICE_LABEL` empty: print "Goal text is empty." **STOP.** Empty goal with a service: goal.md proposes the newest service tickets without ranking. Pass `SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL` and the empty-goal flag to item 3b. The goal text never reaches this bash.
 
 3b. **Goal mode.** With `--goal`: read and follow `<N1_ROOT>/skills/n1-queue/steps/goal.md` with the item-3a values (`SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL`, empty-goal flag). It either STOPs or returns `KEYS` (the approved keys), `GOAL_REASONS` and `GOAL=goal`. Continue at item 4 in list mode (`MODE=list`, `SRC` = the approved keys).
 
