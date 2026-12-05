@@ -356,7 +356,7 @@ n1_orca_stop_worker() {
     if [ "$(n1_queue_pr_state "$url")" = MERGED ]; then
         n1_queue_row_status "$q" "$num" pr
         n1_queue_runs_outcome "$q" "$t" merged "$url"
-        n1_queue_event "$evf" "$qid" "$rid" ticket_finished ticket="$t" outcome=merged pr="$url" session="orca:$task/$d"
+        n1_queue_merged_event "$evf" "$qid" "$rid" "$t" pr="$url" session="orca:$task/$d"
         set -- merged
     else
         set -- stopped

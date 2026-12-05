@@ -294,7 +294,7 @@ test_bg_awaiting() {
     assert_eq "bg-await: T-B pr" "pr" "$(plan_cell "$tmp/queue.md" 2 8)"
     assert_eq "bg-await: no retry row" "" "$(plan_cell "$tmp/queue.md" 3 8)"
     assert_eq "bg-await: step done" "done" "$(n1_read_frontmatter "$tmp/queue.md" step)"
-    assert_eq "events-await: T-A lifecycle" "ticket_started,escalated,unblocked,ticket_finished" \
+    assert_eq "events-await: T-A lifecycle" "ticket_started,escalated,answered,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     assert_eq "events-await: session on ticket_started" "00000001" \
         "$(jq -r 'select(.ticket=="T-A" and .event=="ticket_started") | .session' "$tmp/events.jsonl")"
@@ -499,9 +499,10 @@ test_bg_drain_rearms_after_answer() {
     run_bg_queue "$tmp" >/dev/null
     assert_eq "drain: re-blocked T-B escalated once per question" "2" \
         "$(jq -c 'select(.event == "escalated" and .ticket == "T-B")' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
-    # N1-241: the drain back-to-working transition emits unblocked so the watch dedupe resets too.
-    assert_eq "drain: back-to-working emits unblocked for T-B" "1" \
-        "$(jq -c 'select(.event == "unblocked" and .ticket == "T-B")' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
+    # N1-676: a drain back-to-working transition without --answer emits answered (resets the watch dedupe like unblocked).
+    assert_eq "drain: back-to-working emits answered for T-B" "1" \
+        "$(jq -c 'select(.event == "answered" and .ticket == "T-B")' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
+    assert_eq "drain: no unblocked without a relay marker" "0" "$(jq -c 'select(.event == "unblocked" and .ticket == "T-B")' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
     rm -rf "$tmp"
 }
 
@@ -684,16 +685,37 @@ test_bg_reason_bg_state_catchall() {
     rm -rf "$tmp"
 }
 
+# N1-676: the shared fake claude moves relay.<t> to the runner marker but logs no answer_delivered; this wrapper does
+# what n1_queue_answer does for the log-based ev_resumed check: log it once when the marker lands.
+relay_logging_fake() { # <tmp>
+    local tmp="$1"
+    mv "$tmp/bin/claude" "$tmp/bin/claude.real"
+    cat > "$tmp/bin/claude" <<WRAPEOF
+#!/usr/bin/env bash
+"$tmp/bin/claude.real" "\$@"; rc=\$?
+for m in "$tmp"/.relay-*; do
+    [ -e "\$m" ] || continue
+    t="\${m##*/.relay-}"
+    [ -e "$tmp/fake/relay-logged.\$t" ] && continue
+    : > "$tmp/fake/relay-logged.\$t"
+    printf '{"run_id":"%s","event":"answer_delivered","ticket":"%s"}\\n' "\$(awk -F': *' '\$1 == "run_id" { print \$2; exit }' "$tmp/queue.md")" "\$t" >> "$tmp/events.jsonl"
+done
+exit \$rc
+WRAPEOF
+    chmod +x "$tmp/bin/claude"
+}
+
 # N1-55: n1_queue_answer stops then bg-resumes a parked child; a fresh relay marker must keep the
 # runner from finalizing that gap (stopped -> failed, missing -> grace burn), a stale one must not.
 test_bg_relay_marker() {
     local tmp; tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped missing working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch "$tmp/fake/relay.T-A" "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
     assert_eq "relay: fresh marker holds stopped/missing child" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
-    assert_eq "relay: resumed child unblocks and finishes" "ticket_started,escalated,unblocked,ticket_finished" \
+    assert_eq "relay: resumed child unblocks and finishes" "ticket_started,escalated,answer_delivered,unblocked,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     assert_eq "relay: finalize removes marker + question file (CR-5)" "no" \
         "$([ -e "$tmp/.relay-T-A" ] || [ -e "$tmp/.question-T-A.json" ] && echo yes || echo no)"
@@ -724,10 +746,11 @@ test_bg_relay_marker() {
     # escalated again (question file newer than the relay marker).
     tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped blocked working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch -d '-30 seconds' "$tmp/fake/relay.T-A"; touch "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
-    assert_eq "relay: re-block escalates twice" "ticket_started,escalated,escalated,unblocked,ticket_finished" \
+    assert_eq "relay: re-block escalates twice" "ticket_started,escalated,answer_delivered,escalated,answered,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     assert_eq "relay: re-block ends pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
     rm -rf "$tmp"
@@ -736,22 +759,24 @@ test_bg_relay_marker() {
     # the first-park branch drops the stale relay marker from the previous answer.
     tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped working blocked blocked working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch -d '-30 seconds' "$tmp/fake/relay.T-A"; touch "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
     assert_eq "relay: second question after working escalates once" \
-        "ticket_started,escalated,unblocked,escalated,unblocked,ticket_finished" \
+        "ticket_started,escalated,answer_delivered,unblocked,escalated,answered,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     rm -rf "$tmp"
 
     # TQ-2: a relay marker newer than the question means no new question -> no re-escalation.
     tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped blocked blocked working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch -d '-30 seconds' "$tmp/.question-T-A.json"; touch "$tmp/fake/relay.T-A"
     run_bg_queue "$tmp" >/dev/null
     assert_eq "relay: marker newer than question -> single escalation" \
-        "ticket_started,escalated,unblocked,ticket_finished" \
+        "ticket_started,escalated,answer_delivered,unblocked,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     rm -rf "$tmp"
 }

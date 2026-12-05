@@ -281,6 +281,49 @@ test_orca_parked_keeps_runner() {
         "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)|$(plan_cell "$tmp/queue.md" 2 8)"
     assert_eq "orca-park-alive: no parked exit" "0" "$(grep -c 'queue done' "$tmp/output.txt" || true)"
     assert_eq "orca-park-alive: no queue_done event" "0" "$(grep -c '"queue_done"' "$tmp/events.jsonl" 2>/dev/null || true)"
+    assert_eq "orca-park-alive: a fresh .ask is not read as answered" "0" "$(grep -c '"answered"' "$tmp/events.jsonl" || true)"
+    rm -rf "$tmp"
+}
+
+# N1-676 AC1. Bug caught: an answer typed in the Orca worker's own session left .ask in place, so the row stayed
+# awaiting-human and the queue session never learned the worker resumed.
+test_orca_answered_in_worktree() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
+    orca_msg question task-T-A m-q1 "" "" "Pick a DB?" > "$tmp/fake/question"
+    # tick 4: the user answered in the worker session 2 minutes after the park; the worker then writes ticket memory
+    printf 'rm -f "%s"; touch -c -d "-120 seconds" "%s"; mkdir -p "%s"; echo answered >> "%s"\n' \
+        "$tmp/fake/question" "$tmp/.ask-T-A" "$tmp/n1home/memory/T-A" "$tmp/n1home/memory/T-A/notes.md" > "$tmp/fake/at.4"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+    local evc_e evc_a evc_u
+    evc_e=$(jq -cR 'fromjson? | select(.event == "escalated" and .ticket == "T-A")' "$tmp/events.jsonl" | wc -l | tr -d ' ')
+    evc_a=$(jq -cR 'fromjson? | select(.event == "answered" and .ticket == "T-A" and .reason == "worktree")' "$tmp/events.jsonl" | wc -l | tr -d ' ')
+    evc_u=$(jq -cR 'fromjson? | select(.event == "unblocked" and .ticket == "T-A")' "$tmp/events.jsonl" | wc -l | tr -d ' ')
+    assert_eq "answered: one escalation, one answered, no unblocked" "1|1|0" "$evc_e|$evc_a|$evc_u"
+    assert_eq "answered: row in-progress" "in-progress" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "answered: .ask and question file cleared" "no" \
+        "$([ -e "$tmp/.ask-T-A" ] || [ -e "$tmp/.question-T-A.json" ] && echo yes || echo no)"
+    rm -rf "$tmp"
+}
+
+# N1-676 review: the 60 s grace is exact. Bug caught: find -mmin rounded the memory window up to a whole minute, so at
+# .ask age 100 s a write 45 s after the park (inside the grace) read as answered and cleared an unanswered question.
+test_orca_answered_grace_exact() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
+    orca_msg question task-T-A m-q1 "" "" "Pick a DB?" > "$tmp/fake/question"
+    # tick 4: park 100 s ago, one memory write 45 s after the park (55 s old: inside -mmin -1, outside the 40 s window);
+    # every other memory file is backdated before the park
+    printf 'rm -f "%s"; find "%s" -type f -exec touch -d "-200 seconds" {} +; touch -c -d "-100 seconds" "%s"; mkdir -p "%s"; echo early >> "%s"; touch -d "-55 seconds" "%s"\n' \
+        "$tmp/fake/question" "$tmp/n1home/memory/T-A" "$tmp/.ask-T-A" "$tmp/n1home/memory/T-A" \
+        "$tmp/n1home/memory/T-A/notes.md" "$tmp/n1home/memory/T-A/notes.md" > "$tmp/fake/at.4"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6 > /dev/null
+    assert_eq "grace: a write inside the 60 s grace is not answered" "0" "$(grep -c '"answered"' "$tmp/events.jsonl" || true)"
+    assert_eq "grace: row stays awaiting-human" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
     rm -rf "$tmp"
 }
 
@@ -1504,6 +1547,8 @@ test_orca_held_blocker
 test_orca_question_parks
 test_orca_raw_question_text
 test_orca_parked_keeps_runner
+test_orca_answered_in_worktree
+test_orca_answered_grace_exact
 test_orca_question_after_timeout
 test_orca_stop_notice_not_escalated
 test_orca_stop_notice_then_timeout

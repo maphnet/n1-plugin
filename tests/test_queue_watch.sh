@@ -336,6 +336,90 @@ test_owed_and_slot_held_relayed() {
     has "N1-478: slot_held relayed" "n1-queue q-ow: T-1 T-2 still hold the slot after their PR; 1 pending row(s) waiting" "$out"
 }
 
+# N1-676 AC1/AC5: answered prints at once, resets the escalation dedupe, and flushes a held batch first.
+test_answered_relayed() {
+    local q out; q=$(newq q-ans)
+    ev "$q" R1 escalated ticket=T-1 session=orca:task-1/d-1 reason="Which DB?"
+    ev "$q" R1 ticket_finished ticket=T-2 outcome=merged
+    ev "$q" R1 answered ticket=T-1 session=orca:task-1/d-1 reason=worktree
+    ev "$q" R1 escalated ticket=T-1 session=orca:task-1/d-1 reason="Which DB?"
+    ev "$q" R1 queue_done reason=done
+    out=$(watch 10 "$q" R1 "$$" 0)
+    has "answered: line" "n1-queue q-ans: T-1 answered in its worktree, resuming." "$out"
+    assert_eq "answered: dedupe reset, re-ask relays" 2 "$(grep -cF 'T-1 needs you' <<<"$out")"
+    assert_eq "answered: batch printed before the answered line" "since|answered" \
+        "$(grep -oE 'since|answered in' <<<"$out" | sed 's/ in$//' | head -2 | paste -sd'|')"
+}
+
+# N1-676 AC4/AC5. Bug caught: every merged/closed line woke the queue session on its own.
+test_batch_flush_on_immediate_line() {
+    local q out hm; q=$(newq q-batch)
+    ev "$q" R1 ticket_finished ticket=T-1 outcome=merged pr=https://x/pr/1
+    ev "$q" R1 ticket_finished ticket=T-2 outcome=merged
+    ev "$q" R1 ticket_finished ticket=T-1 outcome=closed
+    ev "$q" R1 escalated ticket=T-3 session=0000abcd reason="Pick"
+    ev "$q" R1 queue_done reason=done
+    out=$(watch 10 "$q" R1 "$$" 0)
+    hm=$(date -d "$(jq -r 'select(.ticket == "T-1") | .ts' "$q/events.jsonl" | head -1)" +%H:%M)
+    has   "batch: one line, merged+closed of one ticket is one item" "n1-queue q-batch: since $hm: T-1 merged and closed, T-2 merged" "$out"
+    assert_eq "batch: printed once" 1 "$(grep -c ': since ' <<<"$out")"
+    assert_eq "batch: precedes the needs-you line" "since|needs" \
+        "$(grep -oE 'since|needs you' <<<"$out" | sed 's/ you$//' | head -2 | paste -sd'|')"
+    lacks "batch: no per-ticket finished line" "T-2 finished:" "$out"
+}
+
+test_batch_flush_at_queue_end_and_other_outcomes_immediate() {
+    local q out; q=$(newq q-end)
+    ev "$q" R1 ticket_finished ticket=T-1 outcome=merged
+    ev "$q" R1 queue_done reason=done
+    out=$(watch 10 "$q" R1 "$$" 0)
+    assert_eq "end: batch then finished" "since|finished: done" \
+        "$(grep -oE 'since|finished: done' <<<"$out" | paste -sd'|')"
+    q=$(newq q-imm)
+    ev "$q" R1 ticket_finished ticket=T-1 outcome=pr pr=https://x/pr/1
+    ev "$q" R1 ticket_finished ticket=T-2 outcome=failed reason=timeout
+    out=$(watch 2 "$q" R1 "$$" 0)
+    has "imm: pr prints at once" "T-1 finished: pr https://x/pr/1" "$out"
+    has "imm: failed prints at once" "T-2 finished: failed (timeout)" "$out"
+}
+
+test_batch_flush_runner_gone() {
+    local q p out; q=$(newq q-gone); p=$(bash -c 'echo $$')
+    ev "$q" R1 ticket_finished ticket=T-1 outcome=closed
+    out=$(watch 10 "$q" R1 "$p" 0)
+    assert_eq "gone: batch before the runner-gone line" "since|runner" \
+        "$(grep -oE ': since|runner \(pid' <<<"$out" | sed 's/^: //; s/ (pid$//' | paste -sd'|')"
+}
+
+test_batch_flush_after_4h() {
+    local q out; q=$(newq q-age)
+    printf '{"ts":"%s","queue":"q-age","run_id":"R1","event":"ticket_finished","ticket":"T-1","outcome":"merged","pr":"","session":"","duration_s":null,"reason":""}\n' \
+        "$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:%SZ)" >> "$q/events.jsonl"
+    ev "$q" R1 ticket_finished ticket=T-2 outcome=closed
+    out=$(watch 2 "$q" R1 "$$" 0)
+    has "age: oldest held item past 4 h flushes the batch" ": T-1 merged, T-2 closed" "$out"
+    has "age: still watching" "rc=124" "$out"
+    assert_eq "age: anchor cleared after the flush" "2" "$(paste -sd' ' "$q/.watch-R1.sessA")"
+}
+
+# N1-676 AC6 / D6: a watch restart re-prints held lines once; none is lost.
+test_batch_restart_replays_hold() {
+    local q out; q=$(newq q-hold)
+    ev "$q" R1 ticket_finished ticket=T-1 outcome=merged
+    ev "$q" R1 unblocked ticket=T-9 session=0000abcd
+    ev "$q" R1 ticket_finished ticket=T-2 outcome=merged
+    out=$(watch 2 "$q" R1 "$$" 0)
+    assert_eq "hold: nothing printed while held" "rc=124" "$out"
+    assert_eq "hold: cursor keeps the anchor" "3 0" "$(paste -sd' ' "$q/.watch-R1.sessA")"
+    out=$(watch 2 "$q" R1 "$$")
+    assert_eq "restart: hold rebuilt silently" "rc=124" "$out"
+    assert_eq "restart: anchor unchanged" "3 0" "$(paste -sd' ' "$q/.watch-R1.sessA")"
+    ev "$q" R1 queue_done reason=done
+    out=$(watch 10 "$q" R1 "$$")
+    assert_eq "restart: held line printed once" 1 "$(grep -cE ': since [0-9]{2}:[0-9]{2}: T-1 merged, T-2 merged$' <<<"$out")"
+    has "restart: then finished" "finished: done. Watch ended." "$out"
+}
+
 test_run_id_filter_and_finish
 test_halt_draining_keeps_watch
 test_escalated_terminal_outcome_hints_n1_start
@@ -356,6 +440,12 @@ test_rejects_bad_input_and_sanitizes
 test_worker_stopped_errored_relayed
 test_escalation_retracted_relayed
 test_owed_and_slot_held_relayed
+test_answered_relayed
+test_batch_flush_on_immediate_line
+test_batch_flush_at_queue_end_and_other_outcomes_immediate
+test_batch_flush_runner_gone
+test_batch_flush_after_4h
+test_batch_restart_replays_hold
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

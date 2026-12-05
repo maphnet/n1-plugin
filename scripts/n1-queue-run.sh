@@ -126,10 +126,33 @@ EVENTS="$(dirname "$QUEUE")/events.jsonl"
 declare -a STRUCK=() STARTED_AT=() PARKED=() DRAIN=() DRAIN_ESCALATED=()
 
 ev() { n1_queue_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$@"; }
+# N1-676 D3: merge poll interval; N1_QUEUE_TEST_MERGE_POLL_SECS is a test-only override.
+MERGE_POLL_SECS=300; [[ "${N1_QUEUE_TEST_MERGE_POLL_SECS:-}" =~ ^[0-9]+$ ]] && MERGE_POLL_SECS=$N1_QUEUE_TEST_MERGE_POLL_SECS
+LAST_MERGE_POLL=0
 hb_rebase() {   # N1-315: <ticket> — a wait the worker cannot beacon through (parked question, usage limit) must not age its beacon
     local p=-
     IFS=$'\t' read -r _ p 2>/dev/null < "$N1_QUEUE_DIR/.hb-$1" || p=-
     printf '%s\t%s\n' "$(date +%s)" "${p:--}" > "$N1_QUEUE_DIR/.hb-$1"; rm -f "$N1_QUEUE_DIR/.stall-$1"
+}
+
+# ask_answered_here <ticket> <n1home> — N1-676 D1: exit 0 when an Orca worker parked on a question shows a commit or a
+# ticket-memory write at least 60 s after its .ask-<ticket> marker: the user answered in the worker's own session.
+# Activity inside the first 60 s (the runner's own writes around the park) never counts; open subagents never count.
+ask_answered_here() {
+    local m age
+    m=$(stat -c %Y "$N1_QUEUE_DIR/.ask-$1" 2>/dev/null || stat -f %m "$N1_QUEUE_DIR/.ask-$1" 2>/dev/null) || return 1
+    [[ "$m" =~ ^[0-9]+$ ]] || return 1
+    age=$(( $(date +%s) - m ))
+    [ "$age" -gt 60 ] || return 1
+    n1_queue_recent_activity "$2" "$1" "$((age - 60))" nosub
+}
+
+# ev_resumed <ticket> <session> — N1-676 D2: a parked bg child seen working again. When the event log holds an
+# answer_delivered after the ticket's last escalated (n1_queue_answer's relay) it is the silent unblocked; otherwise the
+# user answered in the child's own session: answered. The log, not the relay marker age: a late tick must not flip it.
+ev_resumed() {
+    if _n1_queue_answer_relayed "$EVENTS" "$RUN_ID" "$1"; then ev unblocked ticket="$1" session="$2"
+    else ev answered ticket="$1" session="$2" reason=worktree; fi
 }
 
 # escalate <ticket> <n1-home> [session-state] — escalated event. session-state "stopped" means
@@ -471,7 +494,7 @@ drain_stop() {
             *)  # back to working (question answered): re-arm so a later question escalates too
                 DRAIN_ESCALATED=($(printf '%s\n' "${DRAIN_ESCALATED[@]+"${DRAIN_ESCALATED[@]}"}" | grep -vxF -- "$sid"))
                 rm -f "$N1_QUEUE_DIR/.esc-reason-$ticket"
-                ev unblocked ticket="$ticket" session="$sid"
+                ev_resumed "$ticket" "$sid"
                 keep+=("$entry") ;;
         esac
     done
@@ -544,7 +567,7 @@ chain_note() {
 # merged row's n1-finish for a PR the Orca merged sweep found merged (chain_finish_merged, N1-478), else n1-clean (chain_clean).
 chain_merged() {
     n1_queue_runs_outcome "$QUEUE" "$2" merged
-    ev ticket_finished ticket="$2" outcome=merged pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")"
+    n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$2" pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")"
     echo "[$1] $2 -> merged $5"
     chain_sync "$1" "$2" "$3" "$4"
     chain_finish_merged "$1" "$2" "$3" "$4" || chain_clean "$1" "$2" "$3" "$4"   # N1-478: n1-finish for a PR the sweep found merged
@@ -744,7 +767,7 @@ story_merged() {
     [ "$RUN_MODE" = queue ] && why="$6; done at final PR"
     n1_queue_runs_outcome "$QUEUE" "$2" merged "$5"
     n1_queue_row_status "$QUEUE" "$1" pr "$why"
-    ev ticket_finished ticket="$2" outcome=merged pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")" reason="$why"
+    n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$2" pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")" reason="$why"
     echo "[$1] $2 -> merged $5 ($why)"
     n1_queue_sync_story "$3" "$SB" </dev/null || echo "[$1] $2: local $SB not fast-forwarded in $3 (children branch from origin/$SB)"
     if [ "$RUN_MODE" = queue ]; then echo "[$1] $2 done deferred to the final PR"; else story_done "$1" "$2" "$3" "$4"; fi
@@ -1257,6 +1280,7 @@ run_bg() {
             echo "N1_QUEUE_TEST_MAX_TICKS=$N1_QUEUE_TEST_MAX_TICKS reached: stopping (test-only cap)"
             kill -TERM "$$"; exit 143
         fi
+        pr_merge_poll   # N1-676 AC2
         # An unreadable session list skips the tick: never treat a CLI hiccup as dead children.
         if ! AGENTS=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) || ! printf '%s' "$AGENTS" | jq -e . >/dev/null 2>&1; then
             AGENT_FAILS=$((AGENT_FAILS + 1))
@@ -1321,7 +1345,7 @@ run_bg() {
                     if [ "$STATUS" = "awaiting-human" ]; then
                         n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
                         rm -f "$N1_QUEUE_DIR/.esc-reason-$TICKET"
-                        ev unblocked ticket="$TICKET" session="$SID"
+                        ev_resumed "$TICKET" "$SID"
                     fi
                     WORKED[NUM]=$(( ${WORKED[NUM]:-0} + POLL ))
                     if [ "${WORKED[NUM]}" -le "$TIMEOUT_SECS" ]; then WORKING=1; continue; fi
@@ -1510,7 +1534,7 @@ orca_settle() {
         if [ "$fb" = 1 ] && [ "$(_n1_queue_run_outcome "$QUEUE" "$TICKET")" != merged ] && [ "$(n1_queue_pr_state "$URL")" = MERGED ] \
             && n1_queue_pr_in_repo "$URL" "$REPO"; then   # N1-619: the URL is child-writable (N1-609)
             n1_queue_runs_outcome "$QUEUE" "$TICKET" merged "$URL"
-            ev ticket_finished ticket="$TICKET" outcome=merged pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$TICKET")"
+            n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$TICKET" pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$TICKET")"
             echo "[$NUM] $TICKET -> merged $URL"
             chain_clean "$NUM" "$TICKET" "$REPO" "$N1H"
         fi
@@ -1591,6 +1615,35 @@ orca_idle_settle() {
         orca_settle "$TASK" defer
     done
     return 0
+}
+
+# pr_merge_poll — N1-676 D3: every MERGE_POLL_SECS, each Plan row at status pr (worker live or not) whose Runs outcome is
+# not merged and whose attested PR URL belongs to its repo and reads MERGED gets one ticket_finished outcome=merged event.
+# Event only: no Runs write, no settle, no chain (chain_merged, the owed sweep and reconcile act on their own guards and
+# skip a second event via n1_queue_merged_event). A failed read ends the pass (n1_queue_pr_state can block ~66 s); the
+# timer advances once any gh read (repo lookup included, ~96 s worst case) was attempted, so a gh outage is retried
+# once per interval, not on every tick. The repo lookup runs once per distinct repo per pass; an empty one ends the pass.
+pr_merge_poll() {
+    local NUM T REPO N1H _M _S URL ST now did=0 NWO
+    local -A NWOS=()
+    now=$(date +%s); [ $((now - LAST_MERGE_POLL)) -ge "$MERGE_POLL_SECS" ] || return 0
+    while IFS=$'\t' read -r NUM T REPO N1H _M _S; do
+        [ "$(_n1_queue_run_outcome "$QUEUE" "$T")" = merged ] && continue
+        _n1_queue_finished_logged "$EVENTS" "$RUN_ID" "$T" merged && continue
+        URL=$(n1_queue_attested_pr "$QUEUE" "$T" "$N1H")   # N1-268: only a PR attributed to this run counts
+        [ -n "$URL" ] || continue
+        did=1
+        if [ -z "${NWOS[$REPO]+x}" ]; then NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO"); fi
+        NWO="${NWOS[$REPO]}"
+        [ -n "$NWO" ] || break   # gh outage: one failed lookup ends the pass
+        [ "$(_n1_queue_pr_repo "$URL")" = "$NWO" ] || continue   # N1-619: the URL is child-writable
+        ST=$(n1_queue_pr_state "$URL")
+        [ -n "$ST" ] || break
+        [ "$ST" = MERGED ] || continue
+        echo "[$NUM] $T PR merged (merge poll)"
+        n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$T" pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$T")"
+    done < <(n1_queue_pending_rows "$QUEUE" pr)
+    [ "$did" = 0 ] || LAST_MERGE_POLL=$now
 }
 
 # orca_park_question <ticket> <task> <msg-id> <text> — N1-309/N1-622/N1-674: a worker waits on the human (a question, or
@@ -1832,10 +1885,16 @@ run_orca() {
                     PARKED[NUM]=1; SINCE_PARK=0
                     echo "[$NUM] $TICKET -> awaiting-human"
                     escalate "$TICKET" "$N1H" "" "$(sed -n 2p "$N1_QUEUE_DIR/.ask-$TICKET" 2>/dev/null)"   # N1-622: question text
+                    continue
                 fi
-                continue
-            fi
-            if [ "$STATUS" = awaiting-human ]; then
+                # N1-676 D1: no --answer, but the worker shows work after the park: answered in its own session.
+                ask_answered_here "$TICKET" "$N1H" || continue
+                rm -f "$N1_QUEUE_DIR/.ask-$TICKET" "$N1_QUEUE_DIR/.question-$TICKET.json" "$N1_QUEUE_DIR/.esc-reason-$TICKET"
+                n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
+                echo "[$NUM] $TICKET answered in its worktree -> in-progress"
+                ev answered ticket="$TICKET" session="$SID" reason=worktree
+                hb_rebase "$TICKET"
+            elif [ "$STATUS" = awaiting-human ]; then
                 # n1-queue --answer replied and removed the .ask marker: the child continues.
                 n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
                 rm -f "$N1_QUEUE_DIR/.esc-reason-$TICKET"
@@ -1907,6 +1966,7 @@ run_orca() {
         done 3< <(awk -F'\t' '$3 == "exited" || $4 == "done" { print $1 "\t" $2 }' <<< "$LIVE")
         orca_merged_sweep   # N1-478 AC5: an owed row whose PR merged meanwhile is settled now, not at the owed expiry
         orca_idle_settle    # N1-674 AC3: an owed live worker idle after its PR frees its slot (defer), within one poll
+        pr_merge_poll       # N1-676 AC2: a user merge of any open pr row, live worker included
 
         # Unsettled workers (finished or timed-out rows whose worker is not proven exited or durably finished) still hold a slot.
         # N1-422: a task deferred by a "finished" stop notice stays owed (still settled and chained later) but holds no slot.
