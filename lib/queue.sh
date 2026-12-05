@@ -2293,10 +2293,42 @@ n1_queue_digest() {
     return 0
 }
 
+_n1_queue_watch_hold() {
+    # N1-676 D7: hold one ticket_finished merged/closed item. Dynamic scope: n1_queue_watch's H_T/H_M/H_C/H_TS/anchor
+    # and the current event's t/out/ts/n. One item per ticket (merged and closed of one ticket merge); anchor = the
+    # line count before the first held event, written as cursor line 2.
+    local i
+    if [ "${#H_T[@]}" -eq 0 ]; then anchor=$((n - 1)); H_TS="$ts"; fi
+    for i in "${!H_T[@]}"; do
+        if [ "${H_T[i]}" = "$t" ]; then
+            if [ "$out" = merged ]; then H_M[i]=1; else H_C[i]=1; fi
+            return 0
+        fi
+    done
+    H_T+=("$t")
+    if [ "$out" = merged ]; then H_M+=(1); H_C+=(0); else H_M+=(0); H_C+=(1); fi
+}
+
+_n1_queue_watch_flush() {
+    # N1-676: print the held items as one line, oldest first ("since HH:MM" = local time of the oldest), then clear the
+    # hold and its anchor. No-op when nothing is held. Dynamic scope as _n1_queue_watch_hold, plus q.
+    [ "${#H_T[@]}" -gt 0 ] || return 0
+    local i w items="" hm
+    hm=$(date -d "$H_TS" +%H:%M 2>/dev/null) || hm="${H_TS:11:5}"
+    for i in "${!H_T[@]}"; do
+        if [ "${H_M[i]}" = 1 ] && [ "${H_C[i]}" = 1 ]; then w="merged and closed"
+        elif [ "${H_M[i]}" = 1 ]; then w=merged
+        else w=closed; fi
+        items="${items:+$items, }${H_T[i]} $w"
+    done
+    printf 'n1-queue %s: since %s: %s\n' "$q" "$hm" "$items"
+    H_T=(); H_M=(); H_C=(); H_TS=""; anchor=""
+}
+
 n1_queue_watch() {
     # Usage: n1_queue_watch <queue_dir> <run_id> <runner_pid> [from_line]
     # Session-side relay for one queue run. Every queue.pollSeconds, prints new escalated (full
-    # mirrored question when present) / answer_delivered / escalation_retracted (N1-422) /
+    # mirrored question when present) / answer_delivered / answered (N1-676) / escalation_retracted (N1-422) /
     # ticket_finished / ticket_comment / ticket_replan / stalled / worker_stopped (errored only, N1-393) / worker_owed / slot_held (N1-478) / halted / queue_done
     # events in <queue_dir>/events.jsonl whose run_id is <run_id> (never queue id alone: a
     # relaunch appends to the same file).
@@ -2306,19 +2338,27 @@ n1_queue_watch() {
     # Final lines end with "Watch ended.": on halted, queue_done, or runner pid gone; the
     # cursor is removed and it returns 0. Otherwise it polls until killed.
     # ponytail: a watch killed with its session leaves its small cursor file behind; sweep if they pile up.
-    # ponytail: escalation dedupe (ticket+reason) is in-memory; a watch restart resumes past consumed lines via the cursor, so no replay.
+    # N1-676: ticket_finished merged/closed is held and printed as one "since HH:MM: ..." line right before the next
+    # immediate line, when the oldest held item is 4 h old, at halted/queue_done, or when the runner is gone. Cursor
+    # line 2 is the line count before the oldest held event: a restart re-reads from there and rebuilds only the hold
+    # (every other event in that range was already printed), so held lines are never lost and nothing else replays.
+    # ponytail: escalation dedupe (ticket+reason) is in-memory; a crash between a flush and the cursor write re-prints that batch once.
     local dir="$1" run="$2" pid="$3" from="${4:-}" events="$1/events.jsonl" q sid cursor seen total alive poll
-    local ev t out pr s reason qbody qrender hint key relayed=""
+    local ev t out pr s reason full ts n qbody qrender hint key relayed="" anchor="" replay_to="" hs H_TS=""
+    local -a H_T=() H_M=() H_C=()
     q="${dir##*/}"
     sid=$(n1_session_id); sid="${sid:-nosession}"
     case "$run$sid" in ''|*[!a-zA-Z0-9_-]*) echo "n1-queue: bad run or session id" >&2; return 1 ;; esac
     case "$pid" in ''|*[!0-9]*) echo "n1-queue: bad runner pid" >&2; return 1 ;; esac
     cursor="$dir/.watch-$run.$sid"
-    if [ -f "$cursor" ]; then seen=$(cat "$cursor")
+    if [ -f "$cursor" ]; then seen=$(sed -n 1p "$cursor"); anchor=$(sed -n 2p "$cursor")
     elif [ -n "$from" ]; then seen="$from"
     elif [ -f "$events" ]; then seen=$(wc -l < "$events")
     else seen=0; fi
     seen="${seen//[[:space:]]/}"; case "$seen" in ''|*[!0-9]*) seen=0 ;; esac
+    anchor="${anchor//[[:space:]]/}"; case "$anchor" in ''|*[!0-9]*) anchor="" ;; esac
+    if [ -n "$anchor" ] && [ "$anchor" -lt "$seen" ]; then replay_to="$seen"; seen="$anchor"; fi
+    anchor=""   # rebuilt by _n1_queue_watch_hold from the re-read range
     poll=$(n1_queue_val pollSeconds)
     while true; do
         # Liveness is sampled before reading, so events written just before the runner exits are relayed first.
@@ -2326,7 +2366,17 @@ n1_queue_watch() {
         alive=0; kill -0 "$pid" 2>/dev/null && alive=1
         total=0; [ -f "$events" ] && total=$(wc -l < "$events"); total="${total//[[:space:]]/}"
         if [ "$total" -gt "$seen" ]; then
-            while IFS=$'\x1f' read -r ev t out pr s reason full; do
+            while IFS=$'\x1f' read -r ev t out pr s reason full ts n; do
+                if [ "$ev" = ticket_finished ] && { [ "$out" = merged ] || [ "$out" = closed ]; }; then
+                    _n1_queue_watch_hold; continue
+                fi
+                [ -n "$replay_to" ] && [ "$n" -le "$replay_to" ] && continue   # printed before the restart
+                # N1-676 AC5: a held batch prints right before any immediate line; escalated flushes after its dedupe.
+                case "$ev" in
+                    unblocked|escalated) ;;
+                    worker_stopped) case "$reason" in 'stopped (errored)'*) _n1_queue_watch_flush ;; esac ;;
+                    *) _n1_queue_watch_flush ;;
+                esac
                 case "$ev" in
                     escalated)
                         # N1-241: relay one escalation per ticket+reason (runner park/drain/restart
@@ -2334,6 +2384,7 @@ n1_queue_watch() {
                         key="$t"$'\t'"$out"$'\t'"$full"  # $full: untruncated reason, so the 300-char display cap never merges distinct escalations; $out: a terminal escalation (n1-start hint) is never swallowed by an earlier attach-hint one
                         if [ -n "$relayed" ] && grep -qxF -- "$key" <<<"$relayed"; then continue; fi
                         relayed=$(awk -F'\t' -v t="$t" '$1 != t' <<<"$relayed"; printf '%s' "$key")
+                        _n1_queue_watch_flush
                         # N1-55: a child in ask-mode mirrors its full question to .question-<ticket>.json.
                         # qrender is shared with the N1-60 fallback below so a packed-JSON reason
                         # renders identically to the live question file.
@@ -2376,6 +2427,9 @@ n1_queue_watch() {
                     answer_delivered|unblocked)
                         relayed=$(awk -F'\t' -v t="$t" '$1 != t' <<<"$relayed")
                         if [ "$ev" = answer_delivered ]; then printf 'n1-queue %s: %s answer delivered, resuming.\n' "$q" "$t"; fi ;;
+                    answered)   # N1-676 D2: answered in the worker's own session (Orca: runner cleared .ask; bg: resume without --answer)
+                        relayed=$(awk -F'\t' -v t="$t" '$1 != t' <<<"$relayed")
+                        printf 'n1-queue %s: %s answered in its worktree, resuming.\n' "$q" "$t" ;;
                     escalation_retracted)   # N1-422: the PR merged after a "needs you"; the question no longer applies
                         relayed=$(awk -F'\t' -v t="$t" '$1 != t' <<<"$relayed")
                         printf 'n1-queue %s: %s no longer needs you (%s).\n' "$q" "$t" "${reason:-question no longer applies}" ;;
@@ -2402,24 +2456,29 @@ n1_queue_watch() {
                         printf 'n1-queue %s: %s%s. Watch ended.\n' "$q" "$ev" "${reason:+: $reason}"
                         rm -f "$cursor"; return 0 ;;
                 esac
-            done < <(sed -n "$((seen + 1)),${total}p" "$events" | jq -rR --arg run "$run" '
-                fromjson? | objects | select(.run_id == $run)
-                | select(.event == "escalated" or .event == "answer_delivered" or .event == "unblocked" or .event == "escalation_retracted" or .event == "ticket_comment" or .event == "ticket_replan" or .event == "stalled" or .event == "worker_stopped" or .event == "worker_owed" or .event == "slot_held" or .event == "ticket_finished" or .event == "halted" or .event == "queue_done" or .event == "ticket_add_rejected")
-                | [.event, .ticket, .outcome, .pr, .session, .reason]
+            done < <(awk -v s="$seen" -v e="$total" 'NR > e { exit } NR > s { print NR "\t" $0 }' "$events" | jq -rR --arg run "$run" '
+                index("\t") as $i | .[:$i] as $n | .[$i + 1:]
+                | fromjson? | objects | select(.run_id == $run)
+                | select(.event == "escalated" or .event == "answer_delivered" or .event == "unblocked" or .event == "answered" or .event == "escalation_retracted" or .event == "ticket_comment" or .event == "ticket_replan" or .event == "stalled" or .event == "worker_stopped" or .event == "worker_owed" or .event == "slot_held" or .event == "ticket_finished" or .event == "halted" or .event == "queue_done" or .event == "ticket_add_rejected")
+                | [.event, .ticket, .outcome, .pr, .session, .reason, .ts]
                 | map(tostring | gsub("[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\u061c\u00ad\u200b-\u200d\u2060-\u2064\ufeff\\x{E0000}-\\x{E007F}]"; " ")) as $arr
                 # N1-60 [CR-4]: a packed-question reason is already capped at write time
                 # (escalate(): 2000 chars/field, <=10 options); the 300-cap here is only
                 # for plain-text reasons and the other fields.
                 | (($arr[5] | fromjson? | objects | has("question")) // false) as $packed
-                | ($arr[0:5] | map(.[:300])) + [if $packed then $arr[5] else $arr[5][:300] end, $arr[5]]
+                | ($arr[0:5] | map(.[:300])) + [if $packed then $arr[5] else $arr[5][:300] end, $arr[5], $arr[6][:40], $n]
                 | join("\u001f")' 2>/dev/null)
-            seen="$total"
+            seen="$total"; replay_to=""
+        fi
+        if [ "${#H_T[@]}" -gt 0 ] && hs=$(date -d "$H_TS" +%s 2>/dev/null) && [ $(( $(date +%s) - hs )) -ge 14400 ]; then
+            _n1_queue_watch_flush
         fi
         if [ "$alive" = 0 ]; then
+            _n1_queue_watch_flush
             printf 'n1-queue %s: runner (pid %s) is gone without a finish or halt event. Watch ended.\n' "$q" "$pid"
             rm -f "$cursor"; return 0
         fi
-        printf '%s\n' "$seen" > "$cursor" 2>/dev/null
+        if [ -n "$anchor" ]; then printf '%s\n%s\n' "$seen" "$anchor"; else printf '%s\n' "$seen"; fi > "$cursor" 2>/dev/null
         sleep "${poll:-30}"
     done
 }
