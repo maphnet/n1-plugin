@@ -17,6 +17,7 @@ test_plan_wiring() {
     assert_eq "plan-wiring: preview orders overlaps via helper" "yes" "$(has 'n1_queue_overlap_order' "$s/steps/preview.md")"
     assert_eq "plan-wiring: preview pre-scans the stop list" "yes" "$(has 'alwaysAskOn' "$s/steps/preview.md")"
     assert_eq "plan-wiring: bulk ask-at-runtime option" "yes" "$(has 'Ask at runtime for all \(Recommended\)' "$s/steps/preview.md")"
+    assert_eq "plan-wiring: both Ask at runtime options cite OWASP evidence" "2" "$(grep -c "Ask at runtime.*(Recommended).*cheatsheetseries.owasp.org/cheatsheets/Secure_Product_Design_Cheat_Sheet.html" "$s/steps/preview.md")"
     assert_eq "plan-wiring: bulk pre-authorize option" "yes" "$(has 'Pre-authorize all' "$s/steps/preview.md")"
     assert_eq "plan-wiring: bulk decide-per-ticket fallback" "yes" "$(has 'Decide per ticket' "$s/steps/preview.md")"
     assert_eq "plan-wiring: one flagged candidate keeps per-ticket form" "yes" "$(has 'exactly one flagged candidate' "$s/steps/preview.md")"
