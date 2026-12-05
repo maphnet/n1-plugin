@@ -122,7 +122,7 @@ test_list_input_wiring() {
     assert_eq "goal-input: goal id uses the list checksum of the approved keys (N1-441)" "${a#list-}" "${g#goal-}"
     # Run the item-1 resolve loop from input.md with real items and a stubbed URL extractor.
     local raw blk out
-    raw=$(awk '/^```bash$/{b="";f=1;next} /^```$/{if(f&&b~/for ITEM in/){printf "%s",b;exit}f=0} f{b=b $0 "\n"}' "$in" | grep -v '^source ')
+    raw=$(awk '/^```bash$/{b="";f=1;next} /^```$/{if(f&&b~/for ITEM in/){printf "%s",b;exit}f=0} f{b=b $0 "\n"}' "$in" | grep -v '^source ' || true)
     blk=${raw/"for ITEM in '<ITEM_1>' '<ITEM_2>'"/"for ITEM in 'N1-2' 'N1-2' 'N1-12' 'N1-1' 'notakey' 'https://x/browse/N1-7' 'https://x/bad' 'n1-5' 'a|PWN-1|x' 'but' 'maxConcurrent'"}
     out=$(n1_extract_ticket_from_url() { case "$1" in */browse/*) echo "${1##*/}" ;; *) return 1 ;; esac; }
         N1_HOME=/nonexistent; eval "$blk")
@@ -150,7 +150,7 @@ test_list_input_wiring() {
     assert_eq "goal-input: item 3 asks for --goal too" "yes" "$(hasF 'no `--story` and no `--goal` (prose alone counts as no input)' "$in")"
     assert_eq "goal-input: MODE has no goal value" "yes" "$(hasF "MODE='<list|tag|story>'" "$in")"
     assert_eq "goal-input: goal mode is saved as mode list" "yes" "$(hasF 'goal mode is `goal-` plus the same checksum of the approved keys and is saved as `mode: list`' "$in")"
-    lno() { grep -nF -- "$1" "$in" | head -1 | cut -d: -f1; }
+    lno() { grep -nF -- "$1" "$in" | head -1 | cut -d: -f1 || true; }
     local q d x
     q=$(lno 'Invalid goal: remove the apostrophe')
     d=$(lno 'read and follow `<N1_ROOT>/skills/n1-queue/steps/goal.md`'); x=$(lno '5. **Queue id and dir.**')
@@ -167,18 +167,18 @@ test_list_input_wiring() {
     assert_eq "goal-input: empty goal with a service skips ranking (N1-672)" "yes" "$(hasF 'Empty goal with a service: goal.md proposes the newest service tickets without ranking.' "$in")"
     assert_eq "goal-input: 3a escapes backslash and double quote for the query (N1-672)" "yes" "$(hasF "sed 's/[\\\\\"]/\\\\&/g'" "$in")"
     local svc_raw svc_home svc_out
-    svc_raw=$(awk '/^```bash$/{b="";f=1;next} /^```$/{if(f&&b~/n1_tag_label/){printf "%s",b;exit}f=0} f{b=b $0 "\n"}' "$in" | grep -v '^source ')
+    svc_raw=$(awk '/^```bash$/{b="";f=1;next} /^```$/{if(f&&b~/n1_tag_label/){printf "%s",b;exit}f=0} f{b=b $0 "\n"}' "$in" | grep -v '^source ' || true)
     svc_home=$(mktemp -d)
     printf '%s\n' '{"ticketTagging":{"enabled":true,"service":"Assistant"}}' > "$svc_home/config.json"
-    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw")
+    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw" || true)
     assert_eq "goal-input: 3a prints the service label (N1-672)" "SERVICE_LABEL=assistant" "$(grep '^SERVICE_LABEL=' <<<"$svc_out")"
     assert_eq "goal-input: 3a prints the service name (N1-672)" "SERVICE_NAME=Assistant" "$(grep '^SERVICE_NAME=' <<<"$svc_out")"
     assert_eq "goal-input: 3a prints the query-safe service (N1-672)" "SERVICE_JQL=Assistant" "$(grep '^SERVICE_JQL=' <<<"$svc_out")"
     printf '%s\n' '{"ticketTagging":{"enabled":false,"service":"Assistant"}}' > "$svc_home/config.json"
-    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw")
+    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw" || true)
     assert_eq "goal-input: 3a disabled tagging means no service (N1-672)" "SERVICE_LABEL= SERVICE_NAME= SERVICE_JQL=" "$(grep '^SERVICE_' <<<"$svc_out" | tr '\n' ' ' | sed 's/ $//')"
     printf '%s\n' '{"ticketTagging":{"enabled":true,"service":"A\"b\\c"}}' > "$svc_home/config.json"
-    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw")
+    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw" || true)
     assert_eq "goal-input: 3a escapes quote and backslash in SERVICE_JQL only (N1-672)" 'SERVICE_NAME=A"b\c|SERVICE_JQL=A\"b\\c' \
         "$(grep '^SERVICE_NAME=' <<<"$svc_out")|$(grep '^SERVICE_JQL=' <<<"$svc_out")"
     rm -rf "$svc_home"
