@@ -27,5 +27,38 @@ touch -d '-10 minutes' "$N1_HOME/memory/T-S/telemetry/raw/agents/x.jsonl"
 n1_queue_recent_activity "$N1_HOME" T-S 60; expect "activity: open subagent counts by default" 0 $?
 n1_queue_recent_activity "$N1_HOME" T-S 60 nosub; expect "activity: nosub ignores the open subagent" 1 $?
 
+# --- n1_queue_finish_event (D4/D5) ---
+mkdir -p "$T/scripts"; printf 'sleep 60\n' > "$T/scripts/n1-queue-run.sh"
+bash "$T/scripts/n1-queue-run.sh" "$Q/queue.md" & RP=$!   # fake runner: cmdline carries scripts/n1-queue-run.sh <queue.md>
+printf -- '---\nqueue_id: q1\nrun_id: R1\npid: %s\nstep: run\n---\n' "$RP" > "$Q/queue.md"
+ov() { mkdir -p "$N1_HOME/memory/$1"; printf -- '---\nqueue_run_id: %s\n---\n' "$2" > "$N1_HOME/memory/$1/overview.md"; }
+
+ov T-1 R1
+n1_queue_finish_event T-1; expect "finish: scan path writes closed" 1 "$(cnt T-1 closed)"
+n1_queue_finish_event T-1; expect "finish: second finish writes nothing" 1 "$(cnt T-1 closed)"
+expect "finish: queue id on the event" q1 "$(jq -rR 'fromjson? | select(.ticket == "T-1" and .outcome == "closed") | .queue' "$Q/events.jsonl")"
+
+N1_QUEUE_DIR="$Q" N1_QUEUE_RUN_ID=R1 n1_queue_finish_event T-2
+expect "finish: env path writes closed without overview" 1 "$(cnt T-2 closed)"
+N1_QUEUE_DIR="$Q" N1_QUEUE_RUN_ID=R0 n1_queue_finish_event T-6
+expect "finish: env run id of an older run writes nothing" 0 "$(jq -cR 'fromjson? | select(.ticket == "T-6")' "$Q/events.jsonl" | wc -l | tr -d ' ')"
+
+n1_queue_finish_event T-3; expect "finish: not a queue ticket writes nothing" 0 "$(cnt T-3 closed)"
+n1_queue_finish_event T-3; expect "finish: not a queue ticket rc 0" 0 $?
+ov T-7 R0; n1_queue_finish_event T-7; expect "finish: stale queue_run_id writes nothing" 0 "$(cnt T-7 closed)"
+
+ov T-4 R1; printf 'R1\nlaunched\n' > "$Q/.chained-T-4"
+n1_queue_finish_event T-4; expect "finish: runner-chained finish writes nothing" 0 "$(cnt T-4 closed)"
+
+kill "$RP" 2>/dev/null; wait "$RP" 2>/dev/null
+ov T-5 R1; n1_queue_finish_event T-5; expect "finish: dead runner writes nothing" 0 "$(cnt T-5 closed)"
+
+# --- skill wiring ---
+S="$REPO_ROOT/skills/n1-finish/steps/04-close-ticket.md"
+expect "04 calls the helper" yes "$(grep -qF 'n1_queue_finish_event "<ID>"' "$S" && echo yes || echo no)"
+expect "04 sources lib/queue.sh for it" yes "$(grep -F 'n1_queue_finish_event' "$S" | grep -qF 'source "$N1_ROOT/lib/queue.sh"' && echo yes || echo no)"
+expect "04 calls it after the comment and before covered tickets" yes \
+    "$(awk '/\*\*Add comment\*\*/{a=NR} /n1_queue_finish_event/{h=NR} /\*\*Covered tickets/{c=NR} END{print (a && h && c && a < h && h < c) ? "yes" : "no"}' "$S")"
+
 rm -rf "$T"
 exit $FAIL

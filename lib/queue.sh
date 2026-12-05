@@ -2204,6 +2204,34 @@ n1_queue_merged_event() {
     n1_queue_event "$f" "$q" "$r" ticket_finished ticket="$t" outcome=merged "$@"
 }
 
+n1_queue_finish_event() {
+    # Usage: n1_queue_finish_event <ticket> — N1-676 D4/D5: after n1-finish closed <ticket>, append one ticket_finished
+    # outcome=closed to the queue run that handled it, so the queue session learns the ticket is done. The queue is
+    # N1_QUEUE_DIR + N1_QUEUE_RUN_ID (a runner-launched finish, as n1_clean_ticket), else the queue whose queue.md run_id
+    # equals the overview's queue_run_id. Writes only while that run's runner is alive; never when the runner chained the
+    # finish (.chained-<ticket>: it reports the merge itself) or a closed line is already logged. Silent, returns 0.
+    local t="$1" d="" run="" qmd
+    case "$t" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+    if [ -n "${N1_QUEUE_DIR:-}" ] && [ -n "${N1_QUEUE_RUN_ID:-}" ] && [ -f "$N1_QUEUE_DIR/queue.md" ]; then
+        d="$N1_QUEUE_DIR"; run="$N1_QUEUE_RUN_ID"
+    else
+        run=$(n1_read_frontmatter "${N1_HOME:-}/memory/$t/overview.md" queue_run_id 2>/dev/null)
+        [ -n "$run" ] || return 0
+        for qmd in "${N1_HOME:-}"/queue/*/queue.md; do
+            [ -f "$qmd" ] && [ "$(n1_read_frontmatter "$qmd" run_id 2>/dev/null)" = "$run" ] && { d="${qmd%/queue.md}"; break; }
+        done
+    fi
+    [ -n "$d" ] || return 0
+    qmd="$d/queue.md"
+    [ "$(n1_read_frontmatter "$qmd" run_id 2>/dev/null)" = "$run" ] || return 0
+    n1_queue_runner_alive "$(n1_read_frontmatter "$qmd" pid 2>/dev/null)" "$qmd" || return 0
+    [ -e "$d/.chained-$t" ] && return 0
+    _n1_queue_finished_logged "$d/events.jsonl" "$run" "$t" closed && return 0
+    n1_queue_event "$d/events.jsonl" "$(n1_read_frontmatter "$qmd" queue_id 2>/dev/null)" "$run" ticket_finished \
+        ticket="$t" outcome=closed session="${N1_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+    return 0
+}
+
 n1_queue_escalation_text() {
     # Usage: n1_queue_escalation_text <overview.md> — first human-needed "## Escalations" entry, or empty.
     # N1-241: skips autonomous records that belong in ## Key Decisions / the Decision Ledger
