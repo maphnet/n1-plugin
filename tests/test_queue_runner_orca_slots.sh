@@ -338,6 +338,20 @@ test_merge_poll_live_worker() {
     rm -rf "$tmp"
 }
 
+# N1-676 review. Bug caught: a failing repo lookup (gh outage) left the merge poll timer unadvanced, so every tick
+# re-ran the ~96 s lookup for every pr row and starved the runner loop.
+test_merge_poll_repo_fail_advances_timer() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"   # one pr row: one pass is exactly 3 repo-view attempts
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    wl_set "$tmp" "$(wl_row T-A running)"; touch "$tmp/fake/nodone.T-A"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
+    echo MERGED > "$tmp/fake/gh-state"; rm -f "$tmp/fake/gh-repo"   # no gh-repo: every repo view fails
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
+    assert_eq "merge-poll repo-fail: one lookup (3 attempts) across ticks" "3" "$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
+    rm -rf "$tmp"
+}
+
 
 n1_only_filter
 test_orca_owed_holds_slot
@@ -358,6 +372,7 @@ test_orca_merged_sweep_skips_beaconing_deferred
 test_orca_idle_owed_releases_slot
 test_add_orca_pickup
 test_merge_poll_live_worker
+test_merge_poll_repo_fail_advances_timer
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
