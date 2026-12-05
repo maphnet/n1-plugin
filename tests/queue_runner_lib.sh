@@ -250,10 +250,12 @@ FAKEEOF
     n1_write_frontmatter "$tmp/queue.md" integration none
 }
 
-run_bg_queue() { # <tmp> — runs the runner with the fakes first on PATH; prints its exit code
-    local rc=0
-    env -u ORCA_CLI_COMMAND FAKE_DIR="$1/fake" FAKE_N1H="$1/n1home" N1_HOME="$1/n1home" PATH="$1/bin:$PATH" \
-        bash "$REPO_ROOT/scripts/n1-queue-run.sh" "$1/queue.md" > "$1/output.txt" 2>&1 || rc=$?
+run_bg_queue() { # <tmp> [VAR=value...] — runs the runner with the fakes first on PATH; prints its exit code.
+                 # N1-674: a runner that never exits (parked rows keep it alive) fails fast with rc 124; pass
+                 # N1_QUEUE_TEST_MAX_TICKS=<n> to end such a run after n ticks (rc 143).
+    local tmp="$1" rc=0; shift
+    env -u ORCA_CLI_COMMAND "$@" FAKE_DIR="$tmp/fake" FAKE_N1H="$tmp/n1home" N1_HOME="$tmp/n1home" PATH="$tmp/bin:$PATH" \
+        timeout 120 bash "$REPO_ROOT/scripts/n1-queue-run.sh" "$tmp/queue.md" > "$tmp/output.txt" 2>&1 || rc=$?
     echo "$rc"
 }
 

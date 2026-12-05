@@ -1240,11 +1240,16 @@ run_bg() {
     # a ticket already 170 of 180 minutes in gets a fresh 180. Add persisted elapsed-time
     # tracking (e.g. derive from the Runs row's Started timestamp) if crash-resume timing
     # accuracy matters; no test or AC currently requires it.
-    local SINCE_PARK=0 AGENT_FAILS=0 HELD_WAIT=0 HELD
+    local SINCE_PARK=0 AGENT_FAILS=0 HELD_WAIT=0 HELD BG_TICKS=0
     local -a WORKED=()
     local -a MISSING=()
     POLL=$(n1_queue_val pollSeconds)
     while true; do
+        # Test-only tick cap, as in run_orca: a parked row keeps this loop alive with no time bound (N1-674).
+        if [[ "${N1_QUEUE_TEST_MAX_TICKS:-}" =~ ^[0-9]+$ ]] && [ "$((BG_TICKS += 1))" -gt "$N1_QUEUE_TEST_MAX_TICKS" ]; then
+            echo "N1_QUEUE_TEST_MAX_TICKS=$N1_QUEUE_TEST_MAX_TICKS reached: stopping (test-only cap)"
+            kill -TERM "$$"; exit 143
+        fi
         # An unreadable session list skips the tick: never treat a CLI hiccup as dead children.
         if ! AGENTS=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) || ! printf '%s' "$AGENTS" | jq -e . >/dev/null 2>&1; then
             AGENT_FAILS=$((AGENT_FAILS + 1))
@@ -1363,12 +1368,13 @@ run_bg() {
                     # N1-114: the sweep just released a row; the next tick launches it, whatever the held timeout says.
                     HELD_WAIT=0
                 elif [ -n "$(n1_queue_parked_rows "$QUEUE")" ]; then
-                    # Parked rows wait on the human; the parked wait below bounds held rows too.
+                    # N1-674 D1: parked rows wait on the human with no time bound, so the runner (and the queue
+                    # session watch) stays up. Held rows keep their old bound: subtaskTimeoutMinutes after the last park.
+                    # ponytail: SINCE_PARK is not reset after that expiry, so a row held later in the same park episode
+                    # expires on its next sweep; give held rows their own timer if --add of held rows during a park matters.
                     HELD_WAIT=0
-                    if [ "$SINCE_PARK" -ge "$TIMEOUT_SECS" ]; then
-                        [ "$HELD" -gt 0 ] && n1_queue_held_expire "$QUEUE"
-                        echo "awaiting-human rows left for the user; queue done"
-                        break
+                    if [ "$SINCE_PARK" -ge "$TIMEOUT_SECS" ] && [ "$HELD" -gt 0 ]; then
+                        n1_queue_held_expire "$QUEUE"; echo "held rows expired (blocker not merged)"
                     fi
                 elif [ "$HELD" -gt 0 ] && [ "$HELD_WAIT" -lt "$TIMEOUT_SECS" ]; then
                     HELD_WAIT=$((HELD_WAIT + POLL))
