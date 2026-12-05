@@ -239,7 +239,7 @@ test_orca_question_parks() {
     echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
     orca_msg question task-T-A m-q1 "" "" "Orca question text" > "$tmp/fake/question"
     printf '{"ticket":"T-A","question":"Pick a DB?","options":["A","B"],"recommended":"A","rationale":"x"}' > "$tmp/.question-T-A.json"
-    assert_eq "orca-ask: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-ask: runner waits on the parked row" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6)"
     assert_eq "orca-ask: row parked" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
     assert_eq "orca-ask: message id kept for --answer" "m-q1" "$(head -1 "$tmp/.ask-T-A" 2>/dev/null)"
     # N1-622 AC3: the mirrored .question file wins over the Orca question text.
@@ -258,12 +258,29 @@ test_orca_raw_question_text() {
     mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
     echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
     orca_msg question task-T-A m-q1 "" "" $'Which DB?\nPostgres or SQLite' > "$tmp/fake/question"
-    assert_eq "orca-raw-ask: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-raw-ask: runner waits on the parked row" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6)"
     assert_eq "orca-raw-ask: row parked" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
     assert_eq "orca-raw-ask: marker line 1 is the message id" "m-q1" "$(head -1 "$tmp/.ask-T-A" 2>/dev/null)"
     assert_eq "orca-raw-ask: one escalation" "1" "$(jq -r 'select(.event=="escalated" and .ticket=="T-A") | .ticket' "$tmp/events.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
     assert_eq "orca-raw-ask: escalated reason is the stripped question text" "Which DB? Postgres or SQLite" \
         "$(jq -R -r 'fromjson? | select(.event == "escalated" and .ticket == "T-A") | .reason' "$tmp/events.jsonl")"
+    rm -rf "$tmp"
+}
+
+# N1-674 AC1/AC2. Bug caught: with an awaiting-human row left, the runner exited "queue done" subtaskTimeoutMinutes after
+# the park, which ended the queue session watch; nothing restarted it until --run.
+test_orca_parked_keeps_runner() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 1'
+    echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
+    orca_msg question task-T-A m-q1 "" "" "Pick a DB?" > "$tmp/fake/question"
+    assert_eq "orca-park-alive: runner alive at the tick cap" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=12)"
+    assert_eq "orca-park-alive: T-A parked" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "orca-park-alive: pending T-B started and ended pr" "1|pr" \
+        "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)|$(plan_cell "$tmp/queue.md" 2 8)"
+    assert_eq "orca-park-alive: no parked exit" "0" "$(grep -c 'queue done' "$tmp/output.txt" || true)"
+    assert_eq "orca-park-alive: no queue_done event" "0" "$(grep -c '"queue_done"' "$tmp/events.jsonl" 2>/dev/null || true)"
     rm -rf "$tmp"
 }
 
@@ -354,6 +371,46 @@ test_orca_stop_notice_then_timeout_merged() {
         fi
         rm -rf "$tmp"
     done
+}
+
+# N1-674 AC4. Bug caught: a "stopped (needs-input)" notice had no handler, so the row stayed in-progress, held its slot
+# until the 180-minute subtask timeout, and the user was never asked. The fake replays the notice on later checks; the
+# SEEN dedupe and the park guard keep the escalated event at exactly one.
+test_orca_needs_input_parks() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
+    orca_msg escalation task-T-A m-ni1 needs-input "Worker stopped without reporting" "Which DB?" > "$tmp/fake/question"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+    evc() { jq -R --arg e "$1" 'fromjson? | select(.event == $e and .ticket == "T-A") | .event' "$tmp/events.jsonl" | wc -l | tr -d ' '; }
+    assert_eq "needs-input: row parked" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "needs-input: message id kept for --answer" "m-ni1" "$(head -1 "$tmp/.ask-T-A" 2>/dev/null)"
+    assert_eq "needs-input: exactly one escalated event" "1" "$(evc escalated)"
+    assert_eq "needs-input: escalated reason is the stop text" "stopped (needs-input): Which DB?" \
+        "$(jq -R -r 'fromjson? | select(.event == "escalated" and .ticket == "T-A") | .reason' "$tmp/events.jsonl")"
+    assert_eq "needs-input: worker_stopped still recorded once" "1" "$(evc worker_stopped)"
+    assert_eq "needs-input: slot freed, T-B launched" "1" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
+}
+
+# N1-674 AC4 on a final row: a pr row keeps its status (merge detection, N1-676), escalates once and frees its owed slot.
+test_orca_needs_input_on_pr_row() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    wl_set "$tmp" "$(wl_row T-A running unverifiable)"
+    touch "$tmp/fake/nodone.T-A"
+    orca_msg escalation task-T-A m-ni2 needs-input "Worker stopped without reporting" "Merge now?" > "$tmp/fake/q.stop"
+    printf 'cp "%s" "%s"\n' "$tmp/fake/q.stop" "$tmp/fake/question" > "$tmp/fake/at.3"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+    assert_eq "needs-input-pr: row keeps pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "needs-input-pr: .ask kept for --answer" "m-ni2" "$(head -1 "$tmp/.ask-T-A" 2>/dev/null)"
+    assert_eq "needs-input-pr: exactly one escalated event" "1" \
+        "$(jq -R 'fromjson? | select(.event == "escalated" and .ticket == "T-A") | .event' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
+    assert_eq "needs-input-pr: worker released (slot freed)" "1" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
+    assert_eq "needs-input-pr: T-B launched" "1" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
 }
 
 # N1-638. Bug caught: a worker that exited without a terminal step after its PR merged was recorded child-exited-incomplete.
@@ -560,7 +617,7 @@ test_orca_resume_no_duplicate() {   # AC4
     mkdir -p "$tmp/n1home/memory/T-A"; printf -- '---\nstep: implement\n---\n' > "$tmp/n1home/memory/T-A/overview.md"
     wl_set "$tmp" "$(wl_row T-A running unverifiable)"
     echo term-sink > "$tmp/fake/sink"; n1_write_frontmatter "$tmp/queue.md" orca_coord_terminal term-old
-    assert_eq "orca-resume: exit 0" "0" "$(run_orca_queue "$tmp" ORCA_TERMINAL_HANDLE=term-launch)"
+    assert_eq "orca-resume: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" ORCA_TERMINAL_HANDLE=term-launch N1_QUEUE_TEST_MAX_TICKS=8)"
     # N1-270: a resume rebinds the Run to a fresh sink and closes the previous one.
     assert_eq "orca-resume: run-use as the new sink" "1" "$(grep -c '^orchestration run-use term-sink$' "$tmp/fake/orca-handles")"
     assert_eq "orca-resume: new sink stored" "term-sink" "$(n1_read_frontmatter "$tmp/queue.md" orca_coord_terminal)"
@@ -604,7 +661,7 @@ test_orca_timeout_open_pr() {
     touch -d "+1 hour" "$tmp/n1home/memory/T-A/telemetry/raw/steps/r1.jsonl"  # as if written after launch: the runner ignores an envelope older than the child start, and the start can land in the next second
     git -C "$tmp" init -q; git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q --allow-empty -m i; git -C "$tmp" branch me/T-A
     printf 'https://github.com/o/r/pull/239\t%s\n' "$(git -C "$tmp" rev-parse refs/heads/me/T-A)" > "$tmp/fake/gh-pr"
-    assert_eq "orca-timeout-pr: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-timeout-pr: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6)"
     assert_eq "orca-timeout-pr: row is pr, not subtask-timeout, no retry row" "pr||1" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)|$(awk -F'|' '$2 ~ /^ *[0-9]+ *$/' "$tmp/queue.md" | wc -l | tr -d ' ')"
     assert_eq "orca-timeout-pr: Runs records the PR" "https://github.com/o/r/pull/239" \
@@ -627,27 +684,27 @@ test_orca_usage_stall() {
     # (a) stalled ticks 1-3, the worker finishes on tick 4 -> pr (unpaused: failed on tick 3).
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST" "$MARK"
     printf 'cp "%s" "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" > "$tmp/fake/at.4"
-    assert_eq "orca-stall: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc")"
+    assert_eq "orca-stall: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=8)"
     assert_eq "orca-stall: stalled worker not charged, finishes as pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
     rm -rf "$tmp"
     # (b) stalled tick 1, reset on tick 2, charged 30/60/90 on ticks 2-4 -> subtask-timeout before the tick-6 finish.
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST" "$MARK"
     printf 'cat "%s" >> "%s"\n' "$tmp/fake/asst" "$tmp/cc/projects/-orca-wt-T-A/s1.jsonl" > "$tmp/fake/at.2"
     printf 'cp "%s" "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" > "$tmp/fake/at.6"
-    assert_eq "orca-stall-reset: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc")"
+    assert_eq "orca-stall-reset: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=10)"
     assert_eq "orca-stall-reset: charging resumes after the reset" "failed|subtask-timeout" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
     rm -rf "$tmp"
     # (c) notice never clears: stall budget (2x timeout) runs out, the row still times out and the runner exits.
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST" "$MARK"
-    assert_eq "orca-stall-ceiling: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=10)"
+    assert_eq "orca-stall-ceiling: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=10)"
     assert_eq "orca-stall-ceiling: times out despite a stale notice" "failed|subtask-timeout" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
     rm -rf "$tmp"
     # (d) control: no notice -> charged, times out on tick 3 before the tick-4 finish.
     tmp=$(mktemp -d); orca_stall_fixture "$tmp" "$ASST"
     printf 'cp "%s" "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" > "$tmp/fake/at.4"
-    assert_eq "orca-stall-control: exit 0" "0" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc")"
+    assert_eq "orca-stall-control: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" CLAUDE_CONFIG_DIR="$tmp/cc" N1_QUEUE_TEST_MAX_TICKS=8)"
     assert_eq "orca-stall-control: working worker is charged" "failed|subtask-timeout" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
     rm -rf "$tmp"
@@ -856,13 +913,13 @@ test_orca_resume_owed() {   # CR-1: a settled row is not re-owed on resume; CR-2
     assert_eq "orca-owed: settled row is not waited for or released again" "0" "$(grep -c worker-release "$tmp/fake/orca-calls" || true)"
     # CR-2: the row is still owed (sentinel names the task) but its worker is live: expiry must not release it.
     mkdir -p "$tmp/n1home/queue/sentinels"; printf 'N1_ORCA_TASK=task-T-A\n' > "$tmp/n1home/queue/sentinels/T-A.env"
-    assert_eq "orca-owed: live worker: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-owed: live worker keeps the runner alive" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8)"
     assert_eq "orca-owed: live worker is not released at expiry" "0" "$(grep -c worker-release "$tmp/fake/orca-calls" || true)"
     assert_eq "orca-owed: live worker keeps its sentinel" "yes" "$([ -e "$tmp/n1home/queue/sentinels/T-A.env" ] && echo yes || echo no)"
     assert_eq "orca-owed: user told to resume" "1" "$(grep -c 'still running after their PR' "$tmp/output.txt" || true)"
     # SEC-7: an empty list that was readable once, then failed refreshes, must not prove the worker gone.
     rm -f "$tmp/fake/workers.json"; : > "$tmp/fake/orca-calls"
-    assert_eq "orca-owed: stale list: exit 0" "0" "$(run_orca_queue "$tmp" FAKE_ORCA_WL_FAIL_AFTER=1)"
+    assert_eq "orca-owed: stale list keeps the runner alive" "143" "$(run_orca_queue "$tmp" FAKE_ORCA_WL_FAIL_AFTER=1 N1_QUEUE_TEST_MAX_TICKS=8)"
     assert_eq "orca-owed: failed refresh after an empty list does not release" "0" "$(grep -c worker-release "$tmp/fake/orca-calls" || true)"
     assert_eq "orca-owed: stale list keeps the sentinel" "yes" "$([ -e "$tmp/n1home/queue/sentinels/T-A.env" ] && echo yes || echo no)"
     rm -rf "$tmp"
@@ -876,7 +933,7 @@ test_orca_adopt_launch() {   # AC4: runner died between worker-start and the Run
     echo "R1 task-T-A" > "$tmp/.launch-1"
     mkdir -p "$tmp/n1home/memory/T-A"; printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://x/pr/A\n' > "$tmp/n1home/memory/T-A/overview.md"
     wl_set "$tmp" "$(wl_row T-A running unverifiable)"
-    assert_eq "orca-adopt: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-adopt: runner waits on the owed worker" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6)"
     assert_eq "orca-adopt: no relaunch" "0" "$(grep -cE 'task-create|worker-start' "$tmp/fake/orca-calls" || true)"
     assert_eq "orca-adopt: Runs row adopted" "1" "$(grep -c '| orca:task-T-A/d-T-A |' "$tmp/queue.md")"
     assert_eq "orca-adopt: row reaches pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
@@ -1409,10 +1466,13 @@ test_orca_overlap_run_pairs_release_in_order
 test_orca_held_blocker
 test_orca_question_parks
 test_orca_raw_question_text
+test_orca_parked_keeps_runner
 test_orca_question_after_timeout
 test_orca_stop_notice_not_escalated
 test_orca_stop_notice_then_timeout
 test_orca_stop_notice_then_timeout_merged
+test_orca_needs_input_parks
+test_orca_needs_input_on_pr_row
 test_orca_exited_merged
 test_orca_plain_escalation_reason
 test_orca_json_subject_not_packed

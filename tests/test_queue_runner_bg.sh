@@ -354,18 +354,20 @@ test_bg_awaiting_oversized_emoji() {
     rm -rf "$tmp"
 }
 
-test_bg_awaiting_timeout() {
+# N1-674 AC2/AC6 (bg). Bug caught: the runner exited "awaiting-human rows left for the user; queue done"
+# subtaskTimeoutMinutes after the last park, which ended the queue session watch while the row still waited.
+test_bg_awaiting_keeps_runner() {
     local tmp; tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked"
-    assert_eq "bg-await-to: exit 0" "0" "$(run_bg_queue "$tmp")"
-    assert_eq "bg-await-to: step done" "done" "$(n1_read_frontmatter "$tmp/queue.md" step)"
-    assert_eq "bg-await-to: row stays awaiting-human" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
-    assert_eq "bg-await-to: no retry row" "" "$(plan_cell "$tmp/queue.md" 2 8)"
-    assert_eq "bg-await-to: session not stopped" "no" "$([ -f "$tmp/fake/stopped" ] && echo yes || echo no)"
-    assert_eq "bg-await-to: single launch" "1" "$(grep -c '^launch' "$tmp/fake/events" || true)"
-    assert_eq "bg-await-to: resume hint" "T-A: claude attach 00000001" "$(n1_queue_awaiting_hints "$tmp/queue.md")"
-    assert_eq "events-await-to: digest counts awaiting" "0 PR / 1 awaiting / 0 failed" \
-        "$(jq -r 'select(.event=="queue_done") | .reason' "$tmp/events.jsonl")"
+    printf '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":1}}\n' > "$tmp/n1home/config.json"
+    assert_eq "bg-await-alive: runner alive at the tick cap" "143" "$(run_bg_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8)"
+    assert_eq "bg-await-alive: cap reached, no parked exit" "1|0" \
+        "$(grep -c 'N1_QUEUE_TEST_MAX_TICKS=8 reached' "$tmp/output.txt" || true)|$(grep -c 'queue done' "$tmp/output.txt" || true)"
+    assert_eq "bg-await-alive: row stays awaiting-human" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "bg-await-alive: no retry row" "" "$(plan_cell "$tmp/queue.md" 2 8)"
+    assert_eq "bg-await-alive: session not stopped" "no" "$([ -f "$tmp/fake/stopped" ] && echo yes || echo no)"
+    assert_eq "bg-await-alive: single launch" "1" "$(grep -c '^launch' "$tmp/fake/events" || true)"
+    assert_eq "bg-await-alive: no queue_done event" "0" "$(grep -c '"queue_done"' "$tmp/events.jsonl" 2>/dev/null || true)"
     rm -rf "$tmp"
 }
 
@@ -1342,7 +1344,7 @@ test_bg_awaiting_alternatives
 test_bg_awaiting_oversized_question
 test_bg_awaiting_oversized_control_chars
 test_bg_awaiting_oversized_emoji
-test_bg_awaiting_timeout
+test_bg_awaiting_keeps_runner
 test_bg_working_timeout
 test_bg_timeout_merged
 test_bg_missing_grace

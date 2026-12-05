@@ -11,7 +11,7 @@ test_orca_heartbeat() {   # AC3/N1-315: a heartbeat is acked and stored as the r
     echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
     printf '%s,%s' "$(jq -cn --arg y question --arg i m-q1 '{id: $i, type: $y, payload: ({taskId: "task-T-A", dispatchId: "d-T-A"} | tojson)}')" "$(jq -cn --arg y heartbeat --arg i m-hb1 '{id: $i, type: $y, payload: ({taskId: "task-T-A", dispatchId: "d-T-A"} | tojson)}')" > "$tmp/fake/question"   # real payload shape, bound to d-T-A
     printf '{"ticket":"T-A","question":"Pick a DB?","options":["A","B"],"recommended":"A","rationale":"x"}' > "$tmp/.question-T-A.json"
-    assert_eq "orca-hb: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-hb: runner waits on the parked row" "143" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6)"
     assert_eq "orca-hb: check requests heartbeat" "yes" "$(grep -q 'check --run run-1.*--types worker_done,escalation,question,heartbeat' "$tmp/fake/orca-calls" && echo yes || echo no)"
     assert_eq "orca-hb: heartbeat batch acked" "yes" "$(grep -q 'check --run run-1 --ack del-1' "$tmp/fake/orca-calls" && echo yes || echo no)"
     rm -rf "$tmp"; tmp=$(mktemp -d)

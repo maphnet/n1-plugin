@@ -195,14 +195,13 @@ test_final_pr_timeout() {
     rm -rf "$tmp"
 }
 
-# N1-293: a row still open (awaiting-human) at the tail: no final PR yet, no lookup.
+# N1-293 / N1-674: a row still open (awaiting-human) keeps the runner alive, so the tail never runs: no final PR, no lookup.
 test_final_pr_rows_open() {
     local tmp; tmp=$(mktemp -d)
     final_fixture "$tmp" "T-A:working done" "T-B:blocked"
-    assert_eq "final-open: exit 0" 0 "$(run_bg_queue "$tmp")"
+    assert_eq "final-open: runner waits on the open row" 143 "$(run_bg_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=10)"
     assert_eq "final-open: no session" 0 "$(grep -c -- '-final-' "$tmp/fake/events" || true)"
     assert_eq "final-open: no lookup" no "$([ -e "$tmp/fake/gh-final-calls" ] && echo yes || echo no)"
-    assert_eq "final-open: logged" yes "$(grep -qF 'final PRs: skipped (rows still open)' "$tmp/output.txt" && echo yes || echo no)"
     rm -rf "$tmp"
 }
 

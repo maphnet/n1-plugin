@@ -1240,11 +1240,16 @@ run_bg() {
     # a ticket already 170 of 180 minutes in gets a fresh 180. Add persisted elapsed-time
     # tracking (e.g. derive from the Runs row's Started timestamp) if crash-resume timing
     # accuracy matters; no test or AC currently requires it.
-    local SINCE_PARK=0 AGENT_FAILS=0 HELD_WAIT=0 HELD
+    local SINCE_PARK=0 AGENT_FAILS=0 HELD_WAIT=0 HELD BG_TICKS=0
     local -a WORKED=()
     local -a MISSING=()
     POLL=$(n1_queue_val pollSeconds)
     while true; do
+        # Test-only tick cap, as in run_orca: a parked row keeps this loop alive with no time bound (N1-674).
+        if [[ "${N1_QUEUE_TEST_MAX_TICKS:-}" =~ ^[0-9]+$ ]] && [ "$((BG_TICKS += 1))" -gt "$N1_QUEUE_TEST_MAX_TICKS" ]; then
+            echo "N1_QUEUE_TEST_MAX_TICKS=$N1_QUEUE_TEST_MAX_TICKS reached: stopping (test-only cap)"
+            kill -TERM "$$"; exit 143
+        fi
         # An unreadable session list skips the tick: never treat a CLI hiccup as dead children.
         if ! AGENTS=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) || ! printf '%s' "$AGENTS" | jq -e . >/dev/null 2>&1; then
             AGENT_FAILS=$((AGENT_FAILS + 1))
@@ -1363,12 +1368,13 @@ run_bg() {
                     # N1-114: the sweep just released a row; the next tick launches it, whatever the held timeout says.
                     HELD_WAIT=0
                 elif [ -n "$(n1_queue_parked_rows "$QUEUE")" ]; then
-                    # Parked rows wait on the human; the parked wait below bounds held rows too.
+                    # N1-674 D1: parked rows wait on the human with no time bound, so the runner (and the queue
+                    # session watch) stays up. Held rows keep their old bound: subtaskTimeoutMinutes after the last park.
+                    # ponytail: SINCE_PARK is not reset after that expiry, so a row held later in the same park episode
+                    # expires on its next sweep; give held rows their own timer if --add of held rows during a park matters.
                     HELD_WAIT=0
-                    if [ "$SINCE_PARK" -ge "$TIMEOUT_SECS" ]; then
-                        [ "$HELD" -gt 0 ] && n1_queue_held_expire "$QUEUE"
-                        echo "awaiting-human rows left for the user; queue done"
-                        break
+                    if [ "$SINCE_PARK" -ge "$TIMEOUT_SECS" ] && [ "$HELD" -gt 0 ]; then
+                        n1_queue_held_expire "$QUEUE"; echo "held rows expired (blocker not merged)"
                     fi
                 elif [ "$HELD" -gt 0 ] && [ "$HELD_WAIT" -lt "$TIMEOUT_SECS" ]; then
                     HELD_WAIT=$((HELD_WAIT + POLL))
@@ -1551,6 +1557,60 @@ orca_merged_sweep() {
     [ "$did_read" = 0 ] || LAST_PRCHK=$now
 }
 
+# orca_idle_settle — N1-674 D3: an owed pr row whose worker Orca still reports live but that shows no beacon, no commit
+# and no ticket-memory write for queue.stallMinutes (600 s when 0) is released by defer: its slot is freed, it is never
+# chained or stopped (N1-422), and worker_done, the merged sweep or the owed expiry still settle it. Runs every tick
+# (no rate limit). No readable beacon: a baseline is written and the window starts then. No readable worker list settles nothing. Uses run_orca's
+# OWED/DEFERRED/LIVE/LIVE_OK/STALL_SECS (dynamic scope).
+orca_idle_settle() {
+    local TASK T DISP L N1H HB now WIN
+    [ "$OWED" != " " ] && [ "$LIVE_OK" = 1 ] || return 0
+    now=$(date +%s); WIN=$(( STALL_SECS > 0 ? STALL_SECS : 600 ))
+    for TASK in $OWED; do
+        [[ "$DEFERRED" == *" $TASK "* ]] && continue
+        IFS=$'\t' read -r T DISP <<< "$(orca_row_of_task "$TASK")"
+        [ -n "$T" ] && [ -n "$DISP" ] || continue
+        L=$(awk -F'\t' -v d="$DISP" '$1 == d { print $3; exit }' <<< "$LIVE")
+        [ "$L" = live ] || continue   # exited/done/gone workers are settled by reconcile, the merged sweep or the expiry
+        N1H=$(n1_queue_pending_rows "$QUEUE" pr | awk -F'\t' -v t="$T" '$2 == t { print $4 }' | tail -1)
+        [ -n "$N1H" ] || continue
+        HB=$(cut -f1 "$N1_QUEUE_DIR/.hb-$T" 2>/dev/null)
+        if ! [[ "$HB" =~ ^[0-9]+$ ]]; then   # finalize removed .hb: no beacon since the PR; start the window at first sight
+            printf '%s\t-\n' "$now" > "$N1_QUEUE_DIR/.hb-$T"; continue
+        fi
+        [ $((now - HB)) -gt "$WIN" ] || continue
+        n1_queue_recent_activity "$N1H" "$T" "$WIN" && continue   # valid only after the beacon-age check (lib comment)
+        echo "[orca] $T idle after its PR (no beacon or activity for $((WIN / 60)) min): releasing its slot"
+        orca_settle "$TASK" defer
+    done
+    return 0
+}
+
+# orca_park_question <ticket> <task> <msg-id> <text> — N1-309/N1-622/N1-674: a worker waits on the human (a question, or
+# a "stopped (needs-input)" notice). Writes .ask-<ticket> (line 1 the message id --answer replies to, line 2 the text).
+# An in-progress row is parked by the row loop's .ask path (one escalate). A failed row whose worker is not settled is
+# re-adopted: parked here, its clock reset, its slot no longer owed and its strike returned if still in the current
+# streak (STRUCK). A pr/no-pr/escalated row keeps its status (OWED and orca_settle supervise it; merge detection needs
+# pr) and escalates once (.esc-reason dedupe). A settled final row is stale: no marker, no alert (returns 1).
+# Uses run_orca's SETTLED/OWED/WORKED/PARKED/STRUCK/SINCE_PARK/CONSECUTIVE_FAIL (dynamic scope).
+orca_park_question() {
+    local T="$1" TASK="$2" MSG="$3" EXTRA="$4" NUM N1H STATUS
+    _n1_orca_id "$MSG" || return 1
+    IFS=$'\t' read -r NUM _ _ N1H _ STATUS <<< "$(n1_queue_pending_rows "$QUEUE" 'in-progress|awaiting-human|failed|pr|no-pr|escalated' | awk -F'\t' -v t="$T" '$2 == t' | tail -1)"
+    case "$STATUS" in failed|pr|no-pr|escalated) [[ "$SETTLED" != *" $TASK "* ]] || return 1 ;; esac
+    printf '%s\n' "$MSG" ${EXTRA:+"$EXTRA"} > "$N1_QUEUE_DIR/.ask-$T"
+    case "$STATUS" in
+        failed)
+            n1_queue_row_status "$QUEUE" "$NUM" awaiting-human
+            WORKED[NUM]=0; OWED="${OWED// $TASK / }"; PARKED[NUM]=1; SINCE_PARK=0
+            if [ -n "${STRUCK[NUM]:-}" ]; then STRUCK[NUM]=""; CONSECUTIVE_FAIL=$((CONSECUTIVE_FAIL - 1)); fi
+            echo "[$NUM] $T -> awaiting-human (worker asked after the row failed)"
+            escalate "$T" "$N1H" "" "$EXTRA" ;;
+        pr|no-pr|escalated) escalate "$T" "$N1H" "" "$EXTRA" ;;
+    esac
+    return 0
+}
+
 # run_orca — Orca workers, up to queue.maxConcurrent at once (run_bg stays sequential). Each tick waits on the Run
 # inbox (check --wait: worker_done, escalation, question), re-reads the worker list (worker-list), then reconciles
 # every live row from overview.md, the ground truth, so a lost or lying worker_done is corrected. worker_done (the
@@ -1642,39 +1702,26 @@ run_orca() {
             SEEN="$SEEN${MSG:+$MSG }"
             case "$TYPE" in
                 worker_done) DONE="$DONE$TASK " ;;
-                question)
-                    _n1_orca_id "$MSG" || continue
-                    # N1-309: the row loop only visits in-flight rows, so a question on a final row is surfaced here.
-                    # A question for a settled final row (worker released) is stale: no marker, no alert.
-                    # A failed row whose worker is not settled (e.g. subtask-timeout, worker alive) is re-adopted: the
-                    # row loop then flips it back to in-progress after --answer and records its later outcome. Its
-                    # clock restarts, its slot is no longer owed, and its strike is returned only if that failure is
-                    # still in the current streak (STRUCK; a later finalize counts again). A pr/escalated row keeps its
-                    # status: OWED and orca_settle already supervise it, and a re-adopt would make the next tick
-                    # re-finalize it and delete .ask before the answer.
-                    IFS=$'\t' read -r NUM _ _ N1H _ STATUS <<< "$(n1_queue_pending_rows "$QUEUE" 'in-progress|awaiting-human|failed|pr|no-pr|escalated' | awk -F'\t' -v t="$T" '$2 == t' | tail -1)"
-                    case "$STATUS" in failed|pr|no-pr|escalated) [[ "$SETTLED" != *" $TASK "* ]] || continue ;; esac
-                    # N1-622: line 2 = the question text, read by the row loop's escalate (written only when present);
-                    # every other marker reader uses head -1 or an existence test.
-                    printf '%s\n' "$MSG" ${EXTRA:+"$EXTRA"} > "$N1_QUEUE_DIR/.ask-$T"
-                    case "$STATUS" in
-                        failed)
-                            n1_queue_row_status "$QUEUE" "$NUM" awaiting-human
-                            WORKED[NUM]=0; OWED="${OWED// $TASK / }"; PARKED[NUM]=1; SINCE_PARK=0
-                            if [ -n "${STRUCK[NUM]:-}" ]; then STRUCK[NUM]=""; CONSECUTIVE_FAIL=$((CONSECUTIVE_FAIL - 1)); fi
-                            echo "[$NUM] $T -> awaiting-human (worker asked after the row failed)"
-                            escalate "$T" "$N1H" "" "$EXTRA" ;;
-                        pr|no-pr|escalated) escalate "$T" "$N1H" "" "$EXTRA" ;;
-                    esac ;;
+                # N1-309: the row loop only visits in-flight rows, so a question on a final row is surfaced here
+                # (orca_park_question). A question for a settled final row is stale: no marker, no alert.
+                question) orca_park_question "$T" "$TASK" "$MSG" "$EXTRA" || continue ;;
                 escalation) escalate "$T" "$(orca_n1h_of "$T")" "" "$EXTRA" ;;
-                # N1-359: Orca's "worker stopped without reporting" notice is not a human question: record it; the row is
+                # N1-359: Orca's "worker stopped without reporting" notice is not a human question (except needs-input, below): record it; except needs-input, the row is
                 # never changed here. N1-394/N1-422: a "finished" notice for a final row releases the worker and frees its
                 # owed slot after the row loop (orca_settle defer), but never chains: the worker only ended a turn and may
                 # resume and merge its own PR. worker_done, reconcile (worker exited/done) and the owed expiry settle it later.
+                # N1-674 D4: an exact "stopped (needs-input)" notice waits on the human: it is parked like a question
+                # (one escalated event) and, for a final owed row, its slot is freed by the same defer as "finished".
+                # Other reasons (exited, background-wait) keep the record-only handling.
                 escalation-stop)
-                    echo "[orca] $T worker stopped without reporting (row unchanged)"
                     ev worker_stopped ticket="$T" reason="$EXTRA"
-                    [[ "$EXTRA" == "stopped (finished)"* ]] && STOPPED="$STOPPED$TASK " ;;
+                    if [[ "$EXTRA" == "stopped (needs-input)"* ]]; then
+                        echo "[orca] $T worker stopped: needs input"
+                        orca_park_question "$T" "$TASK" "$MSG" "$EXTRA" && STOPPED="$STOPPED$TASK "
+                    else
+                        echo "[orca] $T worker stopped without reporting (row unchanged)"
+                        [[ "$EXTRA" == "stopped (finished)"* ]] && STOPPED="$STOPPED$TASK "
+                    fi ;;
                 # N1-315: a hook-sent progress beacon (bound to the Runs-row dispatch above). Receive time on the runner's
                 # clock plus the phase; it settles nothing. A beacon ends a stall episode.
                 heartbeat)
@@ -1852,6 +1899,7 @@ run_orca() {
             [ -n "$T" ] && [ "$L" = "$DISP" ] && [[ "$DEFERRED" != *" $TASK "* ]] && orca_settle "$TASK"
         done 3< <(awk -F'\t' '$3 == "exited" || $4 == "done" { print $1 "\t" $2 }' <<< "$LIVE")
         orca_merged_sweep   # N1-478 AC5: an owed row whose PR merged meanwhile is settled now, not at the owed expiry
+        orca_idle_settle    # N1-674 AC3: an owed live worker idle after its PR frees its slot (defer), within one poll
 
         # Unsettled workers (finished or timed-out rows whose worker is not proven exited or durably finished) still hold a slot.
         # N1-422: a task deferred by a "finished" stop notice stays owed (still settled and chained later) but holds no slot.
@@ -1898,7 +1946,7 @@ run_orca() {
                 done
                 if [ "$OWED" != " " ] && [ -z "$OWED_NOTED" ]; then
                     OWED_NOTED=1
-                    echo "Queue $QUEUE_ID: worker(s)${OWED% } still running after their PR; not released. Resume: /n1:n1-queue --run $QUEUE_ID"
+                    echo "Queue $QUEUE_ID: worker(s)${OWED% } still running after their PR; not released. The runner keeps waiting; /n1:n1-queue --stop $QUEUE_ID ends it"
                 fi
             fi
             # N1-64/N1-114: held rows start only once their blocker's PR is merged (no Orca --deps).
@@ -1917,17 +1965,21 @@ run_orca() {
                 # Finished rows whose worker has not reported done yet: wait so it is released (and chained).
                 OWED_WAIT=$((OWED_WAIT + CHARGE))
             elif [ -n "$(n1_queue_parked_rows "$QUEUE")" ]; then
+                # N1-674 D1: parked rows keep the runner (and the queue session watch) alive with no time bound. Held
+                # and gated rows keep their old bound (subtaskTimeoutMinutes after the last park). A stop or halt
+                # drain keeps the old bounded exit, so --stop and halt still end the runner.
                 HELD_WAIT=0
                 if [ "$SINCE_PARK" -ge "$TIMEOUT_SECS" ]; then
-                    [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; }
-                    echo "awaiting-human rows left for the user; queue done"
-                    break
+                    [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; echo "held rows expired (blocker not merged)"; }
+                    if [ -n "$HALT_DRAIN" ]; then echo "awaiting-human rows left for the user; queue done"; break; fi
                 fi
             elif [ "$HELD" -gt 0 ] && [ "$HELD_WAIT" -lt "$TIMEOUT_SECS" ]; then
                 HELD_WAIT=$((HELD_WAIT + CHARGE))
             else
                 [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; echo "held rows expired (blocker not merged)"; }
-                break
+                # N1-674 D1: an owed worker past its expiry (live, so never settled above; deferred ones included) keeps
+                # the runner alive; it ends via worker_done, the merged sweep, the idle settle or a proven exit.
+                [ "$OWED" != " " ] && [ -z "$HALT_DRAIN" ] || break
             fi
         fi
         SINCE_PARK=$((SINCE_PARK + CHARGE))
