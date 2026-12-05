@@ -83,7 +83,7 @@ expect "03b: still exactly one (Recommended" 1 "$(grep -c '(Recommended' skills/
 check "03b: local-only option carries a works-when note" '^2 — Write the local file only: works when ' skills/n1-release/steps/03b-release-notes.md
 check "01-manage: (not recommended) states its reason" '^2 — Keep as-is \(not recommended\): ' skills/n1-rules/steps/01-manage.md
 check "01-manage: Rephrase carries a works-when note" '^1 — Rephrase: works when ' skills/n1-rules/steps/01-manage.md
-expect "preview: five alternatives (two bulk, three per-ticket) carry works-when notes" 5"$(grep -cE '^[234]\. \*\*.*Works when ' skills/n1-queue/steps/preview.md)"
+expect "preview: five alternatives (two bulk, three per-ticket) carry works-when notes" 5 "$(grep -cE '^[234]\. \*\*.*Works when ' skills/n1-queue/steps/preview.md)"
 
 # --- headless schema
 pointer skills/n1-start/procedures/autonomy-headless-ask.md

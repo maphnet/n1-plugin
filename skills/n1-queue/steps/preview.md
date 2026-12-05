@@ -149,7 +149,7 @@ n1_escalation_val 'alwaysAskOn'
 Flag, per candidate, each printed category its title and description clearly signal: `security` (auth, secrets, tokens, permissions, crypto, injection), `architecture` (new service or subsystem, cross-cutting redesign, state-machine or data-model change), `public-api` (public endpoints, CLI flags or arguments, config schema, exported interfaces). When unsure, do not flag: an unflagged ticket keeps today's runtime behavior. The release confirmation gate is never a category here and can never be pre-decided.
 
 With exactly one flagged candidate, ask the per-ticket question below. With 2 or more, first ask one bulk question listing every flagged candidate, one line each (`<KEY>: <category[, category]> - <one-line reason>`), format `<N1_ROOT>/references/question-format.md`:
-1. **Ask at runtime for all (Recommended)**: no pre-decision for any listed ticket; each child pauses as today. Evidence: project Escalation Safety (security, architecture, public API always escalate) is the existing default.
+1. **Ask at runtime for all (Recommended)**: records `ask-at-runtime` for every category of every flagged ticket; each child pauses as today. Evidence: project Escalation Safety (security, architecture, public API always escalate) is the existing default.
 2. **Pre-authorize all**: each child takes the recommended option for every listed category, security included, without pausing. Works when every listed category's recommended option is safe to take unattended.
 3. **Decide per ticket**: ask the per-ticket question below for each flagged candidate. Works when the tickets need different handling, or when one needs Narrow or Exclude.
 
