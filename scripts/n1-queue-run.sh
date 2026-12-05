@@ -147,10 +147,11 @@ ask_answered_here() {
     n1_queue_recent_activity "$2" "$1" "$((age - 60))" nosub
 }
 
-# ev_resumed <ticket> <session> — N1-676 D2: a parked bg child seen working again. Right after n1_queue_answer's relay
-# (marker under 2 min) it is the silent unblocked; otherwise the user answered in the child's own session: answered.
+# ev_resumed <ticket> <session> — N1-676 D2: a parked bg child seen working again. When the event log holds an
+# answer_delivered after the ticket's last escalated (n1_queue_answer's relay) it is the silent unblocked; otherwise the
+# user answered in the child's own session: answered. The log, not the relay marker age: a late tick must not flip it.
 ev_resumed() {
-    if n1_queue_relay_active "$N1_QUEUE_DIR" "$1"; then ev unblocked ticket="$1" session="$2"
+    if _n1_queue_answer_relayed "$EVENTS" "$RUN_ID" "$1"; then ev unblocked ticket="$1" session="$2"
     else ev answered ticket="$1" session="$2" reason=worktree; fi
 }
 
@@ -1621,17 +1622,21 @@ orca_idle_settle() {
 # Event only: no Runs write, no settle, no chain (chain_merged, the owed sweep and reconcile act on their own guards and
 # skip a second event via n1_queue_merged_event). A failed read ends the pass (n1_queue_pr_state can block ~66 s); the
 # timer advances once any gh read (repo lookup included, ~96 s worst case) was attempted, so a gh outage is retried
-# once per interval, not on every tick.
+# once per interval, not on every tick. The repo lookup runs once per distinct repo per pass; an empty one ends the pass.
 pr_merge_poll() {
-    local NUM T REPO N1H _M _S URL ST now did=0
+    local NUM T REPO N1H _M _S URL ST now did=0 NWO
+    local -A NWOS=()
     now=$(date +%s); [ $((now - LAST_MERGE_POLL)) -ge "$MERGE_POLL_SECS" ] || return 0
     while IFS=$'\t' read -r NUM T REPO N1H _M _S; do
         [ "$(_n1_queue_run_outcome "$QUEUE" "$T")" = merged ] && continue
         _n1_queue_finished_logged "$EVENTS" "$RUN_ID" "$T" merged && continue
-        URL=$(n1_queue_child_pr_url "$N1H/memory/$T/overview.md")
+        URL=$(n1_queue_attested_pr "$QUEUE" "$T" "$N1H")   # N1-268: only a PR attributed to this run counts
         [ -n "$URL" ] || continue
         did=1
-        n1_queue_pr_in_repo "$URL" "$REPO" || continue   # N1-619: the URL is child-writable
+        if [ -z "${NWOS[$REPO]+x}" ]; then NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO"); fi
+        NWO="${NWOS[$REPO]}"
+        [ -n "$NWO" ] || break   # gh outage: one failed lookup ends the pass
+        [ "$(_n1_queue_pr_repo "$URL")" = "$NWO" ] || continue   # N1-619: the URL is child-writable
         ST=$(n1_queue_pr_state "$URL")
         [ -n "$ST" ] || break
         [ "$ST" = MERGED ] || continue

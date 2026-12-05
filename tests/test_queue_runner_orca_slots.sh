@@ -352,6 +352,29 @@ test_merge_poll_repo_fail_advances_timer() {
     rm -rf "$tmp"
 }
 
+# N1-676 review CR-1. Bug caught: the poll took the overview pr_url without the run attestation, so a PR stamped by an
+# older run was recorded merged (and the later attested event was then dropped by the run+ticket dedupe).
+test_merge_poll_unattested_url() {
+    local body; body=$(sed -n '/^pr_merge_poll() {/,/^}/p' "$REPO_ROOT/scripts/n1-queue-run.sh")
+    # The attestation needs a run-stamped overview that finalize overwrites in the fake, so the wiring is asserted.
+    assert_eq "merge-poll unattested: URL from n1_queue_attested_pr" "1" "$(grep -c 'n1_queue_attested_pr "\$QUEUE" "\$T" "\$N1H"' <<< "$body" || true)"
+    assert_eq "merge-poll unattested: not the raw overview pr_url" "0" "$(grep -c 'n1_queue_child_pr_url' <<< "$body" || true)"
+}
+
+# N1-676 review CR-2/CX-1. Bug caught: the repo lookup was repeated for every pr row, so a gh outage blocked the pass
+# for rows x 96 s.
+test_merge_poll_repo_fail_two_rows() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 2 | .queue.subtaskTimeoutMinutes = 600'
+    wl_set "$tmp" "$(wl_row T-A running)" "$(wl_row T-B running)"; touch "$tmp/fake/nodone.T-A" "$tmp/fake/nodone.T-B"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/8\n' > "$tmp/fake/overview.T-B"
+    echo MERGED > "$tmp/fake/gh-state"; rm -f "$tmp/fake/gh-repo"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
+    assert_eq "merge-poll repo-fail two rows: one lookup (3 attempts)" "3" "$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
+    rm -rf "$tmp"
+}
 
 n1_only_filter
 test_orca_owed_holds_slot
@@ -373,6 +396,8 @@ test_orca_idle_owed_releases_slot
 test_add_orca_pickup
 test_merge_poll_live_worker
 test_merge_poll_repo_fail_advances_timer
+test_merge_poll_unattested_url
+test_merge_poll_repo_fail_two_rows
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

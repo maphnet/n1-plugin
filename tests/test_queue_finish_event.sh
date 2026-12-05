@@ -50,6 +50,22 @@ ov T-7 R0; n1_queue_finish_event T-7; expect "finish: stale queue_run_id writes 
 ov T-4 R1; printf 'R1\nlaunched\n' > "$Q/.chained-T-4"
 n1_queue_finish_event T-4; expect "finish: runner-chained finish writes nothing" 0 "$(cnt T-4 closed)"
 
+# RULE-1: two queues sharing one run id are ambiguous: refuse, write to neither.
+Q2="$N1_HOME/queue/q2"; mkdir -p "$Q2"; : > "$Q2/events.jsonl"; cp "$Q/queue.md" "$Q2/queue.md"
+ov T-8 R1; n1_queue_finish_event T-8
+expect "finish: duplicated run id writes nothing" 0 "$(cat "$Q/events.jsonl" "$Q2/events.jsonl" | jq -cR 'fromjson? | select(.ticket == "T-8")' | wc -l | tr -d ' ')"
+rm -rf "$Q2"
+
+# CR-3: answer_delivered after the last escalated means a relayed answer; a re-ask resets it.
+E="$T/ans.jsonl"; : > "$E"
+ev1() { printf '{"run_id":"R1","event":"%s","ticket":"%s"}\n' "$1" "$2" >> "$E"; }
+_n1_queue_answer_relayed "$E" R1 T-A; expect "relayed: empty log is not relayed" 1 $?
+ev1 escalated T-A; _n1_queue_answer_relayed "$E" R1 T-A; expect "relayed: escalated only is not relayed" 1 $?
+ev1 answer_delivered T-A; _n1_queue_answer_relayed "$E" R1 T-A; expect "relayed: answer after escalation" 0 $?
+_n1_queue_answer_relayed "$E" R1 T-B; expect "relayed: other ticket unaffected" 1 $?
+_n1_queue_answer_relayed "$E" R2 T-A; expect "relayed: other run unaffected" 1 $?
+ev1 escalated T-A; _n1_queue_answer_relayed "$E" R1 T-A; expect "relayed: re-asked question resets" 1 $?
+
 kill "$RP" 2>/dev/null; wait "$RP" 2>/dev/null
 ov T-5 R1; n1_queue_finish_event T-5; expect "finish: dead runner writes nothing" 0 "$(cnt T-5 closed)"
 

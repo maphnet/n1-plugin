@@ -483,10 +483,14 @@ n1_queue_pr_in_repo() {
     # Usage: n1_queue_pr_in_repo <pr-url> <repo-dir> — N1-609: 0 only when the PR URL's owner/name equals the checkout's
     # GitHub repo (the story_merge pr-repo-mismatch check). An unreadable repo (empty nwo) fails closed. The URL is
     # child-writable, so a recorded merge must not trust it without this.
-    local u nwo
+    local nwo
     nwo=$(n1_queue_repo_nwo "$2"); [ -n "$nwo" ] || return 1
-    u=${1#https://github.com/}; u=${u%/pull/*}
-    [ "$u" = "$nwo" ]
+    [ "$(_n1_queue_pr_repo "$1")" = "$nwo" ]
+}
+
+_n1_queue_pr_repo() {
+    # Usage: _n1_queue_pr_repo <pr-url> — the "<owner>/<name>" part of a PR URL (prefix/suffix stripped, no validation).
+    local u=${1#https://github.com/}; printf '%s\n' "${u%/pull/*}"
 }
 
 _n1_queue_valid_branch() {
@@ -2203,6 +2207,15 @@ _n1_queue_finished_logged() {
         'fromjson? | select(.run_id == $r and .event == "ticket_finished" and .ticket == $t and .outcome == $o)' "$1" >/dev/null 2>&1
 }
 
+_n1_queue_answer_relayed() {
+    # Usage: _n1_queue_answer_relayed <events.jsonl> <run_id> <ticket> — N1-676: exit 0 when this run logged an
+    # answer_delivered for <ticket> after its last escalated (an answer relayed through n1_queue_answer).
+    [ -f "$1" ] && jq -R -n -e --arg r "$2" --arg t "$3" '[inputs | fromjson? | select(.run_id == $r and .ticket == $t)
+        | select(.event == "escalated" or .event == "answer_delivered") | .event]
+        | (. | length) as $n | ((map(. == "escalated") | rindex(true)) // -1) as $e
+        | [range($e + 1; $n) as $i | .[$i]] | any(. == "answer_delivered")' "$1" >/dev/null 2>&1
+}
+
 n1_queue_merged_event() {
     # Usage: n1_queue_merged_event <events.jsonl> <queue_id> <run_id> <ticket> [key=value]... — N1-676: the one writer of
     # ticket_finished outcome=merged. Skips when this run already logged one for <ticket>, so the merge poll and the
@@ -2226,7 +2239,9 @@ n1_queue_finish_event() {
         run=$(n1_read_frontmatter "${N1_HOME:-}/memory/$t/overview.md" queue_run_id 2>/dev/null)
         [ -n "$run" ] || return 0
         for qmd in "${N1_HOME:-}"/queue/*/queue.md; do
-            [ -f "$qmd" ] && [ "$(n1_read_frontmatter "$qmd" run_id 2>/dev/null)" = "$run" ] && { d="${qmd%/queue.md}"; break; }
+            [ -f "$qmd" ] && [ "$(n1_read_frontmatter "$qmd" run_id 2>/dev/null)" = "$run" ] || continue
+            [ -z "$d" ] || return 0   # two queues share the run id: ambiguous, refuse (fail closed)
+            d="${qmd%/queue.md}"
         done
     fi
     [ -n "$d" ] || return 0

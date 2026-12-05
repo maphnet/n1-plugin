@@ -694,7 +694,7 @@ test_bg_relay_marker() {
     touch "$tmp/fake/relay.T-A" "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
     assert_eq "relay: fresh marker holds stopped/missing child" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
-    assert_eq "relay: resumed child unblocks and finishes" "ticket_started,escalated,unblocked,ticket_finished" \
+    assert_eq "relay: resumed child unblocks and finishes" "ticket_started,escalated,answer_delivered,unblocked,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     assert_eq "relay: finalize removes marker + question file (CR-5)" "no" \
         "$([ -e "$tmp/.relay-T-A" ] || [ -e "$tmp/.question-T-A.json" ] && echo yes || echo no)"
@@ -728,7 +728,7 @@ test_bg_relay_marker() {
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch -d '-30 seconds' "$tmp/fake/relay.T-A"; touch "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
-    assert_eq "relay: re-block escalates twice" "ticket_started,escalated,escalated,answered,ticket_finished" \
+    assert_eq "relay: re-block escalates twice" "ticket_started,escalated,answer_delivered,escalated,answered,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     assert_eq "relay: re-block ends pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
     rm -rf "$tmp"
@@ -741,7 +741,7 @@ test_bg_relay_marker() {
     touch -d '-30 seconds' "$tmp/fake/relay.T-A"; touch "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
     assert_eq "relay: second question after working escalates once" \
-        "ticket_started,escalated,unblocked,escalated,answered,ticket_finished" \
+        "ticket_started,escalated,answer_delivered,unblocked,escalated,answered,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     rm -rf "$tmp"
 
@@ -752,7 +752,7 @@ test_bg_relay_marker() {
     touch -d '-30 seconds' "$tmp/.question-T-A.json"; touch "$tmp/fake/relay.T-A"
     run_bg_queue "$tmp" >/dev/null
     assert_eq "relay: marker newer than question -> single escalation" \
-        "ticket_started,escalated,unblocked,ticket_finished" \
+        "ticket_started,escalated,answer_delivered,unblocked,ticket_finished" \
         "$(jq -r 'select(.ticket=="T-A") | .event' "$tmp/events.jsonl" | paste -sd, -)"
     rm -rf "$tmp"
 }
