@@ -319,6 +319,25 @@ test_add_orca_pickup() {
     rm -rf "$tmp"
 }
 
+# N1-676 AC2. Bug caught: a user merge of a pr row whose worker Orca still reported live was never reported: the owed
+# sweep skips live workers, so the queue session learned of it only at settle or the owed expiry.
+test_merge_poll_live_worker() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 2 | .queue.subtaskTimeoutMinutes = 600'
+    wl_set "$tmp" "$(wl_row T-A running)"   # wl_row running = live worker
+    touch "$tmp/fake/nodone.T-A"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
+    echo MERGED > "$tmp/fake/gh-state"; echo o/r > "$tmp/fake/gh-repo"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6 N1_QUEUE_TEST_MERGE_POLL_SECS=0 > /dev/null
+    assert_eq "merge-poll: exactly one merged event across polls" "1" \
+        "$(jq -cR 'fromjson? | select(.event == "ticket_finished" and .ticket == "T-A" and .outcome == "merged")' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
+    assert_eq "merge-poll: event only, Runs outcome untouched" "pr" "$(_n1_queue_run_outcome "$tmp/queue.md" T-A)"
+    assert_eq "merge-poll: live worker not chained" "0" "$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-mfin')"
+    assert_eq "merge-poll: runner log line" "1" "$(grep -c 'T-A PR merged (merge poll)' "$tmp/output.txt" || true)"
+    rm -rf "$tmp"
+}
+
 
 n1_only_filter
 test_orca_owed_holds_slot
@@ -338,6 +357,7 @@ test_orca_merged_sweep_skips_active_deferred
 test_orca_merged_sweep_skips_beaconing_deferred
 test_orca_idle_owed_releases_slot
 test_add_orca_pickup
+test_merge_poll_live_worker
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

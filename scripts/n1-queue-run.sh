@@ -126,6 +126,9 @@ EVENTS="$(dirname "$QUEUE")/events.jsonl"
 declare -a STRUCK=() STARTED_AT=() PARKED=() DRAIN=() DRAIN_ESCALATED=()
 
 ev() { n1_queue_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$@"; }
+# N1-676 D3: merge poll interval; N1_QUEUE_TEST_MERGE_POLL_SECS is a test-only override.
+MERGE_POLL_SECS=300; [[ "${N1_QUEUE_TEST_MERGE_POLL_SECS:-}" =~ ^[0-9]+$ ]] && MERGE_POLL_SECS=$N1_QUEUE_TEST_MERGE_POLL_SECS
+LAST_MERGE_POLL=0
 hb_rebase() {   # N1-315: <ticket> — a wait the worker cannot beacon through (parked question, usage limit) must not age its beacon
     local p=-
     IFS=$'\t' read -r _ p 2>/dev/null < "$N1_QUEUE_DIR/.hb-$1" || p=-
@@ -1276,6 +1279,7 @@ run_bg() {
             echo "N1_QUEUE_TEST_MAX_TICKS=$N1_QUEUE_TEST_MAX_TICKS reached: stopping (test-only cap)"
             kill -TERM "$$"; exit 143
         fi
+        pr_merge_poll   # N1-676 AC2
         # An unreadable session list skips the tick: never treat a CLI hiccup as dead children.
         if ! AGENTS=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) || ! printf '%s' "$AGENTS" | jq -e . >/dev/null 2>&1; then
             AGENT_FAILS=$((AGENT_FAILS + 1))
@@ -1612,6 +1616,29 @@ orca_idle_settle() {
     return 0
 }
 
+# pr_merge_poll — N1-676 D3: every MERGE_POLL_SECS, each Plan row at status pr (worker live or not) whose Runs outcome is
+# not merged and whose attested PR URL belongs to its repo and reads MERGED gets one ticket_finished outcome=merged event.
+# Event only: no Runs write, no settle, no chain (chain_merged, the owed sweep and reconcile act on their own guards and
+# skip a second event via n1_queue_merged_event). A failed read ends the pass (n1_queue_pr_state can block ~66 s); the
+# timer advances only when a read was attempted, as LAST_PRCHK.
+pr_merge_poll() {
+    local NUM T REPO N1H _M _S URL ST now did=0
+    now=$(date +%s); [ $((now - LAST_MERGE_POLL)) -ge "$MERGE_POLL_SECS" ] || return 0
+    while IFS=$'\t' read -r NUM T REPO N1H _M _S; do
+        [ "$(_n1_queue_run_outcome "$QUEUE" "$T")" = merged ] && continue
+        _n1_queue_finished_logged "$EVENTS" "$RUN_ID" "$T" merged && continue
+        URL=$(n1_queue_child_pr_url "$N1H/memory/$T/overview.md")
+        [ -n "$URL" ] && n1_queue_pr_in_repo "$URL" "$REPO" || continue   # N1-619: the URL is child-writable
+        did=1
+        ST=$(n1_queue_pr_state "$URL")
+        [ -n "$ST" ] || break
+        [ "$ST" = MERGED ] || continue
+        echo "[$NUM] $T PR merged (merge poll)"
+        n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$T" pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$T")"
+    done < <(n1_queue_pending_rows "$QUEUE" pr)
+    [ "$did" = 0 ] || LAST_MERGE_POLL=$now
+}
+
 # orca_park_question <ticket> <task> <msg-id> <text> — N1-309/N1-622/N1-674: a worker waits on the human (a question, or
 # a "stopped (needs-input)" notice). Writes .ask-<ticket> (line 1 the message id --answer replies to, line 2 the text).
 # An in-progress row is parked by the row loop's .ask path (one escalate). A failed row whose worker is not settled is
@@ -1932,6 +1959,7 @@ run_orca() {
         done 3< <(awk -F'\t' '$3 == "exited" || $4 == "done" { print $1 "\t" $2 }' <<< "$LIVE")
         orca_merged_sweep   # N1-478 AC5: an owed row whose PR merged meanwhile is settled now, not at the owed expiry
         orca_idle_settle    # N1-674 AC3: an owed live worker idle after its PR frees its slot (defer), within one poll
+        pr_merge_poll       # N1-676 AC2: a user merge of any open pr row, live worker included
 
         # Unsettled workers (finished or timed-out rows whose worker is not proven exited or durably finished) still hold a slot.
         # N1-422: a task deferred by a "finished" stop notice stays owed (still settled and chained later) but holds no slot.
