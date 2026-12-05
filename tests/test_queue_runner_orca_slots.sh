@@ -212,6 +212,42 @@ test_orca_merged_sweep_skips_beaconing_deferred() {   # N1-478 CR-1: a fresh bea
     rm -rf "$tmp"
 }
 
+# N1-674 AC3. Bug caught: an owed pr row whose worker idled after its PR with no stop notice (VEL-3834, queue
+# list-3544d7a8: PR at 23:57, slot held until 08:52) kept its slot, because orca_merged_sweep skips live workers.
+idle_owed_run() {   # <tmp> <idle|beacon|active|nohb>: T-A pr, worker live, no worker_done; T-B pending; maxConcurrent 1
+    local tmp="$1"
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.stallMinutes = 1 | .queue.subtaskTimeoutMinutes = 600'
+    wl_set "$tmp" "$(wl_row T-A running)"
+    touch "$tmp/fake/nodone.T-A"
+    mkdir -p "$tmp/n1home/memory/T-A"
+    printf '%s\tpr\n' "$(( $(date +%s) - 7200 ))" > "$tmp/fake/hb.old"
+    case "$2" in
+        idle|active) printf 'cp "%s" "%s/.hb-T-A"\n' "$tmp/fake/hb.old" "$tmp" >> "$tmp/fake/at.3" ;;
+        beacon) local i; for i in 3 4 5 6 7 8; do printf "printf '%%s\\tci\\n' \"\$(date +%%s)\" > '%s/.hb-T-A'\n" "$tmp" >> "$tmp/fake/at.$i"; done ;;
+    esac
+    # active: ticket memory stays fresh (worker-start wrote the overview at launch); every other case ages it.
+    [ "$2" = active ] || printf "find '%s' -type f -exec touch -d '2 hours ago' {} +\n" "$tmp/n1home/memory/T-A" >> "$tmp/fake/at.3"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+}
+
+test_orca_idle_owed_releases_slot() {
+    local tmp c
+    tmp=$(mktemp -d); idle_owed_run "$tmp" idle
+    assert_eq "idle-owed: T-A stays pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "idle-owed: worker released once (deferred, not re-settled)" "1" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
+    assert_eq "idle-owed: T-B launched" "1" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
+    assert_eq "idle-owed: settled by defer (task kept owed)" "yes" "$([ -e "$tmp/.deferred-task-T-A" ] && echo yes || echo no)"
+    assert_eq "idle-owed: logged" "1" "$(grep -c 'T-A idle after its PR' "$tmp/output.txt" || true)"
+    rm -rf "$tmp"
+    for c in beacon active nohb; do
+        tmp=$(mktemp -d); idle_owed_run "$tmp" "$c"
+        assert_eq "idle-owed $c: worker not released" "0" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
+        assert_eq "idle-owed $c: T-B waits" "0" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
+        rm -rf "$tmp"
+    done
+}
+
 # N1-422 AC1/AC5. Bug caught: a "finished" stop notice (the worker only ended a turn) chained n1-finish against the
 # live worker; the finish hit the moved head and raised a false "needs you". The notice now only frees the slot; the
 # worker's later worker_done (after it merged its own PR) settles the row, with no chained finish, even when the
@@ -294,6 +330,7 @@ test_orca_merged_sweep_settles
 test_orca_merged_sweep_marker_state
 test_orca_merged_sweep_skips_active_deferred
 test_orca_merged_sweep_skips_beaconing_deferred
+test_orca_idle_owed_releases_slot
 test_add_orca_pickup
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"

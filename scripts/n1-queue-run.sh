@@ -1557,6 +1557,32 @@ orca_merged_sweep() {
     [ "$did_read" = 0 ] || LAST_PRCHK=$now
 }
 
+# orca_idle_settle — N1-674 D3: an owed pr row whose worker Orca still reports live but that shows no beacon, no commit
+# and no ticket-memory write for queue.stallMinutes (600 s when 0) is released by defer: its slot is freed, it is never
+# chained or stopped (N1-422), and worker_done, the merged sweep or the owed expiry still settle it. Runs every tick
+# (no rate limit). Fails closed: no readable beacon or no readable worker list settles nothing. Uses run_orca's
+# OWED/DEFERRED/LIVE/LIVE_OK/STALL_SECS (dynamic scope).
+orca_idle_settle() {
+    local TASK T DISP L N1H HB now WIN
+    [ "$OWED" != " " ] && [ "$LIVE_OK" = 1 ] || return 0
+    now=$(date +%s); WIN=$(( STALL_SECS > 0 ? STALL_SECS : 600 ))
+    for TASK in $OWED; do
+        [[ "$DEFERRED" == *" $TASK "* ]] && continue
+        IFS=$'\t' read -r T DISP <<< "$(orca_row_of_task "$TASK")"
+        [ -n "$T" ] && [ -n "$DISP" ] || continue
+        L=$(awk -F'\t' -v d="$DISP" '$1 == d { print $3; exit }' <<< "$LIVE")
+        [ "$L" = live ] || continue   # exited/done/gone workers are settled by reconcile, the merged sweep or the expiry
+        N1H=$(n1_queue_pending_rows "$QUEUE" pr | awk -F'\t' -v t="$T" '$2 == t { print $4 }' | tail -1)
+        [ -n "$N1H" ] || continue
+        HB=$(cut -f1 "$N1_QUEUE_DIR/.hb-$T" 2>/dev/null)
+        [[ "$HB" =~ ^[0-9]+$ ]] && [ $((now - HB)) -gt "$WIN" ] || continue
+        n1_queue_recent_activity "$N1H" "$T" "$WIN" && continue   # valid only after the beacon-age check (lib comment)
+        echo "[orca] $T idle after its PR (no beacon or activity for $((WIN / 60)) min): releasing its slot"
+        orca_settle "$TASK" defer
+    done
+    return 0
+}
+
 # run_orca — Orca workers, up to queue.maxConcurrent at once (run_bg stays sequential). Each tick waits on the Run
 # inbox (check --wait: worker_done, escalation, question), re-reads the worker list (worker-list), then reconciles
 # every live row from overview.md, the ground truth, so a lost or lying worker_done is corrected. worker_done (the
@@ -1858,6 +1884,7 @@ run_orca() {
             [ -n "$T" ] && [ "$L" = "$DISP" ] && [[ "$DEFERRED" != *" $TASK "* ]] && orca_settle "$TASK"
         done 3< <(awk -F'\t' '$3 == "exited" || $4 == "done" { print $1 "\t" $2 }' <<< "$LIVE")
         orca_merged_sweep   # N1-478 AC5: an owed row whose PR merged meanwhile is settled now, not at the owed expiry
+        orca_idle_settle    # N1-674 AC3: an owed live worker idle after its PR frees its slot (defer), within one poll
 
         # Unsettled workers (finished or timed-out rows whose worker is not proven exited or durably finished) still hold a slot.
         # N1-422: a task deferred by a "finished" stop notice stays owed (still settled and chained later) but holds no slot.
