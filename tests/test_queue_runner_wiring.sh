@@ -156,6 +156,28 @@ test_list_input_wiring() {
     d=$(lno 'read and follow `<N1_ROOT>/skills/n1-queue/steps/goal.md`'); x=$(lno '5. **Queue id and dir.**')
     assert_eq "goal-input: goal stops and goal.md precede item 5, so nothing is written first" "yes" \
         "$([ -n "$q" ] && [ -n "$d" ] && [ -n "$x" ] && [ "$q" -lt "$d" ] && [ "$d" -lt "$x" ] && echo yes || echo no)"
+    # N1-672: item 3a resolves the ticketTagging service and owns the empty-goal stop.
+    local sa e
+    sa=$(lno '3a. **Service (goal mode only, N1-672).**'); e=$(lno 'Goal text is empty.')
+    assert_eq "goal-input: item 3a sits between the goal checks and goal.md (N1-672)" "yes" \
+        "$([ -n "$sa" ] && [ -n "$q" ] && [ -n "$d" ] && [ "$q" -lt "$sa" ] && [ "$sa" -lt "$d" ] && echo yes || echo no)"
+    assert_eq "goal-input: empty-goal stop moved into item 3a (N1-672)" "yes" \
+        "$([ -n "$e" ] && [ -n "$sa" ] && [ -n "$d" ] && [ "$sa" -lt "$e" ] && [ "$e" -lt "$d" ] && echo yes || echo no)"
+    assert_eq "goal-input: empty goal is a flag in item 2 (N1-672)" "yes" "$(hasF 'sets the empty-goal flag; item 3a decides whether it stops' "$in")"
+    assert_eq "goal-input: empty goal with a service skips ranking (N1-672)" "yes" "$(hasF 'Empty goal with a service: goal.md proposes the newest service tickets without ranking.' "$in")"
+    assert_eq "goal-input: 3a escapes backslash and double quote for the query (N1-672)" "yes" "$(hasF "sed 's/[\\\\\"]/\\\\&/g'" "$in")"
+    local svc_raw svc_home svc_out
+    svc_raw=$(awk '/^```bash$/{b="";f=1;next} /^```$/{if(f&&b~/n1_tag_label/){printf "%s",b;exit}f=0} f{b=b $0 "\n"}' "$in" | grep -v '^source ')
+    svc_home=$(mktemp -d)
+    printf '%s\n' '{"ticketTagging":{"enabled":true,"service":"Assistant"}}' > "$svc_home/config.json"
+    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw")
+    assert_eq "goal-input: 3a prints the service label (N1-672)" "SERVICE_LABEL=assistant" "$(grep '^SERVICE_LABEL=' <<<"$svc_out")"
+    assert_eq "goal-input: 3a prints the service name (N1-672)" "SERVICE_NAME=Assistant" "$(grep '^SERVICE_NAME=' <<<"$svc_out")"
+    assert_eq "goal-input: 3a prints the query-safe service (N1-672)" "SERVICE_JQL=Assistant" "$(grep '^SERVICE_JQL=' <<<"$svc_out")"
+    printf '%s\n' '{"ticketTagging":{"enabled":false,"service":"Assistant"}}' > "$svc_home/config.json"
+    svc_out=$(N1_HOME="$svc_home" bash -c "source '$REPO_ROOT/lib/config.sh'; $svc_raw")
+    assert_eq "goal-input: 3a disabled tagging means no service (N1-672)" "SERVICE_LABEL= SERVICE_NAME= SERVICE_JQL=" "$(grep '^SERVICE_' <<<"$svc_out" | tr '\n' ' ' | sed 's/ $//')"
+    rm -rf "$svc_home"
     # N1-441: steps/goal.md
     local gm="$s/steps/goal.md"
     assert_eq "goal-input: goal.md exists" "yes" "$([ -f "$gm" ] && echo yes || echo no)"
