@@ -1677,9 +1677,10 @@ n1_queue_launch_pid() {
 }
 
 n1_queue_recent_activity() {
-    # Usage: n1_queue_recent_activity <n1-home> <ticket> <window-secs> — N1-478: exit 0 when the ticket's worker shows work
+    # Usage: n1_queue_recent_activity <n1-home> <ticket> <window-secs> [nosub] — N1-478: exit 0 when the ticket's worker shows work
     # inside the window without a beacon: the latest commit in the overview's workspace_path, any file under
     # memory/<ticket>/ modified, or a subagent with a start row and no stop row in the newest telemetry agents file.
+    # nosub (N1-676 D1): skip the open-subagent check; only a commit or a ticket-memory write counts.
     # Called only after the beacon age already passed queue.stallMinutes. Any read failure counts as no signal, so the
     # stall flag then fires as before.
     local h="$1" t="$2" win="$3" ws ct ag
@@ -1691,6 +1692,7 @@ n1_queue_recent_activity() {
         [[ "$ct" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - ct )) -le "$win" ] && return 0
     fi
     [ -n "$(find "$h/memory/$t" -type f -mmin "-$(( (win + 59) / 60 ))" -print 2>/dev/null | head -n1)" ] && return 0
+    [ "${4:-}" = nosub ] && return 1
     ag=$(ls -t "$h/memory/$t/telemetry/raw/agents/"*.jsonl 2>/dev/null | head -n1)
     # An orphaned start (process died before its stop row) counts only while the agents file itself is under an hour old.
     [ -n "$ag" ] && [ -n "$(find "$ag" -mmin -60 2>/dev/null)" ] && jq -s -e 'group_by(.agent_id) | any(.[]; any(.event == "start") and all(.event != "stop"))' "$ag" >/dev/null 2>&1
@@ -2186,6 +2188,22 @@ n1_queue_event() {
     return 0
 }
 
+_n1_queue_finished_logged() {
+    # Usage: _n1_queue_finished_logged <events.jsonl> <run_id> <ticket> <outcome> — N1-676: exit 0 when <events.jsonl>
+    # already holds a ticket_finished line with this run id, ticket and outcome.
+    [ -f "$1" ] && jq -R -e --arg r "$2" --arg t "$3" --arg o "$4" \
+        'fromjson? | select(.run_id == $r and .event == "ticket_finished" and .ticket == $t and .outcome == $o)' "$1" >/dev/null 2>&1
+}
+
+n1_queue_merged_event() {
+    # Usage: n1_queue_merged_event <events.jsonl> <queue_id> <run_id> <ticket> [key=value]... — N1-676: the one writer of
+    # ticket_finished outcome=merged. Skips when this run already logged one for <ticket>, so the merge poll and the
+    # chain/settle/reconcile recorders together emit exactly one. Best-effort, returns 0.
+    _n1_queue_finished_logged "$1" "$3" "$4" merged && return 0
+    local f="$1" q="$2" r="$3" t="$4"; shift 4
+    n1_queue_event "$f" "$q" "$r" ticket_finished ticket="$t" outcome=merged "$@"
+}
+
 n1_queue_escalation_text() {
     # Usage: n1_queue_escalation_text <overview.md> — first human-needed "## Escalations" entry, or empty.
     # N1-241: skips autonomous records that belong in ## Key Decisions / the Decision Ledger
@@ -2594,7 +2612,7 @@ n1_queue_reconcile() {
         n1_queue_pr_in_repo "$url" "$repo" || continue   # SEC-1: a merged PR of another repo never counts
         n1_queue_runs_outcome "$q" "$ticket" merged "$url" || continue
         [ "$status" = pr ] || n1_queue_row_status "$q" "$num" pr
-        n1_queue_event "$evf" "$qid" "$rid" ticket_finished ticket="$ticket" outcome=merged pr="$url"
+        n1_queue_merged_event "$evf" "$qid" "$rid" "$ticket" pr="$url"
         printf 'reconciled: %s merged\n' "$ticket"
     done 3< <(n1_queue_pending_rows "$q" 'pr|failed|stopped')
 }

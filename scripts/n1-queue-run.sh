@@ -544,7 +544,7 @@ chain_note() {
 # merged row's n1-finish for a PR the Orca merged sweep found merged (chain_finish_merged, N1-478), else n1-clean (chain_clean).
 chain_merged() {
     n1_queue_runs_outcome "$QUEUE" "$2" merged
-    ev ticket_finished ticket="$2" outcome=merged pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")"
+    n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$2" pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")"
     echo "[$1] $2 -> merged $5"
     chain_sync "$1" "$2" "$3" "$4"
     chain_finish_merged "$1" "$2" "$3" "$4" || chain_clean "$1" "$2" "$3" "$4"   # N1-478: n1-finish for a PR the sweep found merged
@@ -744,7 +744,7 @@ story_merged() {
     [ "$RUN_MODE" = queue ] && why="$6; done at final PR"
     n1_queue_runs_outcome "$QUEUE" "$2" merged "$5"
     n1_queue_row_status "$QUEUE" "$1" pr "$why"
-    ev ticket_finished ticket="$2" outcome=merged pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")" reason="$why"
+    n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$2" pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")" reason="$why"
     echo "[$1] $2 -> merged $5 ($why)"
     n1_queue_sync_story "$3" "$SB" </dev/null || echo "[$1] $2: local $SB not fast-forwarded in $3 (children branch from origin/$SB)"
     if [ "$RUN_MODE" = queue ]; then echo "[$1] $2 done deferred to the final PR"; else story_done "$1" "$2" "$3" "$4"; fi
@@ -1510,7 +1510,7 @@ orca_settle() {
         if [ "$fb" = 1 ] && [ "$(_n1_queue_run_outcome "$QUEUE" "$TICKET")" != merged ] && [ "$(n1_queue_pr_state "$URL")" = MERGED ] \
             && n1_queue_pr_in_repo "$URL" "$REPO"; then   # N1-619: the URL is child-writable (N1-609)
             n1_queue_runs_outcome "$QUEUE" "$TICKET" merged "$URL"
-            ev ticket_finished ticket="$TICKET" outcome=merged pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$TICKET")"
+            n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$TICKET" pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$TICKET")"
             echo "[$NUM] $TICKET -> merged $URL"
             chain_clean "$NUM" "$TICKET" "$REPO" "$N1H"
         fi
