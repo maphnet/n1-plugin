@@ -373,6 +373,46 @@ test_orca_stop_notice_then_timeout_merged() {
     done
 }
 
+# N1-674 AC4. Bug caught: a "stopped (needs-input)" notice had no handler, so the row stayed in-progress, held its slot
+# until the 180-minute subtask timeout, and the user was never asked. The fake replays the notice on later checks; the
+# SEEN dedupe and the park guard keep the escalated event at exactly one.
+test_orca_needs_input_parks() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
+    orca_msg escalation task-T-A m-ni1 needs-input "Worker stopped without reporting" "Which DB?" > "$tmp/fake/question"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+    evc() { jq -R --arg e "$1" 'fromjson? | select(.event == $e and .ticket == "T-A") | .event' "$tmp/events.jsonl" | wc -l | tr -d ' '; }
+    assert_eq "needs-input: row parked" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "needs-input: message id kept for --answer" "m-ni1" "$(head -1 "$tmp/.ask-T-A" 2>/dev/null)"
+    assert_eq "needs-input: exactly one escalated event" "1" "$(evc escalated)"
+    assert_eq "needs-input: escalated reason is the stop text" "stopped (needs-input): Which DB?" \
+        "$(jq -R -r 'fromjson? | select(.event == "escalated" and .ticket == "T-A") | .reason' "$tmp/events.jsonl")"
+    assert_eq "needs-input: worker_stopped still recorded once" "1" "$(evc worker_stopped)"
+    assert_eq "needs-input: slot freed, T-B launched" "1" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
+}
+
+# N1-674 AC4 on a final row: a pr row keeps its status (merge detection, N1-676), escalates once and frees its owed slot.
+test_orca_needs_input_on_pr_row() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
+    wl_set "$tmp" "$(wl_row T-A running unverifiable)"
+    touch "$tmp/fake/nodone.T-A"
+    orca_msg escalation task-T-A m-ni2 needs-input "Worker stopped without reporting" "Merge now?" > "$tmp/fake/q.stop"
+    printf 'cp "%s" "%s"\n' "$tmp/fake/q.stop" "$tmp/fake/question" > "$tmp/fake/at.3"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+    assert_eq "needs-input-pr: row keeps pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "needs-input-pr: .ask kept for --answer" "m-ni2" "$(head -1 "$tmp/.ask-T-A" 2>/dev/null)"
+    assert_eq "needs-input-pr: exactly one escalated event" "1" \
+        "$(jq -R 'fromjson? | select(.event == "escalated" and .ticket == "T-A") | .event' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
+    assert_eq "needs-input-pr: worker released (slot freed)" "1" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
+    assert_eq "needs-input-pr: T-B launched" "1" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
+}
+
 # N1-638. Bug caught: a worker that exited without a terminal step after its PR merged was recorded child-exited-incomplete.
 test_orca_exited_merged() {
     local tmp; tmp=$(mktemp -d)
@@ -1431,6 +1471,8 @@ test_orca_question_after_timeout
 test_orca_stop_notice_not_escalated
 test_orca_stop_notice_then_timeout
 test_orca_stop_notice_then_timeout_merged
+test_orca_needs_input_parks
+test_orca_needs_input_on_pr_row
 test_orca_exited_merged
 test_orca_plain_escalation_reason
 test_orca_json_subject_not_packed

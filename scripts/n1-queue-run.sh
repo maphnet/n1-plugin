@@ -1583,6 +1583,31 @@ orca_idle_settle() {
     return 0
 }
 
+# orca_park_question <ticket> <task> <msg-id> <text> — N1-309/N1-622/N1-674: a worker waits on the human (a question, or
+# a "stopped (needs-input)" notice). Writes .ask-<ticket> (line 1 the message id --answer replies to, line 2 the text).
+# An in-progress row is parked by the row loop's .ask path (one escalate). A failed row whose worker is not settled is
+# re-adopted: parked here, its clock reset, its slot no longer owed and its strike returned if still in the current
+# streak (STRUCK). A pr/no-pr/escalated row keeps its status (OWED and orca_settle supervise it; merge detection needs
+# pr) and escalates once (.esc-reason dedupe). A settled final row is stale: no marker, no alert (returns 1).
+# Uses run_orca's SETTLED/OWED/WORKED/PARKED/STRUCK/SINCE_PARK/CONSECUTIVE_FAIL (dynamic scope).
+orca_park_question() {
+    local T="$1" TASK="$2" MSG="$3" EXTRA="$4" NUM N1H STATUS
+    _n1_orca_id "$MSG" || return 1
+    IFS=$'\t' read -r NUM _ _ N1H _ STATUS <<< "$(n1_queue_pending_rows "$QUEUE" 'in-progress|awaiting-human|failed|pr|no-pr|escalated' | awk -F'\t' -v t="$T" '$2 == t' | tail -1)"
+    case "$STATUS" in failed|pr|no-pr|escalated) [[ "$SETTLED" != *" $TASK "* ]] || return 1 ;; esac
+    printf '%s\n' "$MSG" ${EXTRA:+"$EXTRA"} > "$N1_QUEUE_DIR/.ask-$T"
+    case "$STATUS" in
+        failed)
+            n1_queue_row_status "$QUEUE" "$NUM" awaiting-human
+            WORKED[NUM]=0; OWED="${OWED// $TASK / }"; PARKED[NUM]=1; SINCE_PARK=0
+            if [ -n "${STRUCK[NUM]:-}" ]; then STRUCK[NUM]=""; CONSECUTIVE_FAIL=$((CONSECUTIVE_FAIL - 1)); fi
+            echo "[$NUM] $T -> awaiting-human (worker asked after the row failed)"
+            escalate "$T" "$N1H" "" "$EXTRA" ;;
+        pr|no-pr|escalated) escalate "$T" "$N1H" "" "$EXTRA" ;;
+    esac
+    return 0
+}
+
 # run_orca — Orca workers, up to queue.maxConcurrent at once (run_bg stays sequential). Each tick waits on the Run
 # inbox (check --wait: worker_done, escalation, question), re-reads the worker list (worker-list), then reconciles
 # every live row from overview.md, the ground truth, so a lost or lying worker_done is corrected. worker_done (the
@@ -1674,39 +1699,26 @@ run_orca() {
             SEEN="$SEEN${MSG:+$MSG }"
             case "$TYPE" in
                 worker_done) DONE="$DONE$TASK " ;;
-                question)
-                    _n1_orca_id "$MSG" || continue
-                    # N1-309: the row loop only visits in-flight rows, so a question on a final row is surfaced here.
-                    # A question for a settled final row (worker released) is stale: no marker, no alert.
-                    # A failed row whose worker is not settled (e.g. subtask-timeout, worker alive) is re-adopted: the
-                    # row loop then flips it back to in-progress after --answer and records its later outcome. Its
-                    # clock restarts, its slot is no longer owed, and its strike is returned only if that failure is
-                    # still in the current streak (STRUCK; a later finalize counts again). A pr/escalated row keeps its
-                    # status: OWED and orca_settle already supervise it, and a re-adopt would make the next tick
-                    # re-finalize it and delete .ask before the answer.
-                    IFS=$'\t' read -r NUM _ _ N1H _ STATUS <<< "$(n1_queue_pending_rows "$QUEUE" 'in-progress|awaiting-human|failed|pr|no-pr|escalated' | awk -F'\t' -v t="$T" '$2 == t' | tail -1)"
-                    case "$STATUS" in failed|pr|no-pr|escalated) [[ "$SETTLED" != *" $TASK "* ]] || continue ;; esac
-                    # N1-622: line 2 = the question text, read by the row loop's escalate (written only when present);
-                    # every other marker reader uses head -1 or an existence test.
-                    printf '%s\n' "$MSG" ${EXTRA:+"$EXTRA"} > "$N1_QUEUE_DIR/.ask-$T"
-                    case "$STATUS" in
-                        failed)
-                            n1_queue_row_status "$QUEUE" "$NUM" awaiting-human
-                            WORKED[NUM]=0; OWED="${OWED// $TASK / }"; PARKED[NUM]=1; SINCE_PARK=0
-                            if [ -n "${STRUCK[NUM]:-}" ]; then STRUCK[NUM]=""; CONSECUTIVE_FAIL=$((CONSECUTIVE_FAIL - 1)); fi
-                            echo "[$NUM] $T -> awaiting-human (worker asked after the row failed)"
-                            escalate "$T" "$N1H" "" "$EXTRA" ;;
-                        pr|no-pr|escalated) escalate "$T" "$N1H" "" "$EXTRA" ;;
-                    esac ;;
+                # N1-309: the row loop only visits in-flight rows, so a question on a final row is surfaced here
+                # (orca_park_question). A question for a settled final row is stale: no marker, no alert.
+                question) orca_park_question "$T" "$TASK" "$MSG" "$EXTRA" || continue ;;
                 escalation) escalate "$T" "$(orca_n1h_of "$T")" "" "$EXTRA" ;;
-                # N1-359: Orca's "worker stopped without reporting" notice is not a human question: record it; the row is
+                # N1-359: Orca's "worker stopped without reporting" notice is not a human question (except needs-input, below): record it; the row is
                 # never changed here. N1-394/N1-422: a "finished" notice for a final row releases the worker and frees its
                 # owed slot after the row loop (orca_settle defer), but never chains: the worker only ended a turn and may
                 # resume and merge its own PR. worker_done, reconcile (worker exited/done) and the owed expiry settle it later.
+                # N1-674 D4: an exact "stopped (needs-input)" notice waits on the human: it is parked like a question
+                # (one escalated event) and, for a final owed row, its slot is freed by the same defer as "finished".
+                # Other reasons (exited, background-wait) keep the record-only handling.
                 escalation-stop)
-                    echo "[orca] $T worker stopped without reporting (row unchanged)"
                     ev worker_stopped ticket="$T" reason="$EXTRA"
-                    [[ "$EXTRA" == "stopped (finished)"* ]] && STOPPED="$STOPPED$TASK " ;;
+                    if [[ "$EXTRA" == "stopped (needs-input)"* ]]; then
+                        echo "[orca] $T worker stopped: needs input"
+                        orca_park_question "$T" "$TASK" "$MSG" "$EXTRA" && STOPPED="$STOPPED$TASK "
+                    else
+                        echo "[orca] $T worker stopped without reporting (row unchanged)"
+                        [[ "$EXTRA" == "stopped (finished)"* ]] && STOPPED="$STOPPED$TASK "
+                    fi ;;
                 # N1-315: a hook-sent progress beacon (bound to the Runs-row dispatch above). Receive time on the runner's
                 # clock plus the phase; it settles nothing. A beacon ends a stall episode.
                 heartbeat)
