@@ -1691,8 +1691,16 @@ n1_queue_recent_activity() {
         ct=$(git -C "$ws" log -1 --format=%ct 2>/dev/null)
         [[ "$ct" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - ct )) -le "$win" ] && return 0
     fi
+    if [ "${4:-}" = nosub ]; then
+        # Second-precise: -mmin rounds the window up to whole minutes, which would eat into the caller's grace.
+        local f m now; now=$(date +%s)
+        while IFS= read -r f; do
+            m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)
+            [[ "$m" =~ ^[0-9]+$ ]] && [ $(( now - m )) -le "$win" ] && return 0
+        done < <(find "$h/memory/$t" -type f -mmin "-$(( (win + 59) / 60 ))" -print 2>/dev/null)
+        return 1
+    fi
     [ -n "$(find "$h/memory/$t" -type f -mmin "-$(( (win + 59) / 60 ))" -print 2>/dev/null | head -n1)" ] && return 0
-    [ "${4:-}" = nosub ] && return 1
     ag=$(ls -t "$h/memory/$t/telemetry/raw/agents/"*.jsonl 2>/dev/null | head -n1)
     # An orphaned start (process died before its stop row) counts only while the agents file itself is under an hour old.
     [ -n "$ag" ] && [ -n "$(find "$ag" -mmin -60 2>/dev/null)" ] && jq -s -e 'group_by(.agent_id) | any(.[]; any(.event == "start") and all(.event != "stop"))' "$ag" >/dev/null 2>&1
