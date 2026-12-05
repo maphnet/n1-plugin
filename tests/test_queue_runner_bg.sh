@@ -685,11 +685,32 @@ test_bg_reason_bg_state_catchall() {
     rm -rf "$tmp"
 }
 
+# N1-676: the shared fake claude moves relay.<t> to the runner marker but logs no answer_delivered; this wrapper does
+# what n1_queue_answer does for the log-based ev_resumed check: log it once when the marker lands.
+relay_logging_fake() { # <tmp>
+    local tmp="$1"
+    mv "$tmp/bin/claude" "$tmp/bin/claude.real"
+    cat > "$tmp/bin/claude" <<WRAPEOF
+#!/usr/bin/env bash
+"$tmp/bin/claude.real" "\$@"; rc=\$?
+for m in "$tmp"/.relay-*; do
+    [ -e "\$m" ] || continue
+    t="\${m##*/.relay-}"
+    [ -e "$tmp/fake/relay-logged.\$t" ] && continue
+    : > "$tmp/fake/relay-logged.\$t"
+    printf '{"run_id":"%s","event":"answer_delivered","ticket":"%s"}\\n' "\$(awk -F': *' '\$1 == "run_id" { print \$2; exit }' "$tmp/queue.md")" "\$t" >> "$tmp/events.jsonl"
+done
+exit \$rc
+WRAPEOF
+    chmod +x "$tmp/bin/claude"
+}
+
 # N1-55: n1_queue_answer stops then bg-resumes a parked child; a fresh relay marker must keep the
 # runner from finalizing that gap (stopped -> failed, missing -> grace burn), a stale one must not.
 test_bg_relay_marker() {
     local tmp; tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped missing working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch "$tmp/fake/relay.T-A" "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
@@ -725,6 +746,7 @@ test_bg_relay_marker() {
     # escalated again (question file newer than the relay marker).
     tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped blocked working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch -d '-30 seconds' "$tmp/fake/relay.T-A"; touch "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
@@ -737,6 +759,7 @@ test_bg_relay_marker() {
     # the first-park branch drops the stale relay marker from the previous answer.
     tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped working blocked blocked working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch -d '-30 seconds' "$tmp/fake/relay.T-A"; touch "$tmp/.question-T-A.json"
     run_bg_queue "$tmp" >/dev/null
@@ -748,6 +771,7 @@ test_bg_relay_marker() {
     # TQ-2: a relay marker newer than the question means no new question -> no re-escalation.
     tmp=$(mktemp -d)
     mk_bg "$tmp" bgq "T-A:blocked stopped blocked blocked working done"
+    relay_logging_fake "$tmp"
     echo '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":2}}' > "$tmp/n1home/config.json"
     touch -d '-30 seconds' "$tmp/.question-T-A.json"; touch "$tmp/fake/relay.T-A"
     run_bg_queue "$tmp" >/dev/null
