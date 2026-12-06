@@ -173,8 +173,8 @@ After the agent returns:
 - Check the name-conflict branch below first; a `Failure class: name-conflict` report never enters the fix loop (9d).
 - Otherwise proceed to fix loop (9d)
 
-**If `Failure class: name-conflict`:** a fixed container name is held by another compose project; not a code bug, no fix loop, and not the generic environment question below. Read the report's `**Conflict:**` line: tab-separated `<state> <id> <name> <project> <working_dir> <worktree exists: yes|no|-> <ticket>`; a `-` field is unknown, so write "unknown" for it in the prompt. Compose `PREAMBLE` as for the environment question below. **Headless:** under `N1_HEADLESS=1`, apply `procedures/autonomy-headless.md § Headless Guard` instead of prompting. Worker mode writes the question with class `lt-name-conflict`.
-- State is `exited`, `created` or `dead` (stopped): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`, worktree exists: `<yes|no|unknown>`) is stopped and blocks the start." Then: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
+**If `Failure class: name-conflict`:** a fixed container name is held by another compose project; not a code bug, no fix loop, and not the generic environment question below. Read the report's `**Conflict:**` line: tab-separated `<state> <id> <name> <project> <working_dir> <worktree exists: yes|no|-> <ticket>`; a `-` field is unknown, so write "unknown" for it in the prompt. Compose `PREAMBLE` as for the environment question below. **Headless:** under `N1_HEADLESS=1`, apply `procedures/autonomy-headless.md § Headless Guard` instead of prompting; in an attended run apply `procedures/autonomy-headless.md § fullAuto Take` first. Worker mode writes the question with class `lt-name-conflict` and no label; the orchestrator sets the recommendation (`n1_sw_question`).
+- State is `exited`, `created` or `dead` (stopped): "{PREAMBLE} Container `<name>` (project `<project>`, ticket `<ticket>`, worktree `<working_dir>`, worktree exists: `<yes|no|unknown>`) is stopped and blocks the start." Then, when worktree exists is `no`: put "(Recommended)" on option 1 and add "Recommended: the worktree that owns this stopped container no longer exists, and release keeps named volumes."; when it is `yes` or unknown: "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
   - "1 — Remove it and re-test (`n1_containers_release` in lib/containers.sh removes it by id without `-v`, so its named volumes stay)"
   - "2 — Skip local testing, proceed to PR"
   - "3 — Abort"
@@ -183,7 +183,7 @@ After the agent returns:
   - "2 — Stop and remove it, then re-test (named volumes kept; its owner recreates it with its start command)"
   - "3 — Skip local testing, proceed to PR"
   - "4 — Abort"
-- Remove, or Stop and remove: run `source ~/.n1/preamble.sh && n1_containers_release <id>`, key decision: "Local Testing: removed conflicting container <name> (<ticket>)", then re-run 9c from the beginning. A failed release → ask again with the same options.
+- Remove, or Stop and remove: run `source ~/.n1/preamble.sh && n1_containers_release <id>`, key decision: "Local Testing: removed conflicting container <name> (<ticket>)", then re-run 9c from the beginning. A failed release → ask again with the same options and no `(Recommended)` label (headless: the Guard escalates, as with no recommended option).
 - Wait: wait for 'continue', then re-run 9c from the beginning.
 - Skip: run `n1_step_end "local-testing" 11 skipped '{"action_type":"skipped","skip_reason":"name_conflict"}'`, key decision: "Local Testing: skipped — container name conflict with <ticket>", proceed to Step 10.
 - Abort: run `n1_step_end "local-testing" 11 failed`, stop.
@@ -192,11 +192,12 @@ After the agent returns:
 - Do NOT enter the fix loop — these are environment issues, not code bugs
 - Report the failure with full error output
 
-Compose `PREAMBLE` (title from `$N1_HOME/memory/<ID>/overview.md` heading + Core Ask from `ticket.md`; omit if unavailable). **Bug root cause (bug tickets only):** Source `"<N1_ROOT>/lib/signals.sh"` first, then: if `$N1_HOME/memory/<ID>/analysis.md` contains a `### Bug Investigation` section AND the `has_bug_root_cause` signal is strictly `true` (read via `n1_read_signal`), prepend one sentence summarizing the root cause: `"Root cause: {root cause}. "` — prepend this to `PREAMBLE`. If the signal is `false`, absent, or any other value, omit the root cause line entirely. Then: "{PREAMBLE} Infrastructure/startup failure — not a code bug. Options:"
+Compose `PREAMBLE` (title from `$N1_HOME/memory/<ID>/overview.md` heading + Core Ask from `ticket.md`; omit if unavailable). **Bug root cause (bug tickets only):** Source `"<N1_ROOT>/lib/signals.sh"` first, then: if `$N1_HOME/memory/<ID>/analysis.md` contains a `### Bug Investigation` section AND the `has_bug_root_cause` signal is strictly `true` (read via `n1_read_signal`), prepend one sentence summarizing the root cause: `"Root cause: {root cause}. "` — prepend this to `PREAMBLE`. If the signal is `false`, absent, or any other value, omit the root cause line entirely. Then: "{PREAMBLE} Infrastructure/startup failure — not a code bug." When `source ~/.n1/preamble.sh && n1_qa_outcome` prints `success`, put "(Recommended)" on option 2 and add "Recommended: QA passed on this run, so the failure is environmental and skipping loses no verified behavior."; otherwise add "No recommendation. The options are equivalent given the available evidence; select based on team preference." Then "Options:"
   - "1 — Fix environment manually, type 'continue' to re-test"
   - "2 — Skip local testing, proceed to PR"
   - "3 — Abort"
-- If 1: wait for user, then re-run 9c from the beginning. **Headless:** under `N1_HEADLESS=1`, apply `procedures/autonomy-headless.md § Headless Guard` instead of prompting.
+- **Headless:** under `N1_HEADLESS=1`, apply `procedures/autonomy-headless.md § Headless Guard` to this question instead of prompting; in an attended run apply `procedures/autonomy-headless.md § fullAuto Take` first. Worker mode writes the question with class `lt-env-failure` and no label; the orchestrator sets the recommendation (`n1_sw_question`).
+- If 1: wait for user, then re-run 9c from the beginning.
 - If 2: run `n1_step_end "local-testing" 11 skipped '{"action_type":"skipped","skip_reason":"env_failure"}'`, key decision: "Local Testing: skipped — environment failure", proceed to Step 10
 - If 3: run `n1_step_end "local-testing" 11 failed`, stop
 

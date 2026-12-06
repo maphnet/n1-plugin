@@ -16,6 +16,14 @@ When a quality step has findings that the user would normally be prompted about,
 
 **Headless:** under `N1_HEADLESS=1`, apply § Headless Guard below instead of prompting.
 
+## fullAuto Take
+
+N1-681. Applies only where a step names it (local testing 9c: the environment-failure question and the stopped name-conflict question), in an attended run (`N1_HEADLESS` unset) when `source ~/.n1/preamble.sh && n1_fullauto_enabled` prints `true`, the prompt is not on the § Headless Guard stop list, and the prompt has a `(Recommended)` option. Take that option without asking and log it by running the § Headless Guard ledger snippet (create-the-ledger-heading line plus `printf` append) with the literal `headless` in Category replaced by `fullauto` and the Reason replaced by `fullAuto: not on stop list`, so the row reads:
+
+`| {step} | fullauto | {tier} | [auto] | {question} | {recommended} | {alternatives} | fullAuto: not on stop list | --- |`
+
+Otherwise ask as the step says.
+
 ## Headless Guard
 
 Applies whenever the environment variable `N1_HEADLESS` equals `1` (the run was launched by `n1-queue` or another non-interactive parent). There is no user to answer prompts directly.

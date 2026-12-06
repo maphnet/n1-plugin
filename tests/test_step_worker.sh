@@ -298,6 +298,21 @@ has "lt-run: Worker mode prompts become question files" $LTR 'question file'
 has "lt: begin fence that ended the step skips to Step 10" $LT 'if it ended the step .*skip to Step 10'
 lacks "lt: no unconditional jump to Gates passed" $LT 'With mode `live`, this fence'
 has "lt-run: pre-side-effect prompts follow persona Boundaries" $LTR 'except before any side effect: `agents/local-testing-worker.md` § Boundaries'
+# N1-681 wiring: fullAuto Take and the 9c recommendations
+AH=skills/n1-start/procedures/autonomy-headless.md
+has "N1-681: fullAuto Take section" $AH '^## fullAuto Take$'
+has "N1-681: fullAuto Take keys on n1_fullauto_enabled, attended only" $AH 'attended run \(`N1_HEADLESS` unset\).*n1_fullauto_enabled'
+has "N1-681: fullAuto ledger row" $AH '^`\| \{step\} \| fullauto \| .*\[auto\].*fullAuto: not on stop list'
+has "N1-681: dispatch applies the fullAuto Take to env failure and name conflict" $D 'lt-env-failure` or `class:lt-name-conflict`.*§ fullAuto Take'
+has "N1-681: dispatch env-failure evidence sentence" $D 'lt-env-failure` with "Recommended: QA passed on this run'
+has "N1-681: dispatch name-conflict evidence sentence" $D 'lt-name-conflict` with "Recommended: the worktree that owns this stopped container no longer exists'
+has "N1-681: run env failure Recommended under QA success" $LTR 'n1_qa_outcome` prints `success`, put "\(Recommended\)" on option 2'
+has "N1-681: run env failure Guard and fullAuto Take for the whole question" $LTR 'class `lt-env-failure` and no label'
+has "N1-681: run stopped conflict Recommended when the worktree is gone" $LTR 'worktree exists is `no`: put "\(Recommended\)" on option 1'
+has "N1-681: run stopped conflict keeps No recommendation for yes/unknown" $LTR 'when it is `yes` or unknown: "No recommendation\.'
+has "N1-681: failed automatic release asks without the label" $LTR 'A failed release → ask again with the same options and no `\(Recommended\)` label'
+has "N1-681: guardrail allows the Recommended remove" $LT 'or the Headless Guard or fullAuto Take took its Recommended remove'
+
 # begin fence of the default live path: begin + auto-skip + entry in one call
 BEGIN=$(awk '/^```bash/{n++} n==1' $LT)
 eq "lt: one fence holds begin, auto-skip and entry" "1 1 1" "$(grep -c 'n1_step_begin "local-testing" 11' <<<"$BEGIN") $(grep -c 'n1_sw_lt_auto_skip' <<<"$BEGIN") $(grep -c 'n1_sw_entry lt' <<<"$BEGIN")"
