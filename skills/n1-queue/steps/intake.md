@@ -6,9 +6,11 @@ Builds the candidate list for the queue. Four modes: tag (search tracker), story
 
 ## Tag mode
 
-Search via `mcp__<TRACKER_MCP>__<SEARCH_OP>`:
-- **YouTrack:** query `project: {PREFIX} tag: {<tag>} State: {<TODO_STATUS>}`, max results `n1_queue_val maxTickets`.
-- **Jira:** JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND status = "<TODO_STATUS>"`, maxResults `n1_queue_val maxTickets`. Include `cloudId` when set.
+Receives `SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL` from input.md item 3a (N1-679); an empty `SERVICE_LABEL` means no service.
+
+Search via `mcp__<TRACKER_MCP>__<SEARCH_OP>`. The search size is 3 x `n1_queue_val maxTickets`, at most 50, with a service, and `n1_queue_val maxTickets` without one:
+- **YouTrack:** query `project: {PREFIX} tag: {<tag>} State: {<TODO_STATUS>}`, max results the search size.
+- **Jira:** without a service, JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND statusCategory = "To Do"`; with a service, JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND statusCategory = "To Do" AND (labels = "<SERVICE_LABEL>" OR summary ~ "\"<SERVICE_JQL>\"")`. maxResults is the search size. Include `cloudId` when set.
 
 **Already-run check.** Before reading each result, check whether a previous queue run already handled it and its tag release was not confirmed (a stale tag). A ticket whose tag was released and later re-added by a human passes this check (explicit re-queue):
 ```bash
@@ -26,6 +28,8 @@ source "$N1_ROOT/lib/queue.sh"
 rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt"
 n1_desc_mark queue "<KEY>" "<QUEUE_ID>" || echo "MARK-FAILED <KEY>"
 ```
+
+**Service filter.** Only with a service: apply `steps/goal.md` § Service filter to each `READ_OP` result, using the read result's title and labels. A dropped ticket is excluded with reason `other service`; run `rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt"` for it (never write those files). Read results in search order and stop reading once `n1_queue_val maxTickets` tickets are kept; results not reached are ignored. Order per result: key validation, already-run check, mark, `READ_OP`, service filter, then the checks below.
 
 Repo and N1 Home for all candidates: current repo root (`git rev-parse --show-toplevel`) and `$N1_HOME`.
 
@@ -122,6 +126,6 @@ If no size field, default to `sonnet`.
 
 Build two lists:
 - **Candidates**: `#`, `Ticket`, `Title`, `Repo`, `N1 Home`, `Model`, `Reason` (`tag match` for tag-mode candidates found via the tag search; `story subtask` for story-mode candidates found via subtask enumeration; `epic subtask of <STORY_KEY>` and `epic child` for Epic-mode candidates, § Story mode Epic expansion; `list` for list-mode candidates; `goal: <why>` for goal-mode candidates)
-- **Excluded**: `Ticket`, `Reason` (already run, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found)
+- **Excluded**: `Ticket`, `Reason` (already run, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found, other service)
 
 If no candidates: "No actionable tickets found." **STOP.**
