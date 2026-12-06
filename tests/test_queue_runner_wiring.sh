@@ -167,7 +167,7 @@ test_list_input_wiring() {
         "$([ -n "$q" ] && [ -n "$d" ] && [ -n "$x" ] && [ "$q" -lt "$d" ] && [ "$d" -lt "$x" ] && echo yes || echo no)"
     # N1-672: item 3a resolves the ticketTagging service and owns the empty-goal stop.
     local sa e
-    sa=$(lno '3a. **Service (goal mode only, N1-672).**'); e=$(lno 'Goal text is empty.')
+    sa=$(lno '3a. **Service (goal and tag mode, N1-672, N1-679).**'); e=$(lno 'Goal text is empty.')
     assert_eq "goal-input: item 3a sits between the goal checks and goal.md (N1-672)" "yes" \
         "$([ -n "$sa" ] && [ -n "$q" ] && [ -n "$d" ] && [ "$q" -lt "$sa" ] && [ "$sa" -lt "$d" ] && echo yes || echo no)"
     assert_eq "goal-input: empty-goal stop moved into item 3a (N1-672)" "yes" \
@@ -207,6 +207,23 @@ test_list_input_wiring() {
     assert_eq "goal-input: Approve header says newest (N1-672)" "yes" "$(hasF 'Goal proposal. Pool: <N> newest <SERVICE_NAME> tickets (queue.maxTickets); raise it to widen the search.' "$gm")"
     assert_eq "goal-input: YouTrack pool is To Do only, oldest first" "yes" "$(hasF 'query `project: {PREFIX} State: {<TODO_STATUS>} sort by: created asc`' "$gm")"
     assert_eq "goal-input: pool capped by queue.maxTickets" "yes" "$(hasF 'n1_queue_val maxTickets' "$gm")"
+    # N1-679: tag mode shares item 3a and the goal.md service filter.
+    local im="$s/steps/intake.md" rm_="$s/steps/run.md"
+    assert_eq "tag-service: Jira JQL without service uses the To Do category (N1-679)" "yes" "$(hasF 'JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND statusCategory = "To Do"`' "$im")"
+    assert_eq "tag-service: Jira JQL with service adds label or summary clause (N1-679)" "yes" "$(hasF 'AND statusCategory = "To Do" AND (labels = "<SERVICE_LABEL>" OR summary ~ "\"<SERVICE_JQL>\"")`' "$im")"
+    assert_eq "tag-service: Tag mode no longer uses the To Do status name in Jira (N1-679)" "no" "$(hasF 'labels = "<tag>" AND status = "<TODO_STATUS>"' "$im")"
+    assert_eq "tag-service: YouTrack query unchanged (N1-679)" "yes" "$(hasF 'query `project: {PREFIX} tag: {<tag>} State: {<TODO_STATUS>}`, max results the search size' "$im")"
+    assert_eq "tag-service: search size has headroom only with a service (N1-679)" "yes" "$(hasF 'The search size is 3 x `n1_queue_val maxTickets`, at most 50, with a service, and `n1_queue_val maxTickets` without one' "$im")"
+    assert_eq "tag-service: intake reuses goal.md service filter (N1-679)" "yes" "$(hasF 'apply `steps/goal.md` § Service filter to each `READ_OP` result' "$im")"
+    assert_eq "tag-service: dropped ticket reason is other service (N1-679)" "yes" "$(hasF 'excluded with reason `other service`' "$im")"
+    assert_eq "tag-service: reading stops once maxTickets are kept (N1-679)" "yes" "$(hasF 'stop reading once `n1_queue_val maxTickets` tickets are kept' "$im")"
+    assert_eq "tag-service: per-result order is mark, read, filter (N1-679)" "yes" "$(hasF 'Order per result: key validation, already-run check, mark, `READ_OP`, service filter' "$im")"
+    assert_eq "tag-service: with a service the mark runs per result (N1-679)" "yes" "$(hasF 'with a service, run it per result immediately before that result'"'"'s `READ_OP`' "$im")"
+    assert_eq "tag-service: dropped ticket desc files removed (N1-679)" "yes" "$(hasF 'run `rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt"` for it' "$im")"
+    assert_eq "tag-service: Excluded list names other service (N1-679)" "yes" "$(hasF 'not found, other service)' "$im")"
+    assert_eq "tag-service: item 3a hands tag mode the service values (N1-679)" "yes" "$(hasF 'Tag mode passes the three service values to intake.md Tag mode instead of 3b' "$in")"
+    assert_eq "tag-service: stale Jira check searches by key and category (N1-679)" "yes" "$(hasF 'JQL `key = <KEY> AND statusCategory = "To Do"`' "$rm_")"
+    assert_eq "tag-service: stale YouTrack check keeps TODO_STATUS (N1-679)" "yes" "$(hasF 'tag mode on YouTrack: not `TODO_STATUS`' "$rm_")"
     assert_eq "goal-input: pool keys validated (SEC-L4)" "yes" "$(hasF '^[A-Z][A-Z0-9_]*-[0-9]+$' "$gm")"
     assert_eq "goal-input: ranking reads no ticket" "no" "$(hasF 'READ_OP' "$gm")"
     assert_eq "goal-input: ranking marks no ticket" "no" "$(hasF 'n1_desc_mark' "$gm")"

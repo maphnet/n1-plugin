@@ -26,7 +26,7 @@ echo "KEYS=$KEYS"; echo "BAD=$BAD"; echo "PROSE=$PROSE"
 
 3. **No input.** No list item, no `--tag`, no `--story` and no `--goal` (prose alone counts as no input): ask the user one free-text question with no selectable options: "Which tickets should this queue run? Reply with ticket IDs or tracker URLs (`<KEY-1> <KEY-2>`), `--tag <tag>`, `--story <ID>` or `--goal "<text>"`." Apply items 1-2 to the reply once. Still no input: **STOP.**
 
-3a. **Service (goal mode only, N1-672).** With `--goal`, resolve the ticketTagging service before any search (read-only; nothing is written):
+3a. **Service (goal and tag mode, N1-672, N1-679).** With `--goal` or `--tag`, resolve the ticketTagging service before any search (read-only; nothing is written):
 
 ```bash
 source ~/.n1/preamble.sh
@@ -39,7 +39,7 @@ fi
 echo "SERVICE_LABEL=$SERVICE_LABEL"; echo "SERVICE_NAME=$SERVICE_NAME"; echo "SERVICE_JQL=$SERVICE_JQL"
 ```
 
-`SERVICE_LABEL` is empty unless `ticketTagging.enabled` is true and `ticketTagging.service` normalizes to a non-empty label (references/ticket-tagging.md § Resolve); an empty `SERVICE_LABEL` means no service and no service filter. `SERVICE_NAME` is the service with control characters removed, used for the title-prefix check. `SERVICE_JQL` is the same value with `\` and `"` escaped twice (first for the text phrase, then for the JQL string around it), used only inside the quoted phrase of the query. Empty-goal flag set in item 2 and `SERVICE_LABEL` empty: print "Goal text is empty." **STOP.** Empty goal with a service: goal.md proposes the newest service tickets without ranking. Pass `SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL` and the empty-goal flag to item 3b. The goal text never reaches this bash.
+`SERVICE_LABEL` is empty unless `ticketTagging.enabled` is true and `ticketTagging.service` normalizes to a non-empty label (references/ticket-tagging.md § Resolve); an empty `SERVICE_LABEL` means no service and no service filter. `SERVICE_NAME` is the service with control characters removed, used for the title-prefix check. `SERVICE_JQL` is the same value with `\` and `"` escaped twice (first for the text phrase, then for the JQL string around it), used only inside the quoted phrase of the query. Empty-goal flag set in item 2 and `SERVICE_LABEL` empty: print "Goal text is empty." **STOP.** Empty goal with a service: goal.md proposes the newest service tickets without ranking. These two empty-goal rules apply to goal mode only. Goal mode passes `SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL` and the empty-goal flag to item 3b. Tag mode passes the three service values to intake.md Tag mode instead of 3b, and runs this item before item 5. The goal text never reaches this bash.
 
 3b. **Goal mode.** With `--goal`: read and follow `<N1_ROOT>/skills/n1-queue/steps/goal.md` with the item-3a values (`SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL`, empty-goal flag). It either STOPs or returns `KEYS` (the approved keys), `GOAL_REASONS` and `GOAL=goal`. Continue at item 4 in list mode (`MODE=list`, `SRC` = the approved keys).
 
