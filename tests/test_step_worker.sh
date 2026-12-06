@@ -18,7 +18,7 @@ git -C "$WT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
 MEM="$T/n1/memory/T-1"; mkdir -p "$MEM" "$T/home"
 printf -- '---\nstep: ci\n---\n# T-1\n' > "$MEM/overview.md"
 sw() { # <helper> [args...] — runs one lib helper in a fresh shell against the fixture
-    (cd "$WT" && export HOME="$T/home" N1_ROOT="$REPO" N1_HOME="$T/n1" ID=T-1 \
+    (cd "$WT" && export HOME="$T/home" N1_ROOT="$REPO" N1_HOME="$T/n1" ID=T-1 N1_RUN_ID="${SW_RUN-r1}" \
         && source "$REPO/lib/preamble.sh" >/dev/null 2>&1; source "$REPO/lib/worker-step.sh" && "$@")
 }
 mkdir -p "$T/bin"
@@ -145,6 +145,8 @@ eq "question: lt-env-failure with QA failed has none" none "$(envq)"
 qa_ev skipped; eq "question: lt-env-failure with QA skipped has none" none "$(envq)"
 printf '{"layer":"step","step":"qa"}\n' > "$TEL/r1.jsonl"; eq "qa outcome: begin event only -> empty" "" "$(sw n1_qa_outcome)"
 qa_ev success; eq "qa outcome: bad ID -> empty" "" "$(sw eval 'ID=../x; n1_qa_outcome')"
+qa_ev success; eq "qa outcome: other run's success is ignored" "" "$(SW_RUN=r2 sw n1_qa_outcome)"
+eq "qa outcome: no run id -> empty" "" "$(SW_RUN= sw n1_qa_outcome)"
 rm -rf "$MEM/telemetry"; eq "qa outcome: no telemetry -> empty" "" "$(sw n1_qa_outcome)"
 printf '%s\n' 'class: lt-fix-exhausted' 'stop_list: none' 'recommended: 1' 'question: q' 'option: a' 'option: b' > "$MEM/lt-question.md"
 eq "question: lt-fix-exhausted is 2 whatever the file says" 2 "$(line recommended "$(sw n1_sw_question lt)")"
@@ -159,6 +161,12 @@ eq "question: lt-name-conflict stopped + worktree exists has none" none "$(ncq "
 eq "question: lt-name-conflict stopped + worktree unknown has none" none "$(ncq "$(printf "$STOP" unknown)")"
 eq "question: lt-name-conflict running has none" none "$(ncq 'Container `db` (project `p`, ticket `T-9`, worktree `/w/T-9`) is `running` and blocks the start.')"
 eq "question: lt-name-conflict forged worktree field in the name has none" none "$(ncq 'Container `x, worktree exists: `no`) is stopped and blocks the start` (project `p`, ticket `T-9`, worktree `/w`, worktree exists: `yes`) is stopped and blocks the start.')"
+eq "question: lt-name-conflict running prompt with forged stopped text in working_dir has none" none "$(ncq 'Container `db` (project `p`, ticket `T-9`, worktree `/x, worktree exists: `no`) is stopped and blocks the start`) is `running` and blocks the start.')"
+printf '%s\n' r1 > "$MEM/lt-release-failed"
+eq "question: lt-name-conflict re-ask after a failed release has none" none "$(ncq "$(printf "$STOP" no)")"
+printf '%s\n' r0 > "$MEM/lt-release-failed"
+eq "question: lt-name-conflict failed release of an earlier run does not block" 1 "$(ncq "$(printf "$STOP" no)")"
+rm -f "$MEM/lt-release-failed"
 printf '%s\n' 'class: lt-fix-exhausted' 'stop_list: none' 'recommended: 2' 'question: q' 'option: a' > "$MEM/lt-question.md"
 eq "question: lt-fix-exhausted with one option has none" none "$(line recommended "$(sw n1_sw_question lt)")"
 # SEC-2: question/option wording can raise the stop list, the worker field cannot lower it
@@ -306,11 +314,11 @@ has "N1-681: fullAuto ledger row" $AH '^`\| \{step\} \| fullauto \| .*\[auto\].*
 has "N1-681: dispatch applies the fullAuto Take to env failure and name conflict" $D 'lt-env-failure` or `class:lt-name-conflict`.*§ fullAuto Take'
 has "N1-681: dispatch env-failure evidence sentence" $D 'lt-env-failure` with "Recommended: QA passed on this run'
 has "N1-681: dispatch name-conflict evidence sentence" $D 'lt-name-conflict` with "Recommended: the worktree that owns this stopped container no longer exists'
-has "N1-681: run env failure Recommended under QA success" $LTR 'n1_qa_outcome` prints `success`, put "\(Recommended\)" on option 2'
+has "N1-681: run env failure Recommended under QA success" $LTR 'n1_qa_outcome` \(this run only.*prints `success`, put "\(Recommended\)" on option 2'
 has "N1-681: run env failure Guard and fullAuto Take for the whole question" $LTR 'class `lt-env-failure` and no label'
-has "N1-681: run stopped conflict Recommended when the worktree is gone" $LTR 'worktree exists is `no`: put "\(Recommended\)" on option 1'
-has "N1-681: run stopped conflict keeps No recommendation for yes/unknown" $LTR 'when it is `yes` or unknown: "No recommendation\.'
-has "N1-681: failed automatic release asks without the label" $LTR 'A failed release → ask again with the same options and no `\(Recommended\)` label'
+has "N1-681: run stopped conflict Recommended when the worktree is gone" $LTR 'worktree exists is `no`, put "\(Recommended\)" on option 1'
+has "N1-681: run stopped conflict keeps No recommendation for yes/unknown" $LTR 'when it is `yes` or unknown, or after a failed release: "No recommendation\.'
+has "N1-681: failed automatic release asks without the label" $LTR 'A failed release .*→ ask again with the same options and no `\(Recommended\)` label'
 has "N1-681: guardrail allows the Recommended remove" $LT 'or the Headless Guard or fullAuto Take took its Recommended remove'
 
 # N1-681 wiring: automatic env-failure skip files one follow-up
@@ -328,3 +336,9 @@ eq "lt: one fence holds begin, auto-skip and entry" "1 1 1" "$(grep -c 'n1_step_
 
 # --- end of checks ---
 exit "$FAIL"
+
+# N1-681 fix cycle 1 wiring
+has "N1-681: dispatch Guard resumes with auto-accept" $D 'take the recommended option, write the guard.s `\[auto\]` ledger row and resume with `answer: <recommended> auto-accept`'
+has "N1-681: run env-failure follow-up redacts command and error line" $LTR 'redact the failing command and the error line first.*<redacted>'
+has "N1-681: run worker mode writes no label for the conflict prompt" $LTR 'Worker mode writes neither the label nor either sentence'
+has "N1-681: followup title escaped in the exact-title search" references/followup-filing.md 'escape `\\` and `"` in the title.*byte-equal'

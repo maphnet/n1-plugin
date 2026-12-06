@@ -70,7 +70,12 @@ n1_sw_question() {
             lt-fix-exhausted) RC=2;;
             lt-env-failure) if [ "$(n1_qa_outcome)" = success ]; then RC=2; fi;;
             lt-name-conflict)
-                if [[ $Q == *'worktree exists: `no`) is stopped and blocks the start'* && $Q != *'worktree exists:'*'worktree exists:'* ]]; then RC=1; fi;;
+                # Only the stopped prompt: the running template always carries "is `<state>`", so a forged label cannot match;
+                # no recommendation once a release failed in this run (lt-release-failed marker, containers.sh).
+                if [[ $Q == *'worktree exists: `no`) is stopped and blocks the start'* && $Q != *'worktree exists:'*'worktree exists:'* && $Q != *'is `'* ]]; then
+                    RF="$N1_HOME/memory/$ID/lt-release-failed"
+                    if [ ! -f "$RF" ] || [ "$(cat "$RF")" != "${N1_RUN_ID:-}" ]; then RC=1; fi
+                fi;;
         esac
     fi
     OPTS=$(sed -n 's/^option: //p' "$F" | head -9 | tr -cd '[:print:]\n' | cut -c1-1000)
