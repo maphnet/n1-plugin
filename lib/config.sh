@@ -456,6 +456,20 @@ n1_review_reviewed_head() {
         | .metadata | objects | .head | strings | select(test("^[0-9a-f]{40}$"))] | last // empty' "${steps[@]}" 2>/dev/null
 }
 
+n1_qa_outcome() {
+    # N1-681. Prints the outcome of the last ended "qa" step event of the CURRENT run only (N1_RUN_ID, else the active-run
+    # pointer's runId) in $N1_HOME/memory/$ID/telemetry/raw/steps/<run>.jsonl; empty with no event, no run id, a bad ID or
+    # no jq. Callers treat anything but "success" as QA not passed (fail closed). Used by n1_sw_question and local-testing 9c.
+    local id="${ID:-}" rid="${N1_RUN_ID:-}" f
+    [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$id" != . ] && [ "$id" != .. ] && command -v jq >/dev/null 2>&1 || return 0
+    if [ -z "$rid" ] && f=$(n1_active_run_file) && [ -f "$f" ]; then rid=$(jq -r '.runId // empty' "$f" 2>/dev/null); fi
+    [[ "$rid" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$rid" != . ] && [ "$rid" != .. ] || return 0
+    f="${N1_HOME:-}/memory/$id/telemetry/raw/steps/$rid.jsonl"
+    [ -f "$f" ] || return 0
+    jq -Rrn '[inputs | fromjson? | objects | select(.layer == "step" and .step == "qa" and has("outcome"))
+        | .outcome | strings] | last // empty' "$f" 2>/dev/null
+}
+
 n1_review_pin() {
     # N1-141 (SEC-5). The PR head that passed N1 review: one 40-hex SHA per PR in
     # $(n1_home)/review-pins/<owner>_<repo>_<pr>. n1-finish merges only that head.

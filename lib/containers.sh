@@ -234,9 +234,11 @@ n1_containers_conflict() { # <name-or-id> -> "<state>\t<id>\t<name>\t<project>\t
     return 0
 }
 
-n1_containers_release() { # <id>: only after the user chose remove/stop in the name-conflict question
+n1_containers_release() { # <id>: only after remove/stop was chosen in the name-conflict question (by the user, or the Recommended remove taken by the Headless Guard or fullAuto Take)
     case "${1:-}" in ""|-*|*[!A-Za-z0-9_.-]*) echo "containers: invalid id"; return 1;; esac
     docker stop "$1" >/dev/null 2>&1   # no-op on a stopped container
     if docker rm "$1" >/dev/null 2>&1; then echo "containers: removed $1"; return 0; fi
+    # N1-681: mark the failure for this run so n1_sw_question stops recommending the removal (the re-ask escalates)
+    if [[ "${ID:-}" =~ ^[A-Za-z0-9._-]+$ && -d "${N1_HOME:-}/memory/${ID:-}" ]]; then printf '%s\n' "${N1_RUN_ID:-}" > "$N1_HOME/memory/$ID/lt-release-failed" 2>/dev/null; fi
     echo "containers: remove failed $1"; return 1
 }
