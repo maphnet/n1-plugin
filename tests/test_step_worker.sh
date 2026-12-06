@@ -313,6 +313,15 @@ has "N1-681: run stopped conflict keeps No recommendation for yes/unknown" $LTR 
 has "N1-681: failed automatic release asks without the label" $LTR 'A failed release → ask again with the same options and no `\(Recommended\)` label'
 has "N1-681: guardrail allows the Recommended remove" $LT 'or the Headless Guard or fullAuto Take took its Recommended remove'
 
+# N1-681 wiring: automatic env-failure skip files one follow-up
+FF=references/followup-filing.md
+has "N1-681: auto skip appends a local-testing follow-up" $LTR 'source `local-testing`: title `Local testing environment failure: '
+has "N1-681: auto skip trigger includes the auto-accept resume" $LTR 'or a worker resume answer `auto-accept`'
+has "N1-681: user-chosen skip appends nothing" $LTR 'A user-chosen skip appends nothing'
+has "N1-681: skip path keeps the env_failure step end" $LTR 'skip_reason":"env_failure"'
+has "N1-681: local-testing is a follow-up producer" $FF '^Producers: .*local testing \(`local-testing`'
+has "N1-681: local-testing exact-title tracker search, queue children included" $FF 'For a `local-testing` line, also search the tracker.*summary equals the title.*runs for queue children too'
+
 # begin fence of the default live path: begin + auto-skip + entry in one call
 BEGIN=$(awk '/^```bash/{n++} n==1' $LT)
 eq "lt: one fence holds begin, auto-skip and entry" "1 1 1" "$(grep -c 'n1_step_begin "local-testing" 11' <<<"$BEGIN") $(grep -c 'n1_sw_lt_auto_skip' <<<"$BEGIN") $(grep -c 'n1_sw_entry lt' <<<"$BEGIN")"

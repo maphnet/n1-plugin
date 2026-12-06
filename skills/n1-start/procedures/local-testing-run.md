@@ -198,7 +198,7 @@ Compose `PREAMBLE` (title from `$N1_HOME/memory/<ID>/overview.md` heading + Core
   - "3 — Abort"
 - **Headless:** under `N1_HEADLESS=1`, apply `procedures/autonomy-headless.md § Headless Guard` to this question instead of prompting; in an attended run apply `procedures/autonomy-headless.md § fullAuto Take` first. Worker mode writes the question with class `lt-env-failure` and no label; the orchestrator sets the recommendation (`n1_sw_question`).
 - If 1: wait for user, then re-run 9c from the beginning.
-- If 2: run `n1_step_end "local-testing" 11 skipped '{"action_type":"skipped","skip_reason":"env_failure"}'`, key decision: "Local Testing: skipped — environment failure", proceed to Step 10
+- If 2: when option 2 was taken automatically (Headless Guard, fullAuto Take, or a worker resume answer `auto-accept`), first append one follow-up per `<N1_ROOT>/references/followup-filing.md § Append` with source `local-testing`: title `Local testing environment failure: <failing command, ≤40 chars>` (no error text, so the same failure gives the same title), reason = the report's first error line, detail file with `Problem` (failing command and first error line), `Suggested direction` (repair the local environment or the start command) and `Done when` (the command starts cleanly in local testing). A user-chosen skip appends nothing. Then run `n1_step_end "local-testing" 11 skipped '{"action_type":"skipped","skip_reason":"env_failure"}'`, key decision: "Local Testing: skipped — environment failure", proceed to Step 10
 - If 3: run `n1_step_end "local-testing" 11 failed`, stop
 
 #### 9d. FIX LOOP (if local testing failed)
