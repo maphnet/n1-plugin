@@ -456,6 +456,19 @@ n1_review_reviewed_head() {
         | .metadata | objects | .head | strings | select(test("^[0-9a-f]{40}$"))] | last // empty' "${steps[@]}" 2>/dev/null
 }
 
+n1_qa_outcome() {
+    # N1-681. Prints the outcome of the last ended "qa" step event in $N1_HOME/memory/$ID/telemetry/raw/steps/*.jsonl
+    # (run files in chronological order, as n1_review_reviewed_head); empty with no event, a bad ID or no jq.
+    # Callers treat anything but "success" as QA not passed (fail closed). Used by n1_sw_question and local-testing 9c.
+    local id="${ID:-}"
+    local -a steps
+    [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$id" != . ] && [ "$id" != .. ] && command -v jq >/dev/null 2>&1 || return 0
+    steps=("${N1_HOME:-}/memory/$id/telemetry/raw/steps/"*.jsonl)
+    [ -e "${steps[0]}" ] || return 0
+    jq -Rrn '[inputs | fromjson? | objects | select(.layer == "step" and .step == "qa" and has("outcome"))
+        | .outcome | strings] | last // empty' "${steps[@]}" 2>/dev/null
+}
+
 n1_review_pin() {
     # N1-141 (SEC-5). The PR head that passed N1 review: one 40-hex SHA per PR in
     # $(n1_home)/review-pins/<owner>_<repo>_<pr>. n1-finish merges only that head.

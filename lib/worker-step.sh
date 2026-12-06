@@ -46,8 +46,10 @@ n1_sw_result() {
 n1_sw_question() {
     # Usage: n1_sw_question <ci|lt> — prints class:, stop_list:, recommended:, question: and one option: line per option
     # from <memory>/<s>-question.md, then removes the file. Fails closed: unknown class -> stop_list:security and
-    # recommended:none; missing stop_list -> security. recommended is set by class (lt-fix-exhausted 2 with 2+ options, else none)
-    # and the file field is ignored; stop_list is raised by stop-list wording in the question/options.
+    # recommended:none; missing stop_list -> security. recommended is set here, never from the file field (2+ options only):
+    # lt-fix-exhausted 2; lt-env-failure 2 when n1_qa_outcome is success (N1-681); lt-name-conflict 1 when the question has
+    # exactly one "worktree exists:" field and it is the stopped prompt's `no` (N1-681); else none. stop_list is raised by
+    # stop-list wording in the question/options.
     local S="${1:-}" F C L RC Q N OPTS D
     _n1_sw_persona "$S" >/dev/null || { echo "class:unknown"; return 1; }
     F="$N1_HOME/memory/$ID/$S-question.md"
@@ -59,9 +61,18 @@ n1_sw_question() {
     esac
     L=$(sed -nE 's/^stop_list: (none|security|architecture|public-api)\r?$/\1/p' "$F" | head -1)
     N=$(grep -c '^option: ' "$F")
-    # The class fixes the recommendation (step text: "No recommendation" except the 9d skip action); the file's field is ignored.
-    RC=none; [ "$C" = lt-fix-exhausted ] && [ "$N" -ge 2 ] && RC=2
     Q=$(sed -n 's/^question: //p' "$F" | head -1 | tr -cd '[:print:]' | cut -c1-4000)
+    # The orchestrator fixes the recommendation; the file's field is ignored (N1-645 SEC-1). A second "worktree exists:"
+    # means a container name or label carries a forged field, so no recommendation.
+    RC=none
+    if [ "$N" -ge 2 ]; then
+        case "$C" in
+            lt-fix-exhausted) RC=2;;
+            lt-env-failure) if [ "$(n1_qa_outcome)" = success ]; then RC=2; fi;;
+            lt-name-conflict)
+                if [[ $Q == *'worktree exists: `no`) is stopped and blocks the start'* && $Q != *'worktree exists:'*'worktree exists:'* ]]; then RC=1; fi;;
+        esac
+    fi
     OPTS=$(sed -n 's/^option: //p' "$F" | head -9 | tr -cd '[:print:]\n' | cut -c1-1000)
     # The stop list can only grow here: question/option text naming a stop-list category overrides the worker's field.
     if [ "${L:-none}" = none ] || [ "$C" = unknown ]; then

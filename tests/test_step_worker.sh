@@ -133,13 +133,32 @@ for c in ci-low-confidence ci-not-branch-caused ci-cap-exhausted ci-pending-budg
     printf '%s\n' "class: $c" 'stop_list: none' 'recommended: 1' 'question: q' 'option: a' 'option: b' > "$MEM/ci-question.md"
     eq "question: $c ignores file recommended" none "$(line recommended "$(sw n1_sw_question ci)")"
 done
-printf '%s\n' 'class: lt-env-failure' 'stop_list: none' 'recommended: 1' 'question: q' 'option: a' 'option: b' > "$MEM/lt-question.md"
-eq "question: lt-env-failure ignores file recommended" none "$(line recommended "$(sw n1_sw_question lt)")"
+# N1-681: lt-env-failure is 2 only when this run's QA step ended success (telemetry); the file field stays ignored
+TEL="$MEM/telemetry/raw/steps"; mkdir -p "$TEL"
+qa_ev() { printf '{"layer":"step","step":"qa","outcome":"%s"}\n' "$@" > "$TEL/r1.jsonl"; }
+envq() { printf '%s\n' 'class: lt-env-failure' 'stop_list: none' 'recommended: 1' 'question: Infrastructure/startup failure - not a code bug.' 'option: a' 'option: b' > "$MEM/lt-question.md"; line recommended "$(sw n1_sw_question lt)"; }
+eq "question: lt-env-failure without QA telemetry ignores file recommended" none "$(envq)"
+qa_ev success; eq "qa outcome: success" success "$(sw n1_qa_outcome)"
+eq "question: lt-env-failure with QA success is 2 whatever the file says" 2 "$(envq)"
+qa_ev success failed; eq "qa outcome: last event wins" failed "$(sw n1_qa_outcome)"
+eq "question: lt-env-failure with QA failed has none" none "$(envq)"
+qa_ev skipped; eq "question: lt-env-failure with QA skipped has none" none "$(envq)"
+printf '{"layer":"step","step":"qa"}\n' > "$TEL/r1.jsonl"; eq "qa outcome: begin event only -> empty" "" "$(sw n1_qa_outcome)"
+qa_ev success; eq "qa outcome: bad ID -> empty" "" "$(sw eval 'ID=../x; n1_qa_outcome')"
+rm -rf "$MEM/telemetry"; eq "qa outcome: no telemetry -> empty" "" "$(sw n1_qa_outcome)"
 printf '%s\n' 'class: lt-fix-exhausted' 'stop_list: none' 'recommended: 1' 'question: q' 'option: a' 'option: b' > "$MEM/lt-question.md"
 eq "question: lt-fix-exhausted is 2 whatever the file says" 2 "$(line recommended "$(sw n1_sw_question lt)")"
 printf '%s\n' 'class: lt-name-conflict' 'stop_list: none' 'recommended: 1' 'question: q' 'option: a' 'option: b' > "$MEM/lt-question.md"
 Q=$(sw n1_sw_question lt); eq "question: lt-name-conflict accepted" lt-name-conflict "$(line class "$Q")"
-eq "question: lt-name-conflict never auto-recommends removal" none "$(line recommended "$Q")"
+eq "question: lt-name-conflict free text has no recommendation" none "$(line recommended "$Q")"
+# N1-681: removal is recommended only for the stopped prompt whose single worktree-exists field is `no`
+ncq() { printf '%s\n' 'class: lt-name-conflict' 'stop_list: none' 'recommended: 2' "question: $1" 'option: Remove it and re-test' 'option: Skip local testing, proceed to PR' 'option: Abort' > "$MEM/lt-question.md"; line recommended "$(sw n1_sw_question lt)"; }
+STOP='Container `db` (project `p`, ticket `T-9`, worktree `/w/T-9`, worktree exists: `%s`) is stopped and blocks the start.'
+eq "question: lt-name-conflict stopped + worktree gone is 1" 1 "$(ncq "$(printf "$STOP" no)")"
+eq "question: lt-name-conflict stopped + worktree exists has none" none "$(ncq "$(printf "$STOP" yes)")"
+eq "question: lt-name-conflict stopped + worktree unknown has none" none "$(ncq "$(printf "$STOP" unknown)")"
+eq "question: lt-name-conflict running has none" none "$(ncq 'Container `db` (project `p`, ticket `T-9`, worktree `/w/T-9`) is `running` and blocks the start.')"
+eq "question: lt-name-conflict forged worktree field in the name has none" none "$(ncq 'Container `x, worktree exists: `no`) is stopped and blocks the start` (project `p`, ticket `T-9`, worktree `/w`, worktree exists: `yes`) is stopped and blocks the start.')"
 printf '%s\n' 'class: lt-fix-exhausted' 'stop_list: none' 'recommended: 2' 'question: q' 'option: a' > "$MEM/lt-question.md"
 eq "question: lt-fix-exhausted with one option has none" none "$(line recommended "$(sw n1_sw_question lt)")"
 # SEC-2: question/option wording can raise the stop list, the worker field cannot lower it
