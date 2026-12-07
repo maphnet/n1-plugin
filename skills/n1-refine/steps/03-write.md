@@ -97,13 +97,6 @@ No recommendation. The options are equivalent given the available evidence; sele
 1 — Refine Sub-tasks: invoke skill n1-refine once per key in `OFFER_KEYS`; works when the children are not yet refined
 2 — Done: end the run with the handoff above; works when the children should be refined later
 
-Option 1: first copy `CHILDREN` into a separate held list `OFFER_KEYS` (each nested run resets `CHILDREN`), then iterate `OFFER_KEYS` only, one key per invocation. Before each next child ask the user:
+Option 1: first copy `CHILDREN` into a separate held list `OFFER_KEYS` (each nested run resets `CHILDREN`), then invoke skill n1-refine once per key in `OFFER_KEYS`, in order, one key per invocation, with no question between children. A child run that stops, fails or escalates (the user says done, an error, an escalation) ends the iteration; print the remaining keys as not refined.
 
-```
-Next: <KEY> <summary>. Continue?
-No recommendation. The options are equivalent given the available evidence; select based on team preference.
-1 — Refine <KEY>: works when you want to go on
-2 — Stop: works when the remaining children should wait
-```
-
-Option 2 and Stop: end the run.
+Option 2: end the run.

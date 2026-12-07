@@ -224,8 +224,8 @@ if sed -n '/^\*\*Sub-task offer:\*\*/,$p' "$W" | grep -qF 'No recommendation. Th
 has "N1-382: offer has Done option" '2 — Done:' "$W"
 has "N1-382: offer iterates a held copy of the keys" 'copy `CHILDREN` into a separate held list `OFFER_KEYS`' "$W"
 has "N1-382: one key per invocation" 'one key per invocation' "$W"
-has "N1-382: continue prompt" 'Next: <KEY> <summary>. Continue?' "$W"
-has "N1-382: continue prompt has Stop option" '2 — Stop: works when the remaining children should wait' "$W"
+if sed -n '/^\*\*Sub-task offer:\*\*/,$p' "$W" | grep -qF 'Continue?'; then echo "FAIL: N1-678: no per-child continue prompt"; FAIL=1; else echo "PASS: N1-678: no per-child continue prompt"; fi
+has "N1-678: failed child ends the iteration" 'A child run that stops, fails or escalates' "$W"
 lacks "N1-296: refine never transitions status" 'operations.transition' skills/n1-refine
 lacks "N1-296: refine never creates a branch" 'git checkout' skills/n1-refine
 
