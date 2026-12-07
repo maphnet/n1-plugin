@@ -226,5 +226,41 @@ OUT=$(n1_groom_suggest "$SG/none1" "$SG/none2" "$SG/none3"); rc=$?
 eq "suggest: missing files rc 0" 0 $rc
 eq "suggest: missing files print nothing" "" "$OUT"
 
+# --- N1-700: PLAN.md and the session-start summary line ---
+PH="$T/ph"; PD="$PH/groom/2026-03-04"; mkdir -p "$PD"
+{ row A-1 TODO Now none yes; row B-1 DONE "" none yes; row R-1 REFINE "" none yes; } > "$PD/rows.tsv"
+printf 'A-1\tNow\tr\t\t\nA-2\tNow\tr\t\t\nL-1\tLater\tr\t\t\n' > "$PD/rank.tsv"
+printf 'B-1\tClose (done)\tok\nC-1\tClose (obsolete)\tfailed: x\nA-1\tMove to To Do\tok\n' > "$PD/applied.md"
+printf '| # | Ticket | Title | Action | Why | Evidence |\n' > "$PD/table.md"
+printf '/n1:n1-queue A-1 --plan\n' > "$PD/suggest.txt"
+n1_groom_plan "$PD" abcdef1; rc=$?
+eq "plan: rc 0" 0 $rc
+eq "plan: summary is line 1" "summary: 2026-03-04 | groomed 3 | closes 1 | Now: A-1, A-2" "$(head -1 "$PD/PLAN.md")"
+P=$(cat "$PD/PLAN.md")
+has "plan: verdict counts" "$P" "- TODO: 1"
+has "plan: approved table" "$P" "| # | Ticket | Title | Action | Why | Evidence |"
+has "plan: applied log reference" "$P" "$PD/applied.md: ok 2, failed 1, skipped 0"
+has "plan: printed commands" "$P" "/n1:n1-queue A-1 --plan"
+has "plan: default-branch sha" "$P" "## Default branch"$'\n\n'"abcdef1"
+n1_groom_plan "$T/no-such-dir" abcdef1; rc=$?
+eq "plan: missing run dir rc 2" 2 $rc
+ED="$PH/groom/2026-03-05"; mkdir -p "$ED"
+n1_groom_plan "$ED" ""
+eq "plan: empty run reads as zero" "summary: 2026-03-05 | groomed 0 | closes 0 | Now: none" "$(head -1 "$ED/PLAN.md")"
+has "plan: no commands line" "$(cat "$ED/PLAN.md")" "No follow-up commands."
+rm -rf "$ED"
+
+# plan line: latest dated PLAN.md wins; a cancelled session dir (no PLAN.md) is ignored
+mkdir -p "$PH/groom/2026-01-01" "$PH/groom/2026-05-01"
+printf 'summary: 2026-01-01 | groomed 1 | closes 0 | Now: none\n' > "$PH/groom/2026-01-01/PLAN.md"
+row Z-1 TODO "" none yes > "$PH/groom/2026-05-01/rows.tsv"
+eq "plan line: latest applied session" "2026-03-04 | groomed 3 | closes 1 | Now: A-1, A-2" "$(n1_groom_plan_line "$PH")"
+eq "plan line: no groom dir prints nothing" "" "$(n1_groom_plan_line "$T/empty-home")"
+n1_groom_plan_line "$T/empty-home" >/dev/null; eq "plan line: rc 0 when none" 0 $?
+CH="$T/ch"; mkdir -p "$CH/groom/2026-06-01"
+printf 'summary: 2026-06-01 \033[31mred %s\n' "$(printf 'a%.0s' $(seq 1 400))" > "$CH/groom/2026-06-01/PLAN.md"
+L=$(n1_groom_plan_line "$CH")
+lacks "plan line: control characters stripped" "$L" $'\033'
+eq "plan line: cut at 300 characters" 300 "${#L}"
 
 exit $FAIL
