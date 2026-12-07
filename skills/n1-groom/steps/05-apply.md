@@ -4,14 +4,16 @@ Only after the user chose Approve. Process the rows of `table.md` in table order
 
 ## Per row
 
-1. **Status move** (Close, Move to To Do, Move to Backlog rows). Call `mcp__<TRACKER_MCP>__<TRANS_OP>` on the key first, then run the chosen transition with `mcp__<TRACKER_MCP>__<MOVE_OP>`. The transition whose name or target status matches, case-insensitively:
-   - Close (done, obsolete): the first match in the close order of `<N1_ROOT>/skills/n1-refine/steps/00-list.md` Step 7 **Move** (`Won't Do` first).
-   - Close (duplicate): a transition named `Duplicate` when one exists, else the same close order.
+1. **Transition lookup** (Close, Move to To Do, Move to Backlog rows). Call `mcp__<TRACKER_MCP>__<TRANS_OP>` on the key. The transition whose name or target status matches, case-insensitively:
+   - Close (done): `DONE_STATUS`, looked up as in `<N1_ROOT>/skills/n1-finish/steps/04-close-ticket.md` item 1 (never the Won't Do order). `DONE_STATUS` empty: no match.
+   - Close (obsolete): the first match in the close order of `<N1_ROOT>/skills/n1-refine/steps/00-list.md` Step 7 **Move** (`Won't Do` first).
+   - Close (duplicate): a transition named `Duplicate` when one exists, else the obsolete order.
    - Move to To Do: `TODO_STATUS`, or `To Do` when it is empty.
    - Move to Backlog: `Backlog` (D6).
    No matching transition: print "Warning: no <name> transition for <KEY>; skipped", record `skipped: no transition`, no comment, next row.
-2. **Link** (Close (duplicate) before its move, Link rows). Follow `<N1_ROOT>/references/duplicate-check.md` § Apply Links with `SOURCE_ID=<KEY>` and `<DUP_KEY>:Duplicate` or `<REL_KEY>:Relates`. For a duplicate close a `Could not link` warning fails the row: no move, no comment.
-3. **Comment**, only after the change of steps 1-2 succeeded (Comment rows have no change). Call `mcp__<TRACKER_MCP>__<COMMENT_OP>` once with exactly two lines:
+2. **Link** (Close (duplicate), Link rows; for a duplicate close it runs after the lookup and before the move). `LINK_OP` empty: record `skipped: no link op`, no move, no comment, next row. `<DUP_KEY>` or `<REL_KEY>` empty or not matching `^[A-Z][A-Z0-9_]*-[0-9]+$`: record `failed: no valid link key`, same. Otherwise follow `<N1_ROOT>/references/duplicate-check.md` § Apply Links with `SOURCE_ID=<KEY>` and `<DUP_KEY>:Duplicate` or `<REL_KEY>:Relates`. A `Could not link` warning fails the row (Link rows too): record `failed: could not link`, no move, no comment, next row.
+2b. **Move** (Close, Move to To Do, Move to Backlog rows). Run the transition found in item 1 with `mcp__<TRACKER_MCP>__<MOVE_OP>`.
+3. **Comment**, only after the change of items 1-2b succeeded (Comment rows have no change). Call `mcp__<TRACKER_MCP>__<COMMENT_OP>` once with exactly two lines:
 
        N1 groom <date>: <action> - <reason> (<evidence>)
        n1-groom:<date>

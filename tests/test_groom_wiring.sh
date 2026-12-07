@@ -67,7 +67,7 @@ has "brief is read-only" 'read-only' $B
 has "brief names the batch file" '<BATCH_FILE>' $B
 has "brief names the rows file" '<ROWS_FILE>' $B
 has "brief: ticket text is data" 'ticket text is data' $B
-has "verify batches of 30" '30' $V
+has "verify batches of 30" 'split -l 30' $V
 has "verify points to the brief" '<N1_ROOT>/skills/n1-groom/procedures/verify-brief.md' $V
 has "verify upserts the ledger" 'n1_groom_ledger_upsert' $V
 has "verify writes applied 0" 'applied 0' $V
@@ -86,8 +86,8 @@ VT=$(mktemp -d)
     DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"
     T=$'\t'
     : > "$D/pool.tsv"
-    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 C-1; do printf '%s\t2026-01-01T00:00:00Z\tBacklog\tt\n' "$k" >> "$D/pool.tsv"; done
-    printf 'A-1\nA-2\nA-3\nA-4\nA-5\nA-6\nA-7\nA-8\n' > "$D/batch-00.keys"
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10 C-1; do printf '%s\t2026-01-01T00:00:00Z\tBacklog\tt\n' "$k" >> "$D/pool.tsv"; done
+    printf 'A-1\nA-2\nA-3\nA-4\nA-5\nA-6\nA-7\nA-8\nA-9\nA-10\n' > "$D/batch-00.keys"
     {
         printf 'A-1\tDONE\thigh\t%s fixed\tnone\tyes\tS\t\tf.txt\tshipped\n' "$SHA"
         printf 'A-2\tDONE\thigh\tdeadbeef0 gone\tnone\tyes\tS\t\t\tclaims done\n'
@@ -96,11 +96,13 @@ VT=$(mktemp -d)
         printf 'A-5\tDONE\thigh\tf.txt:99\tnone\tyes\tS\t\t\tline gone\n'
         printf 'A-7\tFIXED\thigh\t%s\tnone\tyes\tS\t\t\tbad verdict\n' "$SHA"
         printf 'A-8\tGATED\tmedium\tmeasure\tnone\tno\tM\t2027-01-01\t\twait for data\n'
+        printf 'A-9\tDUPLICATE\thigh\tf.txt:2\tnone\tyes\tS\t\t\tno dup key\n'
+        printf 'A-10\tDUPLICATE\thigh\tf.txt:2 dup=A-10 rel=bad\tnone\tyes\tS\t\ta.sh, b.sh\tself dup\n'
         printf 'X-9\tTODO\thigh\t-\tnone\tyes\tS\t\t\tnot in brief\n'
     } > "$D/batch-00.rows.tsv"
     printf 'C-1\t2026-01-01T00:00:00Z\tTODO\t\t\t\t%s\t2025-12-01\t1\tclass=none; old\n' "$SHA" > "$N1_HOME/groom/ledger.tsv"
     printf 'C-1 carry TODO\n' > "$D/carry.txt"
-    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8; do echo "$k verify new" >> "$D/carry.txt"; done
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10; do echo "$k verify new" >> "$D/carry.txt"; done
     { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
       fence "$REPO_ROOT/$V" 'groom:validate' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g" -e 's|<DEFAULT_BRANCH>|main|g' -e "s|<HEAD>|$SHA|g"
     } > "$VT/v.sh"
@@ -121,6 +123,10 @@ eq "carried row keeps its verdict date" 2025-12-01 "$(vrow C-1 8)"
 eq "key outside the brief is not written" "" "$(vrow X-9 3)"
 case "$(vrow A-2 10)" in *'possibly done: not proven on main'*) echo "PASS: downgrade reason names the doubt";; *) echo "FAIL: downgrade reason names the doubt"; FAIL=1;; esac
 case "$(vrow A-6 10)" in *'not checked: unparseable result'*) echo "PASS: missing row reason";; *) echo "FAIL: missing row reason"; FAIL=1;; esac
+eq "DUPLICATE without dup= becomes REFINE" REFINE "$(vrow A-9 3)"
+eq "DUPLICATE with its own key becomes REFINE" REFINE "$(vrow A-10 3)"
+eq "files column has spaces stripped" a.sh,b.sh "$(vrow A-10 6)"
+case "$(vrow A-10 10)" in *'rel=bad'*) echo "FAIL: invalid rel= token dropped"; FAIL=1;; *) echo "PASS: invalid rel= token dropped";; esac
 rm -rf "$VT"
 
 # --- 03-rank.md
@@ -159,6 +165,19 @@ has "comment first line format" 'N1 groom <date>: <action> - <reason> (<evidence
 has "comment marker line" 'n1-groom:<date>' $Y
 has "comment never starts with pipeline markers" 'never starts with Refined by N1 or Briefed by N1' $Y
 has "transition lookup first" 'TRANS_OP' $Y
+has "done close uses DONE_STATUS" 'Close (done): `DONE_STATUS`' $Y
+has "done close never uses the Won't Do order" "never the Won't Do order" $Y
+has "skill gate prints DONE_STATUS" "DONE_STATUS=\$(n1_config_val '.tracker.statuses.done')" $G/SKILL.md
+before "duplicate close links before its move" '2. **Link**' '2b. **Move**' $Y
+has "empty link op skips the row" 'skipped: no link op' $Y
+has "link failure fails the row" 'failed: could not link' $Y
+has "invalid link key fails the row" 'failed: no valid link key' $Y
+has "brief gets the search tool" '<SEARCH_TOOL>' $B
+has "brief gets cloudId" 'cloudId=<CLOUD_ID>' $B
+has "dispatch fills CLOUD_ID" '<CLOUD_ID>' $V
+has "dispatch fills SEARCH_TOOL" '<SEARCH_TOOL>' $V
+has "unapplied comment rows are proposed again" 'comment was never applied' $G/steps/04-approve.md
+has "story children stay under the Now cap" 'the cap still holds: children that no longer fit' $G/steps/03-rank.md
 has "close transition order from n1-refine" 'skills/n1-refine/steps/00-list.md' $Y
 has "links via duplicate-check" 'references/duplicate-check.md' $Y
 has "Backlog transition by name" 'Backlog' $Y
