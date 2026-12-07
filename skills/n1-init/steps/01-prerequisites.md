@@ -131,6 +131,7 @@ HAS_ASSIGN=$(jq -r '.tracker.operations.assign // empty' "$CFG")
 READ_OP=$(jq -r '.tracker.operations.readTicket // empty' "$CFG")
 HAS_ADD_TO_SPRINT=$(jq -r '.tracker.operations.addToSprint // empty' "$CFG")
 HAS_GET_CHANGELOG=$(jq -r '.tracker.operations.getChangelog // empty' "$CFG")
+HAS_BATCH_READ=$(jq -r '.tracker.operations.batchRead // empty' "$CFG")
 ```
 
 **Gap: `tracker.operations.getIssueLinks` missing**
@@ -256,6 +257,24 @@ Without it, the ticket watch stays off.
 - **If 2:** Continue.
 
 Otherwise print one line, no prompt, no write: `getChangelog not mapped: <reason>; ticket watch stays off.` where `<reason>` is `tool jcm_getIssueChangelog not exposed on <server>` (Jira) or `no known changelog operation for <TRACKER_TYPE>` (other trackers).
+
+**Gap: `tracker.operations.batchRead` missing**
+
+Applies when `TRACKER_TYPE` is `"jira"`, `HAS_BATCH_READ` is empty, and the tool list (load the tool if deferred, per HOST ROUTING) exposes `mcp__<server>__jcm_getIssues`, where `<server>` is `tracker.versionMcp` else `tracker.mcp`. Not exposed → skip silently. Otherwise inform the user:
+```
+Config is missing tracker.operations.batchRead.
+Without it, n1-queue goal mode ranks tickets from titles only.
+
+1 — Add batchRead (jcm_getIssues) (Recommended: the tool list exposes jcm_getIssues on <server>)
+2 — Skip: works when goal mode may rank from titles only
+```
+- **If 1:** Patch (only when empty):
+  ```bash
+  jq '.tracker.operations.batchRead |= (if . == null or . == "" then "jcm_getIssues" else . end)' \
+     "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+  ```
+  Log: "Added tracker.operations.batchRead."
+- **If 2:** Continue.
 
 If no gaps are found, proceed silently.
 

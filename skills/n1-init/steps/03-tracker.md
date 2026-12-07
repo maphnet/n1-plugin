@@ -113,7 +113,8 @@ Set config (jc-mcp):
       "createVersion": "jcm_createVersion",
       "releaseVersion": "jcm_releaseVersion",
       "listVersions": "jcm_listVersions",
-      "getChangelog": "jcm_getIssueChangelog"
+      "getChangelog": "jcm_getIssueChangelog",
+      "batchRead": "jcm_getIssues"
     },
     "statuses": {
       "todo": "<detected or manual>",
@@ -128,6 +129,8 @@ Set config (jc-mcp):
 ```
 
 `getChangelog` turns on the ticket watch (`skills/n1-start/procedures/ticket-watch.md`); `watch.enabled` (default true) turns it off.
+
+`batchRead` (optional) lets n1-queue goal mode read all pool descriptions in one call (`skills/n1-queue/steps/goal.md` § Batch read); without it goal mode ranks from titles only.
 
 ### If Jira via Atlassian MCP:
 
@@ -280,7 +283,8 @@ Set config:
       "releaseVersion": "jcm_releaseVersion",
       "listVersions": "jcm_listVersions",
       "getIssueLinks": "jcm_getIssueLinks",
-      "getChangelog": "jcm_getIssueChangelog"
+      "getChangelog": "jcm_getIssueChangelog",
+      "batchRead": "jcm_getIssues"
     },
     "statuses": {
       "todo": "<detected or manual>",
@@ -294,7 +298,7 @@ Set config:
 }
 ```
 
-`getChangelog` is a jc-mcp op routed like version ops (`versionMcp`, else `mcp`); omit it when `VERSION_MCP` is null. It turns on the ticket watch (`skills/n1-start/procedures/ticket-watch.md`); `watch.enabled` (default true) turns it off.
+`getChangelog` and `batchRead` are jc-mcp ops routed like version ops (`versionMcp`, else `mcp`); omit both when `VERSION_MCP` is null. `getChangelog` turns on the ticket watch (`skills/n1-start/procedures/ticket-watch.md`); `watch.enabled` (default true) turns it off. `batchRead` lets n1-queue goal mode rank on descriptions.
 
 **Verify comment ops availability:** Confirm in the tool list (load the tools if deferred, per HOST ROUTING) that `mcp__plugin_atlassian_atlassian__addCommentToJiraIssue` and `mcp__plugin_atlassian_atlassian__getIssueComments` are visible in the tool list. If `getIssueComments` is absent, log: "Note: getComments op not found in Jira MCP — comment reading (ticket intake, idempotent re-run checks) will be unavailable." Do not block setup.
 
@@ -371,6 +375,7 @@ Set config:
 ```
 
 YouTrack: `getChangelog` is not mapped (ticket watch off for YouTrack).
+YouTrack: `batchRead` is not mapped (n1-queue goal mode ranks from titles only).
 
 **Verify comment ops availability:** Confirm in the tool list (load the tools if deferred, per HOST ROUTING) that `mcp__youtrack__add_issue_comment` and `mcp__youtrack__get_issue_comments` are visible in the tool list. If `get_issue_comments` is absent, log: "Note: getComments op not found in YouTrack MCP — comment reading (ticket intake, idempotent re-run checks) will be unavailable." Do not block setup.
 
