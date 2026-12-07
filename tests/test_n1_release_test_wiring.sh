@@ -52,6 +52,12 @@ cfg '{"release":{"enabled":true,"versionSource":{"git":"tag"}},"tracker":{"prefi
 V1C=$(ver_1c)
 expect "git-tag source: 1c VERSION is empty despite a 0.0.0 pyproject" "" "$V1C"
 expect "git-tag source: unreleased label, no fixVersion" "PREV=v1.0.0 LABEL=unreleased-$SHA7 FIX=no" "$(label_run "$V1C")"
+# Bug (N1-657): a HEAD at an exact v* tag is the release itself; label it with the tag version.
+git -C "$G" update-ref refs/tags/v1.2.3 HEAD
+expect "git-tag source: tagged HEAD labels the tag version" "PREV=v1.0.0 LABEL=1.2.3 FIX=yes" "$(label_run "$V1C")"
+gc '[VEL-3] past the tag'; SHA7B=$(git -C "$G" rev-parse --short=7 HEAD)
+expect "git-tag source: one commit past the tag stays unreleased" "PREV=v1.2.3 LABEL=unreleased-$SHA7B FIX=no" "$(label_run "$V1C")"
+git -C "$G" reset -q --hard HEAD~1; git -C "$G" update-ref -d refs/tags/v1.2.3
 cfg '{"release":{"enabled":true},"tracker":{"prefix":"VEL"}}'
 expect "auto-detect still reads the pyproject version" "0.0.0" "$(ver_1c)"
 rm -f "$G/pyproject.toml"

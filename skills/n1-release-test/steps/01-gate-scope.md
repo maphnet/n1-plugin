@@ -33,6 +33,13 @@ source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/release.sh"
 VERSION="<VERSION, or empty>"
 PREV=$(n1_release_prev_tag)
+# With the git-tag source, a HEAD at an exact v* tag is that release: label it with the tag and scope from the previous tag.
+if [ "$(n1_config_val '.release.versionSource.git')" = tag ]; then
+  T=$(git describe --tags --exact-match --match 'v*' HEAD 2>/dev/null || true)
+  if [[ "$T" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.-]+)?$ ]] && [[ "$T" != *..* ]]; then
+    VERSION="${T#v}"; PREV=$(n1_release_prev_tag "$T")
+  fi
+fi
 # The version comes from the working tree, so before a bump merges it equals the latest tag.
 if [[ "$VERSION" =~ ^[0-9A-Za-z.+-]+$ ]] && [[ "$VERSION" != *..* ]] && [ "$VERSION" != null ] && [ "v$VERSION" != "$PREV" ]; then
   LABEL="$VERSION"; FIX=yes
@@ -42,7 +49,9 @@ fi
 echo "PREV=$PREV LABEL=$LABEL FIX=$FIX"
 ```
 
-When `FIX=no`, print "Version <VERSION> is not a new release; testing as <LABEL> and skipping the fixVersion source."
+With the git-tag source the snippet itself resolves `VERSION` from an exact `v*` tag at HEAD.
+
+When `FIX=no` and `VERSION` is not empty, print "Version <VERSION> is not a new release; testing as <LABEL> and skipping the fixVersion source." When `FIX=no` and the git-tag source is configured (`VERSION` empty), print "HEAD is not at a v* tag; testing as <LABEL> and skipping the fixVersion source."
 
 ## 1d. Jira fixVersion tickets
 
