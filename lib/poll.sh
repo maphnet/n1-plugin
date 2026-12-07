@@ -25,7 +25,7 @@ n1_wait_ci_checks() {
             [ "$total" -gt 0 ] 2>/dev/null && [ "$pending" -eq 0 ] 2>/dev/null && { printf 'green\n'; return 0; }
         fi
         [ "$(date +%s)" -ge "$chunk_end" ] && { printf 'pending\n'; return 0; }
-        sleep "$step"
+        sleep 30
     done
 }
 
