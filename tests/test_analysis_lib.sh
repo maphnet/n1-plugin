@@ -84,13 +84,17 @@ eq "finalize: records simple-path false" "simple-path false" "$(last_decision)"
 
 fin_fixture standard
 printf '# snap\nbody\n' > "$SNAP"
-OUT=$(printf 'SNAPSHOT_DRIFT: none\nSnapshot_Drift: NONE - snapshot matches\nn1:signals blast_radius=medium files_changed=5\n' | n1_analysis_finalize 2>&1)
+OUT=$(printf 'SNAPSHOT_DRIFT: none\nSNAPSHOT_DRIFT: NONE - snapshot matches\nSNAPSHOT_DRIFT: none. I refreshed the stale snapshot\nn1:signals blast_radius=medium files_changed=5\n' | n1_analysis_finalize 2>&1)
 if [ -e "$SNAP" ]; then ok "finalize: SNAPSHOT_DRIFT none keeps snapshot"; else no "finalize: SNAPSHOT_DRIFT none keeps snapshot"; fi
 lacks "finalize: SNAPSHOT_DRIFT none not relayed" "$OUT" "SNAPSHOT_DRIFT"
 printf '# snap\nbody\n' > "$SNAP"
 OUT=$(printf 'SNAPSHOT_DRIFT: none\nSNAPSHOT_DRIFT: lib moved\nn1:signals blast_radius=medium files_changed=5\n' | n1_analysis_finalize 2>&1)
 has "finalize: real drift after none relayed" "$OUT" "SNAPSHOT_DRIFT: lib moved"
 if [ -e "$SNAP" ]; then no "finalize: real drift after none deletes snapshot"; else ok "finalize: real drift after none deletes snapshot"; fi
+printf '# snap\nbody\n' > "$SNAP"
+OUT=$(printf 'SNAPSHOT_DRIFT: nonexistent path moved\nn1:signals blast_radius=medium files_changed=5\n' | n1_analysis_finalize 2>&1)
+has "finalize: none prefix of a longer word is real drift" "$OUT" "SNAPSHOT_DRIFT: nonexistent path moved"
+if [ -e "$SNAP" ]; then no "finalize: nonexistent drift deletes snapshot"; else ok "finalize: nonexistent drift deletes snapshot"; fi
 
 # --- step wiring: execute the step's own fences so the call text itself is tested ---
 STEP="$REPO_ROOT/skills/n1-start/steps/analysis.md"
