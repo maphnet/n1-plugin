@@ -206,7 +206,9 @@ printf 'SCHEDULE=%s\n' "$(n1_queue_plan_waves "$QUEUE_DIR/queue.md")"
 n1_queue_plan_state step saved || true
 ```
 
-`--plan`: run `source ~/.n1/preamble.sh; source "$N1_ROOT/lib/queue.sh"; n1_queue_plan_state clear`, then print "Plan saved: <QUEUE_DIR>/queue.md (<N> tickets). Schedule: <SCHEDULE>. Run it with `/n1:n1-queue --run <QUEUE_ID>` (re-validated first when older than <STALE_HOURS>h)." **STOP.**
+`--plan` with Save plan: run `source ~/.n1/preamble.sh; source "$N1_ROOT/lib/queue.sh"; n1_queue_plan_state clear`, then print "Plan saved: <QUEUE_DIR>/queue.md (<N> tickets). Schedule: <SCHEDULE>. Run it with `/n1:n1-queue --run <QUEUE_ID>` (re-validated first when older than <STALE_HOURS>h)." **STOP.**
+
+`--plan` with Save and start: run the same `n1_queue_plan_state clear`, print "Plan saved: <QUEUE_DIR>/queue.md (<N> tickets). Schedule: <SCHEDULE>." (no "Run it with" sentence), then continue to § Launch.
 
 Bare: continue to § Launch.
 
