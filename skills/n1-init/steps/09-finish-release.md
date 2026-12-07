@@ -297,7 +297,7 @@ Deployment pipelines:
   Category 2: "Workflows found (CI/lint/test) but no deployment pipelines."
   Category 3: "Found: <filename> — deploys to <env> on <trigger>. No release-triggered deployment."
   Category 4: "Found: <filename> — deploys to <env> (prod) on <trigger>. Not triggered by release."
-  Category 5: "Found: <filename> — deploys to <env> on release. Release deployment is configured."
+  Category 5: "Found: <filename> — deploys to <env> on <release or tag push>. Release deployment is configured."
 ```
 
 Ask:

@@ -29,23 +29,24 @@ Record the outcome as `DEPLOY` for the Step 9 `Deployment:` line.
 2. Run deployment pipeline detection per `references/ci-detection.md`:
    - Read `.github/workflows/` contents.
    - Classify into one of the five categories.
-3. **Category 5** (release-triggered deployment exists):
-   Report: "Deployment pipeline: `<filename>` — triggered on release, targets `<environment>` (if detectable)."
+3. **Category 5** (deployment triggered by a release or a tag push exists):
+   Report: "Deployment pipeline: `<filename>` — triggered on <release or tag push>, targets `<environment>` (if detectable)." Set `TAGPUSH` = `yes` when any Category 5 workflow has an `on: push: tags` trigger or a `push` trigger that also receives tag pushes (unrestricted `on: push`, or `tags-ignore` not excluding the current tag), else `no`.
 
-   a0. No `release` event can fire when the built-in flow created a draft (`release.draft` is `true`), or when the custom-flow Release line is `missing (declined)`, `missing (create failed)` or `missing (tag not on origin)`. A `not yet created (workflow still running)` Release is watched normally (a PAT or GitHub App token fires `release` events; the grace covers the wait for publication). Do not wait out the 5-minute grace: report "No GitHub Release was published, so no release-triggered deployment can run." `DEPLOY` = `not triggered`. Go to Step 8b.
+   a0. When `TAGPUSH` = `yes`, the tag push triggers the deploy, so a draft or missing Release does not stop it: short-circuit only when the custom-flow Release line is `missing (tag not on origin)`, report "The tag is not on origin, so no deployment can run." `DEPLOY` = `not triggered`. Go to Step 8b. Otherwise watch normally. When `TAGPUSH` = `no`: no `release` event can fire when the built-in flow created a draft (`release.draft` is `true`), or when the custom-flow Release line is `missing (declined)`, `missing (create failed)` or `missing (tag not on origin)`. A `not yet created (workflow still running)` Release is watched normally (a PAT or GitHub App token fires `release` events; the grace covers the wait for publication). Do not wait out the 5-minute grace: report "No GitHub Release was published, so no release-triggered deployment can run." `DEPLOY` = `not triggered`. Go to Step 8b.
 
    a. Resolve the commit SHA for the just-created tag:
       ```bash
       git rev-parse <TAG>^{commit}
       ```
 
-   b. Watch the release-triggered runs in the foreground. First call: `<grace>` = `5`, `<remaining-minutes>` = `30`. Do not pass a workflow filter: `finishWork.deployWatch.workflowName` targets the n1-finish merge-commit deploy and would hide release-triggered runs.
+   b. Watch the deployment runs in the foreground. First call: `<grace>` = `5`, `<remaining-minutes>` = `30`. Do not pass a workflow filter: `finishWork.deployWatch.workflowName` targets the n1-finish merge-commit deploy and would hide release- or tag-triggered runs. Run only the line that matches `TAGPUSH`:
       ```bash
       source ~/.n1/preamble.sh
       source "$N1_ROOT/lib/poll.sh"
-      n1_wait_release_runs <sha> <grace> <remaining-minutes>
+      n1_wait_release_runs <sha> <grace> <remaining-minutes>                     # TAGPUSH = no
+      n1_wait_release_runs <sha> <grace> <remaining-minutes> "" release <TAG>    # TAGPUSH = yes
       ```
-      The helper counts only `release`-event runs on the tag commit (push-triggered runs on the same commit are ignored), retries failed `gh` calls such as TLS timeouts, and returns within 8 minutes (a pending result may come slightly earlier, when the 30-second confirmation would overrun the chunk). Never background it and never end the turn while it prints `pending` or `unknown`: re-invoke with `<remaining-minutes>` reduced by 8 per prior call, until it prints `none`, `success`, `failed` or `skipped`, or the budget is spent. `<grace>` = `0` on re-invocation only after a prior `pending`; after a prior `unknown` keep `5` (grace starts once gh answers). A `none` right after a prior `pending` means the runs vanished transiently: treat it as `unknown` and re-invoke; never report "not triggered" once runs were seen. Confirmed all-skipped runs print `skipped`, which is terminal.
+      The helper counts `release`-event runs on the tag commit; with `<TAG>` it also counts `push`-event runs whose branch is `<TAG>` (main-branch push runs on the same commit, such as dev deploys, are ignored); without `<TAG>` push-triggered runs are ignored. It retries failed `gh` calls such as TLS timeouts, and returns within 8 minutes (a pending result may come slightly earlier, when the 10-second confirmation would overrun the chunk). Never background it and never end the turn while it prints `pending` or `unknown`: re-invoke with `<remaining-minutes>` reduced by 8 per prior call, until it prints `none`, `success`, `failed` or `skipped`, or the budget is spent. `<grace>` = `0` on re-invocation only after a prior `pending`; after a prior `unknown` keep `5` (grace starts once gh answers). A `none` right after a prior `pending` means the runs vanished transiently: treat it as `unknown` and re-invoke; never report "not triggered" once runs were seen. Confirmed all-skipped runs print `skipped`, which is terminal.
 
    c. Outcomes. The first output line is the token; after `pending`, `success`, `failed` and `skipped`, each further line is `<conclusion-or-status> <run URL>`.
       - `success`: report "Deployment succeeded." with the run URLs. `DEPLOY` = `succeeded — <run URL>`. Go to Step 8b.
@@ -55,9 +56,9 @@ Record the outcome as `DEPLOY` for the Step 9 `Deployment:` line.
         ```
         Report the failed run URL and log excerpt. `DEPLOY` = `FAILED — <run URL>`. After-deploy actions are not run; report the `after` rows (if any) as left unticked (Step 8b wording). Skip Step 8b; go to Step 9.
       - `skipped`: report "Release-triggered workflow ran but all jobs were skipped — nothing deployed." with the run URLs. `DEPLOY` = `not triggered (all runs skipped)`. Go to Step 8b.
-      - `none`: report "No deployment workflow triggered by this release (draft release, or no `release`-event run registered within 5 minutes)." `DEPLOY` = `not triggered`. Go to Step 8b.
+      - `none`: report "No deployment workflow triggered by this release (draft release, or no `release`-event or tag-push run registered within 5 minutes)." `DEPLOY` = `not triggered`. Go to Step 8b.
       - Budget spent, last token `pending`: report the still-running run URLs and suggest re-checking with `gh run watch <run-id>`. `DEPLOY` = `timed out (still running) — <run URL>`. After-deploy actions are not run; report the `after` rows (if any) as left unticked (Step 8b wording). Skip Step 8b; go to Step 9.
-      - Budget spent, last token `none` that followed a `pending` (treated as `unknown`), or last token `unknown`: report "Could not verify the deployment: GitHub was unreachable (gh errors). This is not a deploy failure; re-check with `gh run list --event release --commit <sha>`." `DEPLOY` = `could not verify (gh errors)`. After-deploy actions are not run; report the `after` rows (if any) as left unticked (Step 8b wording). Skip Step 8b; go to Step 9.
+      - Budget spent, last token `none` that followed a `pending` (treated as `unknown`), or last token `unknown`: report "Could not verify the deployment: GitHub was unreachable (gh errors). This is not a deploy failure; re-check with `gh run list --commit <sha>`." `DEPLOY` = `could not verify (gh errors)`. After-deploy actions are not run; report the `after` rows (if any) as left unticked (Step 8b wording). Skip Step 8b; go to Step 9.
 4. **Categories 1-4** — `DEPLOY` = `not configured`. Present findings and ask:
    ```
    No release-triggered deployment pipeline detected.
