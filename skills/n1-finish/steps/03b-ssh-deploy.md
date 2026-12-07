@@ -41,7 +41,7 @@ fi
 
 ## Before deploy actions (attended runs)
 
-`delivery:execute` only. A headless run never walks: its Runbook branch lists the rows. Skip this section when Step 2 found the PR `OPEN` in this run (3.2 already walked the before rows before the merge, so a skipped row is not offered twice) or when the merged PR number `<n>` is unknown (local-merge path).
+`delivery:execute` only. A headless run never walks: its Runbook branch lists the rows. Skip this section when Step 2 found the PR `OPEN` in this run (3.2 already walked the before rows before the merge, so a skipped row is not offered twice) or when there is neither `<n>` nor `<SHA>`. When `<n>` is unknown but `<SHA>` is set (Step 1 resume), derive `<n>` first: `gh api "repos/{owner}/{repo}/commits/<SHA>/pulls" --jq '[.[] | select(.merged_at)] | .[0].number'`; if that finds no PR, skip this section. Use the derived `<n>` below and in Runbook branch step 1.
 
 1. Follow `<N1_ROOT>/references/deployment-actions.md` § Parse (already read at entry; do not re-read) with `PRS=<n>` and `OUT=$N1_HOME/scratch/deploy-actions-<n>.tsv`.
    - `fetch-failed:#<n>` → run Runbook branch steps 1 and 3, then report "Could not read the PR #<n> body, so its before-deploy actions are unknown. Re-run `/n1:n1-finish <ID>`." Do not deploy. **STOP.**
@@ -74,7 +74,7 @@ Every file of the merged PR matches `delivery.skipPaths` (`n1_delivery_skip`, `l
 
 Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `delivery.verifyCommand`, not even to check something, and never run `ssh`, `scp` or `rsync` against the project host. The human deploys later with `n1-finish <ID>`.
 
-1. Write the runbook and mark the ticket as deploy-pending. When the merged PR `<n>` is known, first follow `<N1_ROOT>/references/deployment-actions.md` § Parse with `PRS=<n>` and `OUT=$N1_HOME/scratch/deploy-actions-<n>.tsv` (re-run it here even after an earlier Parse: rows ticked since drop out) and set `ROWS` to that `OUT`; on `fetch-failed:#<n>` or with no `<n>`, set `ROWS=""`. The runbook lists the unticked rows in deploy order: Before deploy rows, then the delivery steps and verify command, then After deploy rows (N1-695). It never runs a row: `Check:`, `Manual:` and shell rows are only listed.
+1. Write the runbook and mark the ticket as deploy-pending. When the merged PR `<n>` is known (or derived from `<SHA>` as in Before deploy actions), first follow `<N1_ROOT>/references/deployment-actions.md` § Parse with `PRS=<n>` and `OUT=$N1_HOME/scratch/deploy-actions-<n>.tsv` (re-run it here even after an earlier Parse: rows ticked since drop out) and set `ROWS` to that `OUT`; on `fetch-failed:#<n>` or with no `<n>`, set `ROWS=""`. The runbook lists the unticked rows in deploy order: Before deploy rows, then the delivery steps and verify command, then After deploy rows (N1-695). It never runs a row: `Check:`, `Manual:` and shell rows are only listed.
    ```bash
    source ~/.n1/preamble.sh
    case "<ID>" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac

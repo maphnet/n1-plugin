@@ -623,6 +623,10 @@ test_wiring_before_rows() {
         "$(grep -qF 'Step 2 found the PR `OPEN`' <<<"$bw" && echo yes || echo no)"
     assert_eq "before-rows: aborted walk blocks the deploy" "yes" \
         "$(grep -F 'WALK=aborted' <<<"$bw" | grep -qF 'Deploy blocked' && echo yes || echo no)"
+    assert_eq "before-rows: derives <n> from <SHA> on a resume" "yes" \
+        "$(grep -qF 'commits/<SHA>/pulls' <<<"$bw" && echo yes || echo no)"
+    assert_eq "runbook branch: uses the derived <n>" "yes" \
+        "$(grep -qF 'derived from `<SHA>`' <<<"$rb" && echo yes || echo no)"
     assert_eq "before-rows: never runs a command itself" "0" "$(grep -c 'bash -c' <<<"$bw" || true)"
     assert_eq "runbook branch: passes the parsed rows" "yes" \
         "$(grep -qF 'n1_delivery_runbook "<ID>" "<SHA>" 0 "$ROWS"' <<<"$rb" && echo yes || echo no)"
