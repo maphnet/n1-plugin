@@ -144,7 +144,10 @@ test_list_input_wiring() {
     assert_eq "list-input: prose-only args are kept as an instruction (N1-440)" "PROSE= but change maxConcurrent to 1 in n1 config" "$(grep '^PROSE=' <<<"$out")"
     # N1-440 rule text
     assert_eq "list-input: never-infer rule (N1-440)" "yes" "$(hasF 'Never pick a tag, story or ticket list from conversation context, memory, config, a schedule or an existing queue dir, and never reuse a queue dir because it looks current.' "$in")"
-    assert_eq "list-input: prose alone still asks item 3 (N1-440)" "yes" "$(hasF '(prose alone counts as no input)' "$in")"
+    assert_eq "list-input: input is the arguments or the default proposal (N1-688)" "yes" "$(hasF "The only input sources are this call's arguments and the default proposal (item 3)." "$in")"
+    assert_eq "list-input: prose alone runs the default proposal (N1-688)" "yes" "$(hasF '(prose alone counts as no input; item 1 has already printed the Session instruction line)' "$in")"
+    assert_eq "list-input: no Which-tickets question (N1-688)" "no" "$(grep -rqF 'Which tickets should this queue run?' "$s" && echo yes || echo no)"
+    assert_eq "list-input: nothing written before approval (N1-688)" "yes" "$(hasF 'No explicit input means the default proposal, every time; nothing is written before the user approves it.' "$in")"
     assert_eq "list-input: prose printed as a session instruction (N1-440)" "yes" "$(hasF 'Session instruction (not a ticket selector): ' "$in")"
     assert_eq "list-input: prose never selects input (N1-440)" "yes" "$(hasF 'Never use prose as a ticket key, tag, story ID, path or shell word' "$in")"
     assert_eq "list-input: no-valid-key needs BAD items (N1-440)" "yes" "$(hasF '`KEYS` is empty and `BAD` is not' "$in")"
@@ -153,10 +156,11 @@ test_list_input_wiring() {
     assert_eq "list-input: no bare mkdir -p for interactive ids (N1-440)" "0" "$(grep -c 'mkdir -p "$N1_HOME/queue/$QUEUE_ID"' "$in")"
     # N1-441: --goal input (input.md)
     assert_eq "goal-input: --goal is a flag operand, never a token" "yes" "$(hasF '`--goal "<text>"` (the quoted value, or the words up to the next flag; it is never a token and never reaches bash)' "$in")"
-    assert_eq "goal-input: empty goal without a service stops" "yes" "$(hasF 'Empty-goal flag set in item 2 and `SERVICE_LABEL` empty: print "Goal text is empty." **STOP.**' "$in")"
-    assert_eq "goal-input: a flag right after --goal counts as empty (N1-441)" "yes" "$(hasF 'or a flag right after it (for example `--goal --dry-run`)' "$in")"
+    assert_eq "goal-input: empty-goal stop removed everywhere (N1-688)" "no" "$(grep -rqF 'Goal text is empty.' "$s" && echo yes || echo no)"
+    assert_eq "goal-input: empty --goal runs the default goal (N1-688)" "yes" "$(hasF 'or a flag right after it (for example `--goal --dry-run`) is an empty goal: goal mode with the default goal (item 3).' "$in")"
     assert_eq "goal-input: apostrophe in goal stops" "yes" "$(hasF "Invalid goal: remove the apostrophe (')." "$in")"
-    assert_eq "goal-input: item 3 asks for --goal too" "yes" "$(hasF 'no `--story` and no `--goal` (prose alone counts as no input)' "$in")"
+    assert_eq "goal-input: item 3 covers no input and empty --goal (N1-688)" "yes" "$(hasF 'no `--story` and no `--goal` text (prose alone counts as no input' "$in")"
+    assert_eq "goal-input: item 3 never asks (N1-688)" "yes" "$(hasF 'Never ask which tickets to run.' "$in")"
     assert_eq "goal-input: MODE has no goal value" "yes" "$(hasF "MODE='<list|tag|story>'" "$in")"
     assert_eq "goal-input: goal mode is saved as mode list" "yes" "$(hasF 'goal mode is `goal-` plus the same checksum of the approved keys and is saved as `mode: list`' "$in")"
     lno() { grep -nF -- "$1" "$in" | head -1 | cut -d: -f1 || true; }
@@ -165,15 +169,15 @@ test_list_input_wiring() {
     d=$(lno 'read and follow `<N1_ROOT>/skills/n1-queue/steps/goal.md`'); x=$(lno '5. **Queue id and dir.**')
     assert_eq "goal-input: goal stops and goal.md precede item 5, so nothing is written first" "yes" \
         "$([ -n "$q" ] && [ -n "$d" ] && [ -n "$x" ] && [ "$q" -lt "$d" ] && [ "$d" -lt "$x" ] && echo yes || echo no)"
-    # N1-672: item 3a resolves the ticketTagging service and owns the empty-goal stop.
-    local sa e
-    sa=$(lno '3a. **Service (goal and tag mode, N1-672, N1-679).**'); e=$(lno 'Goal text is empty.')
+    # N1-672/N1-688: item 3 (default goal) and item 3a (service) sit between the goal checks and goal.md.
+    local sa n3
+    sa=$(lno '3a. **Service (goal and tag mode, N1-672, N1-679).**'); n3=$(lno '3. **No input, prose only or empty `--goal`')
     assert_eq "goal-input: item 3a sits between the goal checks and goal.md (N1-672)" "yes" \
         "$([ -n "$sa" ] && [ -n "$q" ] && [ -n "$d" ] && [ "$q" -lt "$sa" ] && [ "$sa" -lt "$d" ] && echo yes || echo no)"
-    assert_eq "goal-input: empty-goal stop moved into item 3a (N1-672)" "yes" \
-        "$([ -n "$e" ] && [ -n "$sa" ] && [ -n "$d" ] && [ "$sa" -lt "$e" ] && [ "$e" -lt "$d" ] && echo yes || echo no)"
-    assert_eq "goal-input: empty goal is a flag in item 2 (N1-672)" "yes" "$(hasF 'sets the empty-goal flag; item 3a decides whether it stops' "$in")"
-    assert_eq "goal-input: empty goal with a service skips ranking (N1-672)" "yes" "$(hasF 'Empty goal with a service: goal.md proposes the newest service tickets without ranking.' "$in")"
+    assert_eq "goal-input: item 3 sits between the goal checks and item 3a (N1-688)" "yes" \
+        "$([ -n "$n3" ] && [ -n "$q" ] && [ -n "$sa" ] && [ "$q" -lt "$n3" ] && [ "$n3" -lt "$sa" ] && echo yes || echo no)"
+    assert_eq "goal-input: no empty-goal flag in input.md (N1-688)" "no" "$(hasF 'empty-goal flag' "$in")"
+    assert_eq "goal-input: no unranked empty goal (N1-688)" "no" "$(hasF 'Empty goal with a service' "$in")"
     assert_eq "goal-input: 3a escapes backslash and double quote for the query (N1-672)" "yes" "$(hasF "sed 's/[\\\\\"]/\\\\&/g'" "$in")"
     local svc_raw svc_home svc_out
     svc_raw=$(awk '/^```bash$/{b="";f=1;next} /^```$/{if(f&&b~/n1_tag_label/){printf "%s",b;exit}f=0} f{b=b $0 "\n"}' "$in" | grep -v '^source ' || true)
