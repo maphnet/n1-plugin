@@ -20,7 +20,7 @@ Rank the whole pool using only the fields that the search returned (key, title a
 - **Default goal** (empty goal text, N1-688): rank against this fixed text. Important: defect in shipped behavior, data loss, security gap, blocker of another ticket, feature request. Can wait: test-coverage gap, doc wording, spike, investigation or measurement ticket.
 - **Explicit goal:** An explicit goal is ranked by its own text, never by the default goal.
 
-Keep only tickets that serve the goal, most relevant first. The table holds at most `n1_queue_val maxTickets` tickets; every other pool ticket is left out. Give every pool ticket, kept or left out, one reason `goal: <why>`: a single line with `|` and newlines replaced by a space, at most 80 characters. If nothing serves the goal, print "No ticket matches the goal." **STOP.**
+Keep only tickets that serve the goal, most relevant first. The table holds at most `n1_queue_val maxTickets` tickets; every other pool ticket is left out. Give every pool ticket, kept or left out, one reason `goal: <why>`: a single line with `|` and newlines replaced by a space, at most 80 characters. If nothing serves the goal, the table is empty: do not stop, continue to § Approve with every pool ticket left out.
 
 ## Approve
 
@@ -33,7 +33,7 @@ Goal proposal. Pool: <N> <SERVICE_NAME> tickets, newest first; the table holds a
 | 1 | <KEY> | <title> | goal: <why> |
 ```
 
-Omit `<SERVICE_NAME>` when there is no service. On YouTrack, print `oldest` instead of `newest`. After the table, print the left-out pool tickets, one line each as `- <KEY> <title>: <reason>`, titled `Can wait` for the default goal and `Left out` for an explicit goal. Titles get the same sanitizing as reasons. Omit the list when no pool ticket is left out.
+Omit `<SERVICE_NAME>` when there is no service. On YouTrack, print `oldest` instead of `newest`. After the table, print the left-out pool tickets, one line each as `- <KEY> <title>: <reason>`, titled `Can wait` for the default goal and `Left out` for an explicit goal. Titles get the same sanitizing as reasons. Omit the list when no pool ticket is left out. When the table is empty, print the header row, the separator row and "No ticket matches the goal." in place of table rows, then the list, and offer only Edit and Cancel (Approve needs at least one table ticket).
 
 Then ask the user. Nothing has been written yet. No recommendation. The options are equivalent given the available evidence; select based on team preference.
 - **Approve** -> continue to § Output.
