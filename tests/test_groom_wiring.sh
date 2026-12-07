@@ -135,4 +135,22 @@ has "rank keeps Story children together" 'Story children' $R
 has "rank upserts buckets" 'n1_groom_ledger_upsert' $R
 for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
 
+# --- 04-approve.md
+A=$G/steps/04-approve.md
+has "approval table header" '| # | Ticket | Title | Action | Why | Evidence |' $A
+before "group order: Close before Now" '**Close**' '**Now (move to To Do)**' $A
+before "group order: Now before Move to Backlog" '**Now (move to To Do)**' '**Move to Backlog**' $A
+before "group order: Move to Backlog before Refine first" '**Move to Backlog**' '**Refine first**' $A
+before "group order: Refine first before Gated or parked" '**Refine first**' '**Gated or parked**' $A
+before "group order: Gated or parked before Link" '**Gated or parked**' '**Link**' $A
+has "unchanged count line" 'Unchanged: <n>' $A
+has "carried rows show the verdict date" 'carried <date>' $A
+line_has "headless prints the table and applies nothing" 'N1_HEADLESS' 'apply nothing' $A
+has "question format pointer" '<N1_ROOT>/references/question-format.md' $A
+has "no-recommendation sentence" 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' $A
+for o in Approve Edit Cancel; do has "option $o" "— $o: works when" $A; done
+lacks "no Recommended label on the approval question" '(Recommended' $A
+has "cancel writes nothing to the tracker" 'Nothing was written to the tracker' $A
+has "close rows need proof" 'not shown under Close' $A
+
 exit $FAIL
