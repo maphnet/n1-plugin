@@ -153,4 +153,46 @@ lacks "no Recommended label on the approval question" '(Recommended' $A
 has "cancel writes nothing to the tracker" 'Nothing was written to the tracker' $A
 has "close rows need proof" 'not shown under Close' $A
 
+# --- 05-apply.md
+Y=$G/steps/05-apply.md
+has "comment first line format" 'N1 groom <date>: <action> - <reason> (<evidence>)' $Y
+has "comment marker line" 'n1-groom:<date>' $Y
+has "comment never starts with pipeline markers" 'never starts with Refined by N1 or Briefed by N1' $Y
+has "transition lookup first" 'TRANS_OP' $Y
+has "close transition order from n1-refine" 'skills/n1-refine/steps/00-list.md' $Y
+has "links via duplicate-check" 'references/duplicate-check.md' $Y
+has "Backlog transition by name" 'Backlog' $Y
+has "failed row reported with key and error" 'Could not apply <KEY>: <error>' $Y
+has "never edits a description" 'Never edit a description' $Y
+has "apply writes applied.md" 'applied.md' $Y
+has "apply re-reads updated" 'updated' $Y
+has "apply upserts the ledger" 'n1_groom_ledger_upsert' $Y
+
+# behavior: the final merge fence stores the read-back updated and applied 1 only for ok rows
+FT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$FT/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    S=abcdef1
+    {
+        printf 'B-1\tu0\tDONE\t\t\t\t%s\t%s\t0\tclass=none; r1\n' "$S" "$DT"
+        printf 'B-2\tu0\tTODO\tLater\t\t\t%s\t%s\t0\tclass=none; r2\n' "$S" "$DT"
+        printf 'B-3\tu0\tREFINE\t\t\t\t%s\t%s\t0\tclass=none; r3\n' "$S" "$DT"
+    } > "$D/rows.tsv"
+    printf 'B-1\tClose (done)\tok\nB-2\tMove to Backlog\tfailed: 429\nB-3\tComment\tok (comment failed)\n' > "$D/applied.md"
+    printf 'B-1\tu1\nB-2\tu0\n' > "$D/updated.tsv"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$Y" 'groom:final' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
+    } > "$FT/f.sh"
+    bash "$FT/f.sh" > "$FT/out" 2>&1
+) || echo "final fence run failed: $(cat "$FT/out" 2>/dev/null)"
+frow() { awk -F'\t' -v k="$1" '$1==k{print $'"$2"'; exit}' "$FT/home/groom/ledger.tsv" 2>/dev/null; }
+eq "applied row stores read-back updated" u1 "$(frow B-1 2)"
+eq "applied row has applied 1" 1 "$(frow B-1 9)"
+eq "failed row keeps applied 0" 0 "$(frow B-2 9)"
+eq "comment-failed row counts as applied" 1 "$(frow B-3 9)"
+eq "row without read-back keeps pool updated" u0 "$(frow B-3 2)"
+rm -rf "$FT"
+
 exit $FAIL
