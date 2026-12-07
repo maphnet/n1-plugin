@@ -556,4 +556,12 @@ check "walk N1-692: A4 pass but not dev-only never ticks" "CHECK=pass. but not d
 check "walk N1-692: A4 result line names what was not checked" 'Checked dev: pass — "<quoted line>"\. Not checked: <other environments, or "environment not named">\.' "$P"
 check "walk N1-692: A4 fail or refused never ticks and re-asks" "CHECK=refused. → never tick; say why and ask the same menu again" "$P"
 
+# --- N1-692: tech-writer step 7b writes the dev host for private repos (B1)
+check "tech-writer N1-692: dev host only for a private repo" "isPrivate --jq \.isPrivate. prints .true." "$TW"
+check "tech-writer N1-692: dev host needs dev-access.md" "\*\*Dev host:\*\* when .\\\$N1_HOME/dev-access\.md. exists" "$TW"
+check "tech-writer N1-692: names the dev URL literally" "names the dev URL or entry point from .## URL or entry point. literally" "$TW"
+check "tech-writer N1-692: nothing else from dev-access.md" "nothing else from .dev-access\.md. goes into the PR body" "$TW"
+check "tech-writer N1-692: public repo or no file keeps today's text" "No file, a public repository .*write the item as today" "$TW"
+check "architecture.md documents Check it for me (N1-692)" "Check it for me" references/architecture.md
+
 exit $FAIL
