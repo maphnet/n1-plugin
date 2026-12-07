@@ -24,7 +24,7 @@ If the output shows `N1_NOT_CONFIGURED`: "N1 is not configured for this project.
 
 ## Input
 
-Parse arguments: bare ticket IDs/URLs (list mode), `--tag <tag>` (tag mode), `--story <ID>` (story mode: a Story's subtasks, or for a Jira Epic each child's Sub-tasks; accept tracker URLs via `n1_extract_ticket_from_url`), `--goal "<text>"` (goal mode: rank To Do tickets, user approves), `--plan` (plan and save, do not launch), `--run <queue-id>` (execute a saved plan), `--dry-run` (wins over `--plan`), `--status [<id>]`, `--watch [<id>]`, --add [<id>] <ticket|url>..., --answer <ticket> <text>, --retry <ticket>, --stop [<id>], --close [<id>], --discard <id>.
+Parse arguments: bare ticket IDs/URLs (list mode), `--tag <tag>` (tag mode), `--story <ID>` (story mode: a Story's subtasks, or for a Jira Epic each child's Sub-tasks; accept tracker URLs via `n1_extract_ticket_from_url`), `--goal "<text>"` (goal mode: rank To Do tickets, user approves; no input, prose only or no text uses the default goal in steps/goal.md), `--plan` (plan and save, do not launch), `--run <queue-id>` (execute a saved plan), `--dry-run` (wins over `--plan`), `--status [<id>]`, `--watch [<id>]`, --add [<id>] <ticket|url>..., --answer <ticket> <text>, --retry <ticket>, --stop [<id>], --close [<id>], --discard <id>.
 
 `QUEUE_ID` = the `--run` argument (under `--stop`/`--close`, its `<id>` argument when given); it must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; otherwise print "Invalid queue id: <id>." **STOP.** `QUEUE_DIR="$N1_HOME/queue/$QUEUE_ID"`. Plan paths set both in step 2.
 

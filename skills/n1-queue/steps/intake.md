@@ -10,7 +10,7 @@ Receives `SERVICE_LABEL`, `SERVICE_NAME`, `SERVICE_JQL` from input.md item 3a (N
 
 Search via `mcp__<TRACKER_MCP>__<SEARCH_OP>`. The search size is 3 x `n1_queue_val maxTickets`, at most 50, with a service, and `n1_queue_val maxTickets` without one:
 - **YouTrack:** query `project: {PREFIX} tag: {<tag>} State: {<TODO_STATUS>}`, max results the search size.
-- **Jira:** without a service, JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND statusCategory = "To Do"`; with a service, JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND statusCategory = "To Do" AND (labels = "<SERVICE_LABEL>" OR summary ~ "\"<SERVICE_JQL>\"")`. maxResults is the search size. Include `cloudId` when set.
+- **Jira:** without a service, JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND (statusCategory = "To Do" OR status = "<TODO_STATUS>")`; with a service, JQL `project = <PROJECT_KEY> AND labels = "<tag>" AND (statusCategory = "To Do" OR status = "<TODO_STATUS>") AND (labels = "<SERVICE_LABEL>" OR summary ~ "\"<SERVICE_JQL>\"")`. When `TODO_STATUS` is empty, use `statusCategory = "To Do"` alone. maxResults is the search size. Include `cloudId` when set.
 
 **Already-run check.** Before reading each result, check whether a previous queue run already handled it and its tag release was not confirmed (a stale tag). A ticket whose tag was released and later re-added by a human passes this check (explicit re-queue):
 ```bash
