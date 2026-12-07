@@ -223,6 +223,14 @@ eq "suggest AC3: stop-list ticket in no queue command" 0 "$(printf '%s\n' "$OUT"
 lacks "suggest: Story with an attended child gets no --story" "$OUT" "--story S-4"
 lacks "suggest: Story with one ready child gets no --story" "$OUT" "--story S-3"
 
+# failed child disqualifies its parent's --story even with two ready siblings
+{ row P-1 TODO Now none yes; row P-2 TODO Now none yes; row P-3 TODO Now none yes; } > "$SG/rows.tsv"
+printf 'P-1\tNow\tr\t\tS-5\nP-2\tNow\tr\t\tS-5\nP-3\tNow\tr\t\tS-5\n' > "$SG/rank.tsv"
+printf 'P-3\tMove to To Do\tfailed: 429\n' > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+lacks "suggest: failed child blocks parent --story" "$OUT" "--story S-5"
+has "suggest: failed child still listed" "$OUT" "Not applied (fix and re-run n1-groom): P-3"
+
 # missing files: nothing printed, rc 0
 OUT=$(n1_groom_suggest "$SG/none1" "$SG/none2" "$SG/none3"); rc=$?
 eq "suggest: missing files rc 0" 0 $rc

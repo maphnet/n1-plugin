@@ -188,7 +188,7 @@ n1_groom_suggest() {
         phase == 3 {
             if (($2 != "Now" && $2 != "Next") || ($1 in seen)) next
             seen[$1] = 1; k = $1; p = ($5 ~ KRE) ? $5 : ""
-            if ((k in res) && res[k] !~ /^ok/) { un = un " " k; next }
+            if ((k in res) && res[k] !~ /^ok/) { un = un " " k; if (p != "") bad[p] = 1; next }
             c = (k in cls) ? cls[k] : "none"; f = (k in fit) ? fit[k] : "yes"
             if (c != "none" || f == "no") {
                 if (p != "") bad[p] = 1
