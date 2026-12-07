@@ -542,7 +542,7 @@ check "walk N1-692: A1 runbook never offers it" "queue and headless runs \(.mode
 check "walk N1-692: A1 dev-access.md exists" "dev-access\.md. exists" "$P"
 check "walk N1-692: A1 author gate passes" "the § Check step 0 author gate passes" "$P"
 check "walk N1-692: no check command before the pick" "no command of the check itself runs before the user picks it" "$P"
-check "walk N1-692: conditions fail leaves menus unchanged" "every menu and free-text mapping stays exactly as without this option" "$P"
+check "walk N1-692: conditions fail leaves menus unchanged" "every menu stays exactly as without this option, and a \"check\" answer gets the message below" "$P"
 check "walk N1-692: A3 reuses § Check steps 1-3" "run § Check steps 1-3 unchanged" "$P"
 check "walk N1-692: A3 targets only dev-access.md hosts" "listed in .dev-access\.md. under .## URL or entry point." "$P"
 check "walk N1-692: A3 replaces the literal-host rule only here" "replaces step 1's literal-host rule for this check only" "$P"

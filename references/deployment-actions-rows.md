@@ -44,8 +44,8 @@ This is an unconditional gate. Ask the user for every item except a `check` item
   3 — Abort
   ```
   Yes → § Tick.
-  **Check it for me** (N1-692) is a read-only check on dev that the user asks for. It is offered for a Manual item only when all of these hold. When any one fails, every menu and free-text mapping stays exactly as without this option:
-  - the caller is n1-finish (Step 2, or Step 4 including `LATE=1`). `PHASE` does not identify the caller, because n1-release also walks with `PHASE=before` and `PHASE=after`. n1-release walks never offer it;
+  **Check it for me** (N1-692) is a read-only check on dev that the user asks for. It is offered for a Manual item only when all of these hold. When any one fails, every menu stays exactly as without this option, and a "check" answer gets the message below:
+  - the caller is n1-finish (Step 2, Step 3b, or Step 4 including `LATE=1`). `PHASE` does not identify the caller, because n1-release also walks with `PHASE=before` and `PHASE=after`. n1-release walks never offer it;
   - the row's column 2 is not `release`;
   - the run is attended (`mode:walk`); queue and headless runs (`mode:runbook`) never offer it;
   - `$N1_HOME/dev-access.md` exists (`[ -f "$N1_HOME/dev-access.md" ]` after `source ~/.n1/preamble.sh`);
