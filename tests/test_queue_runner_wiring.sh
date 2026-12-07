@@ -264,7 +264,7 @@ test_list_input_wiring() {
     # N1-441: SKILL.md surface
     assert_eq "goal-input: description lists --goal" "yes" "$(sed -n '3p' "$s/SKILL.md" | grep -qF '[--story <ID>] [--goal <text>] [--plan]' && echo yes || echo no)"
     assert_eq "goal-input: argument-hint lists --goal" "yes" "$(sed -n '4p' "$s/SKILL.md" | grep -qF '[--story <ID>] [--goal <text>] [--plan]' && echo yes || echo no)"
-    assert_eq "goal-input: Input section parses --goal" "yes" "$(hasF '`--goal "<text>"` (goal mode: rank To Do tickets, user approves)' "$s/SKILL.md")"
+    assert_eq "goal-input: Input section parses --goal" "yes" "$(hasF '`--goal "<text>"` (goal mode: rank To Do tickets, user approves; no input, prose only or no text uses the default goal in steps/goal.md)' "$s/SKILL.md")"
 }
 
 # N1-298: --story <Epic> expands each child into its Sub-tasks; --story <Story> is unchanged.
