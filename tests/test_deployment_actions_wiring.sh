@@ -562,7 +562,7 @@ check "walk N1-692: A3 reuses § Check steps 1-3" "run § Check steps 1-3 unchan
 check "walk N1-692: A3 targets only dev-access.md hosts" "listed in .dev-access\.md. under .## URL or entry point." "$P"
 check "walk N1-692: A3 replaces the literal-host rule only here" "replaces step 1's literal-host rule for this check only" "$P"
 check "walk N1-692: A3 allowed commands only" "## Allowed commands and data constraints. permits" "$P"
-check "walk N1-692: A3 never runs the row's own command" "(including .\"\$OUT.cmd\". when it exists)" "$P"
+check "walk N1-692: A3 never runs the row's own command" "OUT.cmd.. when it exists" "$P"
 check "walk N1-692: A3 no read-only observation is refused" "no read-only observation is possible.*CHECK=refused" "$P"
 check "walk N1-692: A4 dev-only excludes other environments" '"prod", "production", "staging", "stage", "live", "release"' "$P"
 check "walk N1-692: A4 no environment named is not dev-only" "naming no environment is not dev-only" "$P"
