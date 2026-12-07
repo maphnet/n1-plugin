@@ -22,8 +22,10 @@ Evaluate the PR state:
         source ~/.n1/preamble.sh
         echo "delivery:$(n1_delivery_action)"
         ```
-        - `delivery:runbook` → the merge deploys nothing (ssh delivery runs in Step 4 and a headless run never executes it), so do not stop: continue to 3.3 and 3.4. The rows stay unticked in the PR body; `steps/03b-ssh-deploy.md` lists them in the runbook and never runs one.
+        - `delivery:runbook` and the entry's `finishWork.deployWatch.workflowName` empty → the merge deploys nothing (ssh delivery runs in Step 4 and a headless run never executes it), so do not stop: continue to 3.3 and 3.4. The rows stay unticked in the PR body; `steps/03b-ssh-deploy.md` lists them in the runbook and never runs one.
         - `delivery:none` → § Runbook with `ID=<ID>` and an empty `SHA`. Report "Deployment actions pending for <ID>. Resume with `n1-finish <ID>` (runbook in N1 memory)." **STOP.**
+
+        - `delivery:runbook` with `finishWork.deployWatch.workflowName` set (a CI workflow deploys on merge, so unticked Before rows must not be merged past) → treat it as `delivery:none`.
 
         When every unticked row is such an `after` check, continue to 3.3 and 3.4 (Step 4 runs the checks after the watched deploy).
       - `mode:walk` with `before` rows → § Walk with `PHASE=before` (its `check` rows run without a prompt; a manual row you can perform offers Run it for me). `WALK=aborted` → "Merge blocked: before-deploy actions are not complete. Re-run `/n1:n1-finish` when ready; ticked actions are not repeated." **STOP.**

@@ -376,6 +376,16 @@ test_runbook_actions_order() {
     assert_eq "runbook-order: after-only lists the row last" "- [ ] #5 Manual: warm the cache" "$(tail -1 "$f")"
 }
 
+test_runbook_unknown_rows() {
+    export N1_HOME="$TMP/home"
+    printf '{"delivery":{"mode":"ssh","command":"true"}}\n' > "$TEST_CONFIG"
+    n1_delivery_runbook T-23 abc123 0 unknown >/dev/null
+    local f="$TMP/home/memory/T-23/runbook.md"
+    assert_eq "runbook-unknown: lists an unticked row" "1" "$(grep -c '^- \[ \] ' "$f" || true)"
+    assert_eq "runbook-unknown: pending flag set" "true" "$(n1_read_frontmatter "$TMP/home/memory/T-23/overview.md" deploy_pending)"
+    assert_eq "runbook-unknown: Deployment Actions heading present" "1" "$(grep -c '^## Deployment Actions$' "$f" || true)"
+}
+
 # --- Skill wiring ---------------------------------------------------------------
 section() { awk -v h="$2" 'index($0, h) == 1 {f=1; next} /^## /{f=0} f' "$1"; }
 
@@ -515,6 +525,8 @@ test_wiring() {
     assert_eq "02-merge: delivery read once, for the ssh exemption" "1" "$(grep -c 'n1_delivery_action' "$m2" || true)"
     assert_eq "02-merge: ssh headless continues to the merge" "yes" \
         "$(grep -F '`delivery:runbook`' "$m2" | grep -qF 'continue to 3.3 and 3.4' && echo yes || echo no)"
+    assert_eq "02-merge: exemption needs an empty deployWatch.workflowName" "yes" \
+        "$(grep -F '`delivery:runbook`' "$m2" | grep -F 'workflowName' | grep -qF 'continue to 3.3 and 3.4' && echo yes || echo no)"
     assert_eq "02-merge: non-ssh headless still writes the runbook and stops" "yes" \
         "$(grep -F '`delivery:none`' "$m2" | grep -qF 'Deployment actions pending for <ID>. Resume with `n1-finish <ID>`' && echo yes || echo no)"
     assert_eq "02-merge: attended walk before the merge unchanged" "yes" \
@@ -628,10 +640,25 @@ test_wiring_before_rows() {
         "$(grep -qF 'Step 2 found the PR `OPEN`' <<<"$bw" && echo yes || echo no)"
     assert_eq "before-rows: aborted walk blocks the deploy" "yes" \
         "$(grep -F 'WALK=aborted' <<<"$bw" | grep -qF 'Do not deploy' && grep -F 'WALK=aborted' <<<"$bw" | grep -qF '**STOP.**' && echo yes || echo no)"
-    assert_eq "before-rows: derives <n> from <SHA> on a resume" "yes" \
-        "$(grep -qF 'commits/<SHA>/pulls' <<<"$bw" && echo yes || echo no)"
-    assert_eq "runbook branch: uses the derived <n>" "yes" \
-        "$(grep -qF 'derived from `<SHA>`' <<<"$rb" && echo yes || echo no)"
+    local top
+    top=$(sed -n '/^A=\$(n1_delivery_action)/,/^```$/p' "$step")
+    assert_eq "fail-closed: entry snippet derives <n> from <SHA> and reports a failed lookup" "yes" \
+        "$(grep -qF 'commits/$SHA/pulls' <<<"$top" && grep -qF '|| echo pr-lookup:failed' <<<"$top" && echo yes || echo no)"
+    assert_eq "fail-closed: entry snippet prints the PR number" "yes" \
+        "$(grep -qF 'echo "pr:${PR:-none}"' <<<"$top" && echo yes || echo no)"
+    assert_eq "fail-closed: pr-lookup:failed runs the runbook with ROWS=unknown and stops" "yes" \
+        "$(grep -F -- '`pr-lookup:failed`' "$step" | grep -F 'Runbook branch steps 1 and 3 with `ROWS=unknown`' | grep -qF '**STOP.**' && echo yes || echo no)"
+    assert_eq "fail-closed: repo-only fetch-failed keeps the ticket open" "yes" \
+        "$(grep -F 'fetch-failed' <<<"$sk" | grep -qF 'ROWS=unknown' && echo yes || echo no)"
+    assert_eq "fail-closed: runbook branch writes ROWS=unknown on a failed parse" "yes" \
+        "$(grep -F 'fetch-failed' <<<"$rb" | grep -qF 'ROWS=unknown' && echo yes || echo no)"
+    assert_eq "fail-closed: before walk fetch-failed uses ROWS=unknown" "yes" \
+        "$(grep -F 'fetch-failed' <<<"$bw" | grep -qF 'ROWS=unknown' && echo yes || echo no)"
+    local pl el
+    pl=$(grep -n 'pr-lookup:failed. (N1-695' "$step" | cut -d: -f1)
+    el=$(grep -n '^- .delivery:execute. →' "$step" | cut -d: -f1)
+    assert_eq "fail-closed: lookup-failed rule precedes the routing lines" "yes" \
+        "$([ -n "$pl" ] && [ -n "$el" ] && [ "$pl" -lt "$el" ] && echo yes || echo no)"
     assert_eq "runbook branch: passes the parsed rows" "yes" \
         "$(grep -qF 'n1_delivery_runbook "<ID>" "<SHA>" 0 "$ROWS"' <<<"$rb" && echo yes || echo no)"
     assert_eq "multi-step: both resume calls pass the rows" "2" \
@@ -647,6 +674,7 @@ test_wiring_before_rows() {
 test_wiring
 test_wiring_multi_step
 test_wiring_before_rows
+test_runbook_unknown_rows
 test_wiring_covered
 test_action
 test_action_no_jq

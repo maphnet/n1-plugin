@@ -657,6 +657,11 @@ _n1_runbook_actions() {
     # (PR, orig phase, phase, item; references/deployment-actions.md), one "- [ ] #<PR> <item>"
     # line each, or nothing when the file is absent or holds no such row. Never runs a row.
     local phase="$1" rows="$2" res="$3" title='After deploy'
+    if [ "$rows" = unknown ]; then   # parse failed: keep one unticked row so n1_delivery_covered never reports ok
+        [ "$phase" = before ] || return 0
+        printf '## Deployment Actions\n\n`n1-finish %s` asks before each action and ticks it in the PR body.\n\n### Before deploy\n\n- [ ] The merged PR deployment actions could not be read; re-run `n1-finish %s`\n' "$res" "$res"
+        return 0
+    fi
     { [ -n "$rows" ] && [ -f "$rows" ]; } || return 0
     awk -F'\t' -v p="$phase" '$3 == p { f = 1 } END { exit !f }' "$rows" || return 0
     [ "$phase" = before ] && title='Before deploy'
@@ -676,6 +681,7 @@ n1_delivery_runbook() {
     # N1-695: [rows-tsv] is a § Parse TSV of the merged PR's unticked Deployment Actions. Its
     # before rows are listed ahead of the delivery text and its after rows after the verify
     # command, so the one file reads in deploy order; nothing is run.
+    # The literal "unknown" (the PR body or PR number could not be read) writes one unticked row instead.
     local id="$1" sha="${2:-}" first="${3:-0}" rows="${4:-}" dir ov cmd verify multi pre post
     case "$first" in ''|*[!0-9]*) first=0 ;; esac
     local res="$id"
