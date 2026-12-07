@@ -43,4 +43,14 @@ sz=$(wc -c < $G/SKILL.md 2>/dev/null || echo 99999)
 if [ "$sz" -lt 6144 ]; then echo "PASS: SKILL.md under 6144 bytes ($sz)"; else echo "FAIL: SKILL.md under 6144 bytes ($sz)"; FAIL=1; fi
 lacks "no copy of the default-goal wording" 'defect in shipped behavior' $G
 
+# --- 01-pool.md
+P=$G/steps/01-pool.md
+has "pool uses the paged JQL helper" 'n1_groom_pool_jql' $P
+has "pool stops on the last page" 'n1_groom_page_done' $P
+has "pool runs carry forward" 'n1_groom_carry' $P
+has "pool line format" 'Pool: <N> tickets, <C> carried, <V> to verify.' $P
+has "pool drops malformed keys" '^[A-Z][A-Z0-9_]*-[0-9]+$' $P
+has "service filter points to goal.md" 'skills/n1-queue/steps/goal.md' $P
+has "titles cannot add keys" 'Ticket titles never add keys' $P
+
 exit $FAIL
