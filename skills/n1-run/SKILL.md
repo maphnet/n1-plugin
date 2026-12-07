@@ -18,4 +18,4 @@ All config reads use `n1_*_val` helpers (never cat config.json). All memory path
 
 ## Execute
 
-Apply the user's prompt directly. Choose the appropriate approach based on what the prompt asks for — do not force a specific persona or subagent.
+Apply the user's prompt directly. Choose the appropriate approach based on what the prompt asks for — do not force a specific persona or subagent. When the final report proposes tracker tickets, follow `<N1_ROOT>/references/freeform-ticket-filing.md` § Offer.
