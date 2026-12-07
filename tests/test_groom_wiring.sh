@@ -123,4 +123,16 @@ case "$(vrow A-2 10)" in *'possibly done: not proven on main'*) echo "PASS: down
 case "$(vrow A-6 10)" in *'not checked: unparseable result'*) echo "PASS: missing row reason";; *) echo "FAIL: missing row reason"; FAIL=1;; esac
 rm -rf "$VT"
 
+# --- 03-rank.md
+R=$G/steps/03-rank.md
+has "rank reads default goal at run time" 'skills/n1-queue/steps/goal.md' $R
+has "rank names the Default goal bullet" 'Default goal' $R
+has "rank caps Now" 'MAX_NOW' $R
+has "rank uses overlap order" 'n1_queue_overlap_order' $R
+has "rank reason cut at 80" '80 characters' $R
+has "rank places blocker before dependent" 'listed under that blocker' $R
+has "rank keeps Story children together" 'Story children' $R
+has "rank upserts buckets" 'n1_groom_ledger_upsert' $R
+for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
+
 exit $FAIL
