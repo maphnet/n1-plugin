@@ -191,12 +191,14 @@ eq "suggest AC1: two --story commands and one list command" \
 
 # AC2: fourteen REFINE tickets -> 10 + 4 keys; a premise doubt -> --investigate
 : > "$SG/rows.tsv"; for i in $(seq 1 14); do row "R-$i" REFINE "" none yes >> "$SG/rows.tsv"; done
-row R-15 REFINE "" none no "Premise in doubt: feature may be gone" >> "$SG/rows.tsv"
+row R-15 REFINE "" none no "premise: feature may be gone" >> "$SG/rows.tsv"
+row R-16 REFINE "" none yes "premise holds, acceptance criteria missing" >> "$SG/rows.tsv"
 : > "$SG/rank.tsv"
 OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 eq "suggest AC2: refine command count" 3 "$(printf '%s\n' "$OUT" | grep -c '^/n1:n1-refine ')"
 has "suggest AC2: first chunk has 10 keys" "$OUT" "/n1:n1-refine R-1 R-2 R-3 R-4 R-5 R-6 R-7 R-8 R-9 R-10"$'\n'
-has "suggest AC2: second chunk has 4 keys" "$OUT" "/n1:n1-refine R-11 R-12 R-13 R-14"$'\n'
+has "suggest AC2: second chunk has 4 keys" "$OUT" "/n1:n1-refine R-11 R-12 R-13 R-14 R-16"$'\n'
+lacks "suggest: premise holds is not --investigate" "$OUT" "R-16 --investigate"
 has "suggest: premise doubt gets --investigate" "$OUT" "/n1:n1-refine R-15 --investigate"
 lacks "suggest: no queue command without Now tickets" "$OUT" "/n1:n1-queue"
 
