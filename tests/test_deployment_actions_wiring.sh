@@ -459,6 +459,9 @@ check "finish Step 4 headless closes on runbook:none" "runbook:none" "$F4A"
 check "finish Step 4 walks late before rows with LATE=1" "LATE=1" "$F4A"
 check "finish Step 4 labels late before rows deploy already ran" "deploy already ran" "$F4A"
 check "finish Step 4 runs no check without a watched deploy" "no check runs without a watched deploy" "$F4A"
+check "finish Step 4 skips the LATE before walk after the ssh 03b walk (N1-695)" "delivery:execute.*skip the .LATE=1. walk" "$F4A"
+check "§ Runbook: queue final PR resume hint avoids the refused queue- ID (N1-695)" "queue-\*\) RES='<final PR number>'" references/deployment-actions-rows.md
+check "§ Runbook: ssh helper writes its own action sections (N1-695)" "n1_delivery_runbook. \(SSH delivery\) writes the action sections itself" references/deployment-actions-rows.md
 check "finish Step 6 Report carries deployment action outcomes" "^Deployment actions: " skills/n1-finish/steps/06-cleanup.md
 check "tail-worker treats a check item as no question" "runs without a prompt" agents/tail-worker.md
 check "handoff: passing checks never cause tail:prompt" "passing .check. items never stop it" skills/n1-finish/steps/handoff.md
