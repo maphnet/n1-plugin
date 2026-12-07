@@ -99,4 +99,22 @@ gate CONFLICTING:DIRTY main 1 >/dev/null
 expect "gate: headless conflict records an escalation" yes "$(yn grep -qF -- '- [ci] conflict: PR #7 conflicts with base main' "$OV")"
 gate MERGEABLE:CLEAN main 1 >/dev/null
 expect "gate: headless mergeable PR adds no escalation" 1 "$(grep -c '^- \[ci\] conflict:' "$OV")"
+# N1-702 wiring: the conflict check runs before the ci:none skip and the Phase 1 wait, before every
+# no-checks/pending stop and before the green report.
+ln_of() { grep -nF -- "$1" "$M" | head -1 | cut -d: -f1; }
+before() { local a b; a=$(ln_of "$2"); b=$(ln_of "$3"); expect "$1" yes "$([ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && echo yes || echo no)"; }
+expect "n1-ci: conflict check runs the gate helper" yes "$(yn grep -qF 'n1_ci_conflict_gate "<PR#>"' "$M")"
+expect "n1-ci: conflict check sources lib/memory.sh for the headless escalation" yes "$(yn grep -qF 'source "$N1_ROOT/lib/memory.sh"' "$M")"
+before "n1-ci: conflict check precedes the ci:none skip" '### Conflict check' '**If Step 1 printed `ci:none`**'
+before "n1-ci: conflict check precedes the Phase 1 wait" '### Conflict check' '1. `sleep 15` (initial delay).'
+expect "n1-ci: conflict stop skips Step 7a and the wait" yes "$(yn grep -qF 'no Step 7a, no wait, no fix loop' "$M")"
+expect "n1-ci: UNKNOWN never stops" yes "$(yn grep -qF 'UNKNOWN never stops' "$M")"
+for k in 'Default base, nothing after 15 min' 'Non-default base, nothing after 2 min' '`pending` at budget exhaustion'; do
+    L=$(grep -F -- "$k" "$M" | head -1)
+    expect "n1-ci: '$k' runs the conflict check" yes "$(yn grep -qF 'run the **Conflict check**' <<<"$L")"
+    expect "n1-ci: '$k' prints the last mergeable state" yes "$(yn grep -qF 'Last mergeable state:' <<<"$L")"
+done
+before "n1-ci: green report re-checks the conflict first" 'never green' 'Report "All CI checks passed."'
+CW=agents/ci-worker.md
+expect "ci-worker: conflict stop reason is the ci:conflict message" yes "$(yn grep -qF '`ci:conflict`' "$CW")"
 exit $FAIL

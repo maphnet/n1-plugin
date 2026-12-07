@@ -69,7 +69,7 @@ expect "skip is not a STOP" no "$(yn grep -qF 'STOP' <<<"$SL")"
 for l in '1. `sleep 15` (initial delay).' \
          '2. The poll command — separate command.' \
          '3. No checks or `total=0` → `sleep 30`, re-poll (step 2).' \
-         '5. Non-default base, nothing after 2 min → print "No CI on story base: no checks registered on <base> within 2 minutes." and end n1-ci as no checks configured (a skipped CI step): no Step 7a, no fix loop.'; do
+         '5. Non-default base, nothing after 2 min → run the **Conflict check** (a `ci:conflict` line ends n1-ci there), else print "No CI on story base: no checks registered on <base> within 2 minutes. Last mergeable state: <state from ci:merge-state>." and end n1-ci as no checks configured (a skipped CI step): no Step 7a, no fix loop.'; do
     expect "unchanged: ${l:0:40}" yes "$(yn grep -qxF -- "$l" "$M")"
 done
 expect "unchanged: poll command" yes "$(yn grep -qF '**The poll command** (never print raw check JSON): `gh pr checks <PR#> --json name,bucket,link --jq' "$M")"
