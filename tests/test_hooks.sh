@@ -1184,6 +1184,22 @@ assert_eq "session-start: corrupt events -> no digest, valid JSON" "0" \
     "$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext | grep -c 'N1 QUEUE STATUS' || true)"
 rm -rf "$N1_HOME/queue"
 
+# --- session-start: latest groom PLAN.md summary line (N1-700) ---------------
+mkdir -p "$N1_HOME/groom/2026-01-01" "$N1_HOME/groom/2026-02-01" "$N1_HOME/groom/2026-03-01"
+printf 'summary: 2026-01-01 | groomed 1 | closes 0 | Now: none\n' > "$N1_HOME/groom/2026-01-01/PLAN.md"
+printf 'summary: 2026-02-01 | groomed 12 | closes 2 | Now: A-1, A-2\n\n# n1-groom 2026-02-01\n' > "$N1_HOME/groom/2026-02-01/PLAN.md"
+OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
+assert_eq "session-start: groom line from the latest PLAN.md" "1" \
+    "$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext | grep -c '^N1 LAST GROOM: 2026-02-01 | groomed 12 | closes 2 | Now: A-1, A-2$' || true)"
+OUT=$(echo '{"session_id":"s1","cwd":"/repo","hook_event_name":"SessionStart","source":"startup","agent_id":"sub-1"}' | CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh")
+assert_eq "session-start: no groom line when agent_id present" "0" \
+    "$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext | grep -c 'N1 LAST GROOM' || true)"
+rm -f "$N1_HOME"/groom/*/PLAN.md
+OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
+assert_eq "session-start: no groom line without PLAN.md (cancelled or headless session)" "0" \
+    "$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext | grep -c 'N1 LAST GROOM' || true)"
+rm -rf "$N1_HOME/groom"
+
 # --- session-start: local-testing enable offer (NP-222) ----------------------
 LTP="$T/ltproj"; mkdir -p "$LTP"; touch "$LTP/compose.yaml"
 # N1-321: the offer cases are independent (config is the only input), so each runs concurrently against its own

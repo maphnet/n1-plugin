@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# N1-698: deterministic helpers for the n1-groom skill. No tracker calls: the skill runs the queries and feeds rows back.
+# N1-698/N1-700: deterministic helpers for the n1-groom skill (pool, ledger, carry forward, Suggest commands, PLAN.md).
+# No tracker calls: the skill runs the queries and feeds rows back.
 # Requires lib/config.sh (n1_config_val, n1_tag_label, _n1_nopr_base). Sourced explicitly by the skill after the preamble.
 # Ledger: ${N1_HOME}/groom/ledger.tsv, columns: key updated verdict bucket gated_until files sha date applied reason.
 
@@ -150,5 +151,111 @@ n1_groom_carry() {
     done < "$pool"
     [ "${#first[@]}" -eq 0 ] || printf '%s\n' "${first[@]}"
     [ "${#rest[@]}" -eq 0 ] || printf '%s\n' "${rest[@]}"
+    return 0
+}
+
+# n1_groom_suggest <rank.tsv> <rows.tsv> <applied.md> — prints the Suggest step's follow-up commands and launches
+# nothing. Ready = rank bucket Now or Next, class none, fit yes (from the rows.tsv reason prefix), and an applied.md
+# result starting "ok" or no applied.md row. Groups, in this order (an empty group prints nothing):
+#   /n1:n1-queue <keys> --plan          ready Now tickets in rank order whose parent gets no --story command
+#   /n1:n1-queue --story <ID> --plan    per parent with >= 2 ready Now/Next children and no attended Now/Next child
+#   /n1:n1-refine <keys>                REFINE rows in rows.tsv order, at most 10 keys per command
+#   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; prefix) starts with "premise:"
+#   Run attended: /n1:n1-start <KEY>    Now tickets with class other than none or fit=no; reason on the next line
+#   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped)
+# Missing files read as empty; rows whose first field is not a ticket key are skipped. Always rc 0.
+n1_groom_suggest() {
+    local rank="${1:-}" rows="${2:-}" applied="${3:-}"
+    [ -f "$rank" ] || rank=/dev/null
+    [ -f "$rows" ] || rows=/dev/null
+    [ -f "$applied" ] || applied=/dev/null
+    awk -F'\t' -v KRE="$_N1_GROOM_KEY_RE" '
+        { sub(/\r$/, "") }
+        $1 !~ KRE { next }
+        phase == 1 {
+            r = $10; c = "none"; f = "yes"
+            if (match(r, /class=[a-z-]+/)) c = substr(r, RSTART + 6, RLENGTH - 6)
+            if (match(r, /fit=[a-z]+/)) f = substr(r, RSTART + 4, RLENGTH - 4)
+            cls[$1] = c; fit[$1] = f
+            if ($3 == "REFINE" && !($1 in isref)) {
+                isref[$1] = 1
+                while (match(r, /^[a-z_]+=[^;]*; ?/)) r = substr(r, RLENGTH + 1)
+                if (tolower(r) ~ /^premise:/) inv[++ni] = $1; else ref[++nr] = $1
+            }
+            next
+        }
+        phase == 2 { res[$1] = $3; next }
+        phase == 3 {
+            if (($2 != "Now" && $2 != "Next") || ($1 in seen)) next
+            seen[$1] = 1; k = $1; p = ($5 ~ KRE) ? $5 : ""
+            if ((k in res) && res[k] !~ /^ok/) { un = un " " k; if (p != "") bad[p] = 1; next }
+            c = (k in cls) ? cls[k] : "none"; f = (k in fit) ? fit[k] : "yes"
+            if (c != "none" || f == "no") {
+                if (p != "") bad[p] = 1
+                if ($2 == "Now") { ak[++na] = k; ar[na] = (c != "none") ? "class=" c : "not fit for unattended run" }
+                next
+            }
+            if (p != "") { if (!(p in cnt)) po[++np] = p; cnt[p]++ }
+            if ($2 == "Now") { nk[++nn] = k; npar[nn] = p }
+        }
+        END {
+            for (i = 1; i <= np; i++) if (cnt[po[i]] >= 2 && !(po[i] in bad)) story[po[i]] = 1
+            l = ""; for (i = 1; i <= nn; i++) if (!(npar[i] in story)) l = l " " nk[i]
+            if (l != "") print "/n1:n1-queue" l " --plan"
+            for (i = 1; i <= np; i++) if (po[i] in story) {
+                print "/n1:n1-queue --story " po[i] " --plan"; print "  (runs every open Sub-task of " po[i] ")"
+            }
+            for (i = 1; i <= nr; i += 10) {
+                l = ""; for (j = i; j < i + 10 && j <= nr; j++) l = l " " ref[j]; print "/n1:n1-refine" l
+            }
+            for (i = 1; i <= ni; i++) print "/n1:n1-refine " inv[i] " --investigate"
+            if (na) { print "Run attended:"; for (i = 1; i <= na; i++) { print "/n1:n1-start " ak[i]; print "  (" ar[i] ")" } }
+            if (un != "") print "Not applied (fix and re-run n1-groom):" un
+        }
+    ' phase=1 "$rows" phase=2 "$applied" phase=3 "$rank"
+    return 0
+}
+
+# n1_groom_plan <run_dir> <head_sha> — writes <run_dir>/PLAN.md from rows.tsv, rank.tsv, table.md, applied.md and
+# suggest.txt (missing files read as empty). Line 1 is the summary the session-start hook prints:
+# "summary: <date> | groomed <N> | closes <N> | Now: <K1, K2>" (Now: none when empty; date = run_dir basename).
+# rc 2 when run_dir is missing or the write fails.
+n1_groom_plan() {
+    local d="${1:-}" head date groomed closes now tmp
+    [ -d "$d" ] || return 2
+    head=$(printf '%s' "${2:-}" | tr -d '\000-\037')
+    date=$(basename "$d")
+    groomed=$(awk -F'\t' -v re="$_N1_GROOM_KEY_RE" '$1 ~ re { n++ } END { print n + 0 }' "$d/rows.tsv" 2>/dev/null)
+    closes=$(awk -F'\t' '$2 ~ /^Close/ && $3 ~ /^ok/ { n++ } END { print n + 0 }' "$d/applied.md" 2>/dev/null)
+    now=$(awk -F'\t' -v re="$_N1_GROOM_KEY_RE" '$1 ~ re && $2 == "Now" { printf "%s%s", (n++ ? ", " : ""), $1 }' "$d/rank.tsv" 2>/dev/null)
+    tmp=$(mktemp "$d/.plan.XXXXXX") || return 2
+    {
+        printf 'summary: %s | groomed %s | closes %s | Now: %s\n\n' "$date" "${groomed:-0}" "${closes:-0}" "${now:-none}"
+        printf '# n1-groom %s\n\n## Verdicts\n\n' "$date"
+        awk -F'\t' -v re="$_N1_GROOM_KEY_RE" '$1 ~ re && $3 != "" { if (!($3 in c)) o[++n] = $3; c[$3]++ }
+            END { for (i = 1; i <= n; i++) printf "- %s: %d\n", o[i], c[o[i]] }' "$d/rows.tsv" 2>/dev/null
+        printf '\n## Approved table\n\n'
+        cat "$d/table.md" 2>/dev/null
+        printf '\n## Applied log\n\n%s/applied.md: ok %s, failed %s, skipped %s\n' "$d" \
+            "$(cut -f3 "$d/applied.md" 2>/dev/null | grep -c '^ok')" \
+            "$(cut -f3 "$d/applied.md" 2>/dev/null | grep -c '^failed')" \
+            "$(cut -f3 "$d/applied.md" 2>/dev/null | grep -c '^skipped')"
+        printf '\n## Commands\n\n```text\n'
+        if [ -s "$d/suggest.txt" ]; then cat "$d/suggest.txt"; else echo "No follow-up commands."; fi
+        printf '```\n\n## Default branch\n\n%s\n' "${head:-unknown}"
+    } > "$tmp" && mv "$tmp" "$d/PLAN.md" || { rm -f "$tmp"; return 2; }
+}
+
+# n1_groom_plan_line [n1_home] — the text after "summary: " in the latest <n1_home>/groom/<YYYY-MM-DD>/PLAN.md
+# (default n1_home: $N1_HOME), control characters stripped, cut at 300 characters; prints nothing when there is
+# none. Always rc 0.
+n1_groom_plan_line() {
+    local home="${1:-${N1_HOME:-}}" f latest="" line
+    [ -n "$home" ] || return 0
+    for f in "$home"/groom/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/PLAN.md; do [ -f "$f" ] && latest=$f; done
+    [ -n "$latest" ] || return 0
+    line=$(grep -m1 '^summary: ' "$latest" 2>/dev/null | tr -d '\000-\037\177')
+    line=${line#summary: }
+    [ -z "$line" ] || printf '%s\n' "${line:0:300}"
     return 0
 }

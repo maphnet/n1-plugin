@@ -482,6 +482,17 @@ Mention this to the user when relevant (details: /n1:n1-queue --status). Do not 
     fi
 fi
 
+# --- Last groom session (fail-open; one line of the latest groom/<date>/PLAN.md — no network, no LLM) ---
+if [ -z "$AGENT_ID" ] && [ -n "$n1_root" ] && [ -d "${n1_root}/groom" ]; then
+    groom_line=$( source "${SCRIPT_DIR}/../lib/groom.sh" && n1_groom_plan_line "$n1_root" ) 2>/dev/null || groom_line=""
+    if [ -n "$groom_line" ]; then
+        context="${context}
+
+${scope_note}N1 LAST GROOM: ${groom_line}
+Mention this to the user when relevant (details: groom/<date>/PLAN.md under N1_HOME). Do not act without being asked."
+    fi
+fi
+
 escaped_context=$(escape_json_val "$context")
 
 cat <<EOF

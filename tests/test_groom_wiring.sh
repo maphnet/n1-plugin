@@ -237,4 +237,41 @@ eq "bucket fence sets bucket from rank.tsv" Now "$(cat "$BT/b" 2>/dev/null)"
 eq "bucket fence keeps rows.tsv on empty rank.tsv" 1 "$(grep -c . "$BT/home/groom/2026-01-02/rows.tsv" 2>/dev/null)"
 rm -rf "$BT"
 
+# --- 06-suggest.md (N1-700)
+S6=$G/steps/06-suggest.md
+has "step list points to 06-suggest" '<N1_ROOT>/skills/n1-groom/steps/06-suggest.md' $G/SKILL.md
+before "apply step listed before suggest step" 'steps/05-apply.md' 'steps/06-suggest.md' $G/SKILL.md
+has "apply hands off to Suggest" 'Go to Step 6' $Y
+lacks "approve never reaches Suggest (Cancel, headless, nothing to change)" 'Step 6' $A
+has "rank writes the parent column" 'key<TAB>bucket<TAB>reason<TAB>after<TAB>parent' $R
+has "suggest form: list queue" '/n1:n1-queue <keys> --plan' $S6
+has "suggest form: story queue" '/n1:n1-queue --story <ID> --plan' $S6
+has "suggest form: refine" '/n1:n1-refine <keys>' $S6
+has "suggest form: investigate" '/n1:n1-refine <KEY> --investigate' $S6
+has "suggest form: attended start" '/n1:n1-start <KEY>' $S6
+has "suggest refine limit of 10 keys" 'at most 10 keys per command' $S6
+has "suggest uses the helper" 'n1_groom_suggest' $S6
+has "suggest writes PLAN.md" 'n1_groom_plan ' $S6
+has "suggest starts nothing" 'starts nothing' $S6
+lacks "suggest invokes no skill" 'invoke skill' $S6
+lacks "suggest dispatches no persona" 'dispatch persona' $S6
+
+# behavior: the suggest fence prints the commands and writes PLAN.md
+ST=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$ST/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    printf 'A-1\tu\tTODO\tNow\t\t\tabcdef1\t%s\t0\tclass=none; fit=yes; size=S; conf=high; ev=-; r\n' "$DT" > "$D/rows.tsv"
+    printf 'A-1\tNow\tr\t\t\n' > "$D/rank.tsv"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$S6" 'groom:suggest' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g" -e 's|<HEAD>|abcdef1|g'
+    } > "$ST/f.sh"
+    bash "$ST/f.sh" > "$ST/out" 2>&1
+) || echo "suggest fence run failed: $(cat "$ST/out" 2>/dev/null)"
+has "suggest fence prints the list command" '/n1:n1-queue A-1 --plan' "$ST/out"
+has "suggest fence reports PLAN.md" 'plan=' "$ST/out"
+has "suggest fence writes the PLAN.md summary" 'summary: 2026-01-02 | groomed 1 | closes 0 | Now: A-1' "$ST/home/groom/2026-01-02/PLAN.md"
+rm -rf "$ST"
+
 exit $FAIL
