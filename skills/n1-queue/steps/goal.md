@@ -5,12 +5,12 @@ Turns a goal text into a ticket list that the user approves. input.md item 3b ca
 ## Pool
 
 Search via `mcp__<TRACKER_MCP>__<SEARCH_OP>` for open tickets of the project's service (N1-672: To Do and Backlog, newest first). Put no goal words in the query. The search size is 3 x `n1_queue_val maxTickets`, at most 50:
-- **Jira:** without a service, JQL `project = <PROJECT_KEY> AND statusCategory = "To Do" ORDER BY created DESC`; with a service, JQL `project = <PROJECT_KEY> AND statusCategory = "To Do" AND (labels = "<SERVICE_LABEL>" OR summary ~ "\"<SERVICE_JQL>\"") ORDER BY created DESC`. Request the `labels` field. maxResults is the search size. Include `cloudId` when set.
+- **Jira:** without a service, JQL `project = <PROJECT_KEY> AND statusCategory = "To Do" ORDER BY created DESC`; with a service, JQL `project = <PROJECT_KEY> AND statusCategory = "To Do" AND (labels = "<SERVICE_LABEL>" OR summary ~ "\"<SERVICE_JQL>\"") ORDER BY created DESC`. maxResults is the search size. Include `cloudId` when set. Search results carry no labels, so with a service run a second search: the same JQL with `labels = "<SERVICE_LABEL>"` in place of the OR clause, same maxResults and `cloudId`. Its keys form LABEL_KEYS. Handle an error in either search as in SKILL.md § Error Recovery.
 - **YouTrack:** query `project: {PREFIX} State: {<TODO_STATUS>} sort by: created asc`, max results the search size. The query is unchanged, so this pool stays oldest first. The query cannot filter by service, so with a service the filter below runs per page: while fewer than `n1_queue_val maxTickets` results are kept and the last page was full, and only if the search operation accepts an offset or page parameter, request further pages, at most 5 pages, skipping keys already seen. If it accepts neither, use the first page only. Stop at the first page that is not full or when the kept count is reached.
 
 On a search error or an unparseable result, follow SKILL.md § Error Recovery. Drop every result whose key does not match `^[A-Z][A-Z0-9_]*-[0-9]+$` (SEC-L4).
 
-**Service filter.** Only with a service: keep a result only if its title starts with `<SERVICE_NAME> |` (case-insensitive, any whitespace around `|`) or, on Jira, its returned labels contain `<SERVICE_LABEL>`. `summary ~` matches loosely, so this check is required. Without a service, keep every result.
+**Service filter.** Only with a service: keep a result only if its title starts with `<SERVICE_NAME> |` (case-insensitive, any whitespace around `|`) or, on Jira, it carries `<SERVICE_LABEL>`: its key is in LABEL_KEYS (search result) or its labels contain it (read result, tag mode). `summary ~` matches loosely, so this check is required. Without a service, keep every result.
 
 Keep the first `n1_queue_val maxTickets` results in search order. This is the pool. If it is empty, print "No matching tickets in the pool." **STOP.**
 
