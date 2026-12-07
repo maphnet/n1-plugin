@@ -7,19 +7,32 @@ expect() { if [ "$3" = "$2" ]; then echo "PASS: $1"; else echo "FAIL: $1 (want $
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir "$T/bin"
-# Fake gh: rejects fields outside the real list like gh 2.97; otherwise applies --jq to $GH_CHECKS.
+# Fake gh: rejects fields outside the real list like gh 2.97; otherwise applies --jq to fixture JSON.
+# pr checks -> $GH_CHECKS. pr view -> GH_MERGE: space-separated <mergeable>:<mergeStateStatus> per call
+# (the last entry repeats; ERR = gh failure), base from GH_BASE, call count in $GH_COUNT.
 cat > "$T/bin/gh" <<'EOG'
 #!/usr/bin/env bash
-[ "$1 $2" = "pr checks" ] || exit 1
+sub="$1 $2"; fields=""; q="."
 while [ $# -gt 0 ]; do
     case "$1" in --json) fields="$2" ;; --jq) q="$2" ;; esac
     shift
 done
+case "$sub" in
+  "pr checks") ok="bucket completedAt description event link name startedAt state workflow" ;;
+  "pr view") ok="mergeable mergeStateStatus baseRefName" ;;
+  *) exit 1 ;;
+esac
 for f in ${fields//,/ }; do
-    case "$f" in bucket|completedAt|description|event|link|name|startedAt|state|workflow) ;;
-        *) echo "Unknown JSON field: \"$f\"" >&2; exit 1 ;; esac
+    case " $ok " in *" $f "*) ;; *) echo "Unknown JSON field: \"$f\"" >&2; exit 1 ;; esac
 done
-jq -r "$q" <<<"$GH_CHECKS"
+if [ "$sub" = "pr checks" ]; then jq -r "$q" <<<"$GH_CHECKS"; exit; fi
+n=$(cat "${GH_COUNT:-/dev/null}" 2>/dev/null); n=${n:-0}
+[ -n "${GH_COUNT:-}" ] && echo $((n + 1)) > "$GH_COUNT"
+read -ra seq <<<"${GH_MERGE:-MERGEABLE:CLEAN}"
+[ "$n" -ge "${#seq[@]}" ] && n=$((${#seq[@]} - 1))
+[ "${seq[$n]}" = ERR ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+jq -nc --arg m "${seq[$n]%%:*}" --arg s "${seq[$n]#*:}" --arg b "${GH_BASE:-main}" \
+    '{mergeable:$m,mergeStateStatus:$s,baseRefName:$b}' | jq -r "$q"
 EOG
 chmod +x "$T/bin/gh"
 
@@ -49,4 +62,41 @@ expect "n1-ci non-default base: 2-minute window line" yes "$([ -n "$L" ] && echo
 expect "n1-ci non-default base: no CI on story base" yes "$(grep -qF 'No CI on story base' <<< "$L" && echo yes || echo no)"
 expect "n1-ci non-default base: not a STOP" no "$(grep -qF 'STOP' <<< "$L" && echo yes || echo no)"
 expect "n1-ci non-default base: ends as no checks configured" yes "$(grep -qF 'no checks configured' <<< "$L" && echo yes || echo no)"
+
+# N1-702: mergeable-state probe and conflict gate.
+yn() { if "$@"; then echo yes; else echo no; fi; }
+TAB=$'\t'
+ms() { rm -f "$T/count"; GH_MERGE="$1" GH_BASE="${2:-main}" GH_COUNT="$T/count" N1_MERGE_STATE_SLEEP=0 \
+    PATH="$T/bin:$PATH" bash -c 'source lib/poll.sh; n1_pr_merge_state "${PRN:-7}"'; }
+expect "merge state: mergeable PR (unchanged behaviour)" "mergeable${TAB}MERGEABLE/CLEAN${TAB}main" "$(ms MERGEABLE:CLEAN)"
+expect "merge state: mergeable PR reads once" 1 "$(cat "$T/count")"
+expect "merge state: conflicting on default base" "conflicting${TAB}CONFLICTING/DIRTY${TAB}main" "$(ms CONFLICTING:DIRTY)"
+expect "merge state: conflicting on non-default base" "conflicting${TAB}CONFLICTING/DIRTY${TAB}story/N1-1" "$(ms CONFLICTING:DIRTY story/N1-1)"
+expect "merge state: DIRTY alone is a conflict" "conflicting${TAB}UNKNOWN/DIRTY${TAB}main" "$(ms UNKNOWN:DIRTY)"
+expect "merge state: UNKNOWN then MERGEABLE" "mergeable${TAB}MERGEABLE/BLOCKED${TAB}main" "$(ms 'UNKNOWN:UNKNOWN UNKNOWN:UNKNOWN MERGEABLE:BLOCKED')"
+expect "merge state: UNKNOWN then MERGEABLE reads three times" 3 "$(cat "$T/count")"
+expect "merge state: UNKNOWN throughout -> unknown, never conflicting" "unknown${TAB}UNKNOWN/UNKNOWN${TAB}main" "$(ms UNKNOWN:UNKNOWN)"
+expect "merge state: UNKNOWN retries are bounded (1 + 4)" 5 "$(cat "$T/count")"
+expect "merge state: gh error -> unknown" "unknown${TAB}UNKNOWN/UNKNOWN${TAB}" "$(ms ERR)"
+expect "merge state: BEHIND is not a conflict" "mergeable${TAB}MERGEABLE/BEHIND${TAB}main" "$(ms MERGEABLE:BEHIND)"
+expect "merge state: bad PR -> unknown" "unknown${TAB}UNKNOWN/UNKNOWN${TAB}" "$(PRN='1;x' ms CONFLICTING:DIRTY)"
+expect "merge state: bad PR makes no gh call" no "$(yn test -s "$T/count")"
+
+mkdir -p "$T/n1/memory/T-1"; OV="$T/n1/memory/T-1/overview.md"
+printf -- '---\nstep: ci\n---\n# T-1\n' > "$OV"
+gate() { rm -f "$T/count"; GH_MERGE="$1" GH_BASE="${2:-main}" GH_COUNT="$T/count" N1_MERGE_STATE_SLEEP=0 \
+    N1_HOME="$T/n1" N1_HEADLESS="${3:-}" PATH="$T/bin:$PATH" \
+    bash -c 'source lib/memory.sh; source lib/poll.sh; n1_ci_conflict_gate 7 T-1'; }
+expect "gate: mergeable PR -> merge-state line" "ci:merge-state MERGEABLE/CLEAN" "$(gate MERGEABLE:CLEAN)"
+expect "gate: UNKNOWN -> merge-state line, no stop" "ci:merge-state UNKNOWN/UNKNOWN" "$(gate UNKNOWN:UNKNOWN)"
+G=$(gate CONFLICTING:DIRTY)
+expect "gate: conflict on default base names the base" yes "$(yn grep -qF 'ci:conflict PR #7 conflicts with base main (CONFLICTING/DIRTY).' <<<"$G")"
+expect "gate: conflict message tells how to recover" yes "$(yn grep -qF 'Rebase or merge main, push, then re-run n1-ci.' <<<"$G")"
+expect "gate: interactive conflict records no escalation" no "$(yn grep -qF '## Escalations' "$OV")"
+G=$(gate CONFLICTING:DIRTY story/N1-1)
+expect "gate: conflict on non-default base names the base" yes "$(yn grep -qF 'ci:conflict PR #7 conflicts with base story/N1-1' <<<"$G")"
+gate CONFLICTING:DIRTY main 1 >/dev/null
+expect "gate: headless conflict records an escalation" yes "$(yn grep -qF -- '- [ci] conflict: PR #7 conflicts with base main' "$OV")"
+gate MERGEABLE:CLEAN main 1 >/dev/null
+expect "gate: headless mergeable PR adds no escalation" 1 "$(grep -c '^- \[ci\] conflict:' "$OV")"
 exit $FAIL
