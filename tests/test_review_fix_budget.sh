@@ -220,6 +220,42 @@ ov 1; : > "$M/fingerprints.jsonl"; row CR-2 resolved 1
 eq "C8 a contract miss of another cycle does not deny this gate" "allow" "$(gate)"
 eq "C9 an unreadable review.md fails closed" "missing: review.md" "$(n1_fix_verify_result "$T/none" 1)"
 
+# ---- N1-703: same-class finding with two locations keeps one identity ----
+L="$T/loc"; mkdir -p "$L"
+loc_review() { # <file> [locations] ; writes a review.md with report body + single-location Index for CR-1
+    cat > "$1" <<EOF
+### Verdict: FAIL
+## Code Review Findings
+
+### High
+- **[CR-1]** Unquoted path variable in rm calls
+  - File: lib/a.sh:10
+  - Locations: ${2:-lib/a.sh:10, lib/b.sh:22}
+  - Trigger: N1_HOME under a home directory with a space reaches both calls
+  - Issue: word splitting deletes the wrong path
+  - Impact: data loss outside the memory dir
+  - Fix: quote each expansion
+
+Index:
+- [CR-1] High lib/a.sh:10 — Unquoted path variable in rm calls
+EOF
+}
+loc_review "$L/review-prev.md"; loc_review "$L/review.md" "lib/a.sh:10"   # cycle 2: lib/b.sh fixed, primary and title unchanged
+eq "L1 body lines (File/Locations/Trigger) never parse as Index lines: one blocking row" "1" "$(n1_review_blocking_ids "$L/review.md" | wc -l | tr -d ' ')"
+eq "L2 blocking row carries the primary file and the class title" "CR-1|High|lib/a.sh|Unquoted path variable in rm calls" "$(n1_review_blocking_ids "$L/review.md" | tr '\t' '|')"
+fp_of() { n1_review_blocking_ids "$1" | { IFS=$'\t' read -r _ _ f t; n1_fingerprint_finding "$f" "$t"; }; }
+cmp -s "$L/review-prev.md" "$L/review.md" && { echo "FAIL L3 fixture bodies are identical"; FAIL=$((FAIL+1)); }
+eq "L3 same fingerprint across cycles while a secondary location is fixed" "$(fp_of "$L/review-prev.md")" "$(fp_of "$L/review.md")"
+: > "$L/fingerprints.jsonl"; rm -f "$L/review-status.md"
+eq "L4 no status line: same ID + same primary file -> carried" "resolved=0 carried=1 new=0 unlabeled=1" "$(n1_fix_states "$L" 1)"
+: > "$L/fingerprints.jsonl"; printf '%s\n' '- [CR-1] OPEN' > "$L/review-status.md"
+eq "L5 OPEN status line: carried with age 1" "resolved=0 carried=1 new=0 unlabeled=0" "$(n1_fix_states "$L" 1)"
+eq "L5b row is CR-1 carried age 1" "1" "$(grep -c '"id":"CR-1".*"status":"carried","cycle":1,"age":1' "$L/fingerprints.jsonl")"
+printf '### Verdict: PASS\n' > "$L/review.md"; : > "$L/fingerprints.jsonl"; printf '%s\n' '- [CR-1] FIXED' > "$L/review-status.md"
+eq "L6 every location fixed: FIXED -> resolved" "resolved=1 carried=0 new=0 unlabeled=0" "$(n1_fix_states "$L" 1)"
+loc_review "$L/review.md"
+printf '## Fix Cycle 1\n- [CR-1] fixed: quoted lib/a.sh:10 and lib/b.sh:22\n' > "$L/implementation.md"
+eq "L7 one contract line accounts for a multi-location finding" "ok" "$(n1_fix_verify_result "$L" 1)"
 # ---- developer agent contract text (D5) ----
 DV=agents/developer.md
 eq "D1 developer Output Format shows contract lines" "3" "$(grep -cE '^- \[(CR-1|SEC-2|CR-4)\] (fixed|disputed|needs-decision): <' "$DV")"
