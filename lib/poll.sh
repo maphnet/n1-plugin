@@ -285,3 +285,49 @@ n1_blocker_watch() {
     fi
     printf 'TIMEOUT %s comment:%s %s\n' "$id" "$c" "$line"
 }
+n1_ticket_status_watch() {
+    # N1-693: read-only status watch for n1-run. Usage: n1_ticket_status_watch <KEY>... (argv only).
+    # Silent until exit, then ONE stdout line, rc 0:
+    #   RESOLVED <KEYS>
+    #   TIMEOUT resolved: <KEYS|none>; open: <KEYS>
+    # Invalid or no key: "ERROR bad-key", rc 2, before any sleep. Seams: N1_BW_INTERVAL, N1_BW_MAX_CHECKS.
+    # Writes only its token file: no escalation, no overview.md, no tracker write. Read failure = open.
+    local k mode url dep i sid all res tf tok="$$.$RANDOM.$SECONDS" iv="${N1_BW_INTERVAL:-1800}" dl rem
+    local -a keys open still resolved
+    [ $# -ge 1 ] || { echo "ERROR bad-key"; return 2; }
+    for k in "$@"; do [[ "$k" =~ $N1_BW_KEY_RE ]] || { echo "ERROR bad-key"; return 2; }; done
+    keys=("$@"); open=("$@")
+    read -r mode url <<<"$(n1_blocker_watch_mode 2>/dev/null)"
+    dep=$(n1_config_val '.tracker.statuses.deployed' 2>/dev/null)
+    # One watch per session: the newest launch owns the token file; an older watch exits silently.
+    # No safe session id: key the token by the sorted key list instead of sharing one empty-id file.
+    sid="${N1_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+    if [[ "$sid" =~ ^[A-Za-z0-9_-]+$ ]]; then
+        tf="$N1_HOME/scratch/status-watch-$sid.token"
+    else
+        all=$(printf '%s\n' "${keys[@]}" | sort -u | paste -sd_ -)
+        tf="$N1_HOME/scratch/status-watch-keys-$all.token"
+    fi
+    dl=$((SECONDS + iv * ${N1_BW_MAX_CHECKS:-6}))   # overall deadline: sleeps and lookups share it
+    mkdir -p "${tf%/*}" 2>/dev/null; printf '%s\n' "$tok" > "$tf" 2>/dev/null
+    for ((i = 0; i < ${N1_BW_MAX_CHECKS:-6}; i++)); do
+        rem=$((dl - SECONDS)); [ "$iv" -gt 0 ] && [ "$rem" -gt "$iv" ] && rem=$iv
+        [ "$iv" -eq 0 ] && rem=0
+        [ "$rem" -gt 0 ] && sleep "$rem" 2>/dev/null
+        [ "$(cat "$tf" 2>/dev/null)" = "$tok" ] || return 0
+        still=()
+        for k in "${open[@]}"; do _n1_bw_resolved "$k" "$mode" "$url" "$dep" 2>/dev/null || still+=("$k"); done
+        open=("${still[@]}")
+        [ "$(cat "$tf" 2>/dev/null)" = "$tok" ] || return 0
+        if [ ${#open[@]} -eq 0 ]; then
+            all=$(printf '%s, ' "${keys[@]}"); printf 'RESOLVED %s\n' "${all%, }"
+            return 0
+        fi
+        [ "$iv" -gt 0 ] && [ "$SECONDS" -ge "$dl" ] && break
+    done
+    resolved=()
+    for k in "${keys[@]}"; do [[ " ${open[*]} " == *" $k "* ]] || resolved+=("$k"); done
+    res=$(printf '%s, ' "${resolved[@]}"); res=${res%, }; [ -n "$res" ] || res=none
+    all=$(printf '%s, ' "${open[@]}")
+    printf 'TIMEOUT resolved: %s; open: %s\n' "$res" "${all%, }"
+}

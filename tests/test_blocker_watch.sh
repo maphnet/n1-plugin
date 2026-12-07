@@ -147,6 +147,75 @@ eq "superseded watcher: no output, rc 0" "|0" "$(out)|$(cat "$T/rc")"
 reset; cfg youtrack; run T-1 A-1
 eq "latest watcher keeps running to timeout" "TIMEOUT" "$(out | cut -d' ' -f1)"
 
+# --- N1-693: n1_ticket_status_watch — read-only, no owning ticket, one watch per session ---
+runs() { : > "$OUT_FILE"; n1_ticket_status_watch "$@" > "$OUT_FILE" 2> "$T/err"; echo $? > "$T/rc"; }
+STF="$N1_HOME/scratch/status-watch-s1.token"
+
+# Defaults: 6 x sleep 1800, silent until exit, one line, nothing on stderr
+reset; rm -rf "$N1_HOME/scratch"; cfg youtrack; unset N1_BW_INTERVAL N1_BW_MAX_CHECKS
+runs A-1
+eq "status watch defaults: six sleeps of 1800" "1800 1800 1800 1800 1800 1800" "$(tr '\n' ' ' < "$SLEEP_LOG" | sed 's/ $//')"
+eq "status watch defaults: no output before exit" "no" "$([ -f "$SLEEP_LOG.early" ] && echo yes || echo no)"
+eq "status watch defaults: exactly one stdout line" "1" "$(wc -l < "$OUT_FILE" | tr -d ' ')"
+eq "status watch defaults: stderr empty" "" "$(cat "$T/err")"
+eq "status watch defaults: rc 0" "0" "$(cat "$T/rc")"
+eq "status watch defaults: timeout line" "TIMEOUT resolved: none; open: A-1" "$(out)"
+
+# All resolved on the first check
+reset; cfg youtrack; pr A-1 "[A-1] x" MERGED; pr A-2 "[A-2] y" MERGED; runs A-1 A-2
+eq "status watch: all resolved" "RESOLVED A-1, A-2" "$(out)"
+eq "status watch: resolved on the first check" "1" "$(wc -l < "$SLEEP_LOG" | tr -d ' ')"
+
+# One key never resolves: TIMEOUT after N1_BW_MAX_CHECKS checks, lists resolved and open keys
+reset; cfg youtrack; pr A-1 "[A-1] x" MERGED; runs A-1 A-2
+eq "status watch: partial timeout line" "TIMEOUT resolved: A-1; open: A-2" "$(out)"
+eq "status watch: N1_BW_MAX_CHECKS sleeps" "2" "$(wc -l < "$SLEEP_LOG" | tr -d ' ')"
+
+# Same resolution rules as the blocker watch: Done category, deployed status; read failure stays open
+reset; cfg jira; iss A-1 Closed; srch A-1 1; runs A-1
+eq "status watch: done category resolves" "RESOLVED A-1" "$(out)"
+reset; cfg jira QA; iss A-1 qa; runs A-1
+eq "status watch: deployed status resolves" "RESOLVED A-1" "$(out)"
+reset; cfg jira; runs A-1
+eq "status watch: read failure counts as open" "TIMEOUT resolved: none; open: A-1" "$(out)"
+
+# Read-only: only the token file is written; no tracker write call; overview.md untouched
+reset; rm -rf "$N1_HOME/scratch"; cfg jira; iss A-1 "To Do"
+ov_before=$(cat "$OV"); files_before=$(find "$N1_HOME" -type f | sort)
+runs A-1
+files_after=$(find "$N1_HOME" -type f | sort)
+eq "status watch: only new file is the token" "$STF" "$(comm -13 <(printf '%s\n' "$files_before") <(printf '%s\n' "$files_after"))"
+eq "status watch: overview.md unchanged" "$ov_before" "$(cat "$OV")"
+eq "status watch: no addComment call" "0" "$(grep -c '^jcm_addComment|' "$T/calls")"
+eq "status watch: only read tools called" "jcm_getIssue jcm_searchIssues" "$(cut -d'|' -f1 "$T/calls" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+
+# Validation: bad key or no key -> rc 2 before any sleep or gh call
+for bad in 'a;rm' 'X-1;x' '$(id)'; do
+    reset; cfg youtrack; runs A-1 "$bad"
+    eq "status watch bad key [$bad]: rc 2" "2" "$(cat "$T/rc")"
+    eq "status watch bad key [$bad]: ERROR line" "ERROR bad-key" "$(out)"
+    eq "status watch bad key [$bad]: no gh call, no sleep" "0 0" "$(wc -l < "$GH_LOG" | tr -d ' ') $(wc -l < "$SLEEP_LOG" | tr -d ' ')"
+done
+reset; cfg youtrack; runs
+eq "status watch no keys: rc 2" "2" "$(cat "$T/rc")"
+eq "status watch no keys: ERROR line" "ERROR bad-key" "$(out)"
+
+# One watch per session: a newer launch takes the token, the older watch exits silently
+reset; cfg youtrack
+( _n1_bw_resolved() { echo newer > "$STF"; return 1; }; runs A-1 )
+eq "status watch superseded: no output, rc 0" "|0" "$(out)|$(cat "$T/rc")"
+reset; cfg youtrack; runs A-1
+eq "status watch: latest watch runs to timeout" "TIMEOUT" "$(out | cut -d' ' -f1)"
+
+# Empty or unsafe session id: per-key-list token, watch still runs
+for sid in '' '../x'; do
+    reset; rm -rf "$N1_HOME/scratch"; cfg youtrack
+    ( export N1_SESSION_ID="$sid" CLAUDE_CODE_SESSION_ID=""; runs A-2 A-1 )
+    eq "status watch sid [$sid]: key-list token" "yes" "$([ -f "$N1_HOME/scratch/status-watch-keys-A-1_A-2.token" ] && echo yes || echo no)"
+    eq "status watch sid [$sid]: no session token" "no" "$([ -f "$N1_HOME/scratch/status-watch-.token" ] && echo yes || echo no)"
+    eq "status watch sid [$sid]: still runs" "TIMEOUT resolved: none; open: A-2, A-1" "$(out)"
+done
+
 # Mode
 cfg youtrack; eq "mode: non-Jira -> pr-only" "pr-only" "$(n1_blocker_watch_mode)"
 cfg jira; eq "mode: Jira + loopback HTTP server -> http" "http http://127.0.0.1:9/mcp" "$(n1_blocker_watch_mode)"
