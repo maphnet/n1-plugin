@@ -195,4 +195,27 @@ eq "comment-failed row counts as applied" 1 "$(frow B-3 9)"
 eq "row without read-back keeps pool updated" u0 "$(frow B-3 2)"
 rm -rf "$FT"
 
+# behavior: the bucket-merge fence keeps rows.tsv with an empty rank.tsv and sets buckets otherwise
+R=skills/n1-groom/steps/03-rank.md
+BT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$BT/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    printf 'B-1\tu0\tTODO\t\t\t\tabcdef1\t%s\t0\tclass=none; r1\n' "$DT" > "$D/rows.tsv"
+    cp "$D/rows.tsv" "$BT/orig.tsv"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$R" 'rows.new' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
+    } > "$BT/f.sh"
+    : > "$D/rank.tsv"
+    bash "$BT/f.sh" > "$BT/out" 2>&1 || true
+    cmp -s "$D/rows.tsv" "$BT/orig.tsv" || { echo "rows.tsv changed with empty rank.tsv"; exit 1; }
+    printf 'B-1\tNow\tr\t\n' > "$D/rank.tsv"
+    bash "$BT/f.sh" > "$BT/out" 2>&1 || true
+    awk -F'\t' '$1=="B-1"{print $4}' "$D/rows.tsv" > "$BT/b"
+) || echo "bucket fence run failed: $(cat "$BT/out" 2>/dev/null)"
+eq "bucket fence sets bucket from rank.tsv" Now "$(cat "$BT/b" 2>/dev/null)"
+eq "bucket fence keeps rows.tsv on empty rank.tsv" 1 "$(grep -c . "$BT/home/groom/2026-01-02/rows.tsv" 2>/dev/null)"
+rm -rf "$BT"
+
 exit $FAIL
