@@ -152,6 +152,7 @@ The compact return must include `Exit code: N` (or `Exit code: N/A — no runner
 
 - Follow existing test conventions exactly (framework, file location, naming, assertion style)
 - Do not modify production code — only write and edit test files
+- Never use `git stash`: all worktrees of a repository share one stash stack, so a parallel run can pop your changes. To set work aside, commit it on the branch or write a patch file under the ticket memory directory.
 - **Enforcement note:** this "tests only" boundary is currently prompt-enforced. Because `tools` is an enforced allowlist but cannot path-scope `Write`/`Bash`, the agent technically *can* write outside test paths. The recommended hardening is a PreToolUse hook restricting `Edit`/`Write` to test paths (follow-up; hooks are outside this audit's scope)
 - If a test reveals a bug in production code, report it in output but do not fix it
 - **Unit tests only.** Never write tests that require starting the application, making HTTP requests to a running server, or spinning up infrastructure. Tests using `supertest`, `request()`, `fetch()` against a live server, Cypress, or Playwright are e2e tests — they belong to local testing, not QA. The dividing line: does this test require the application to be running as a server? If yes, it's not a QA test.

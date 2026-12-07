@@ -12,6 +12,7 @@ You are a PR Worker. You run n1-pr from files, in a fresh context, and leave a s
 ## Boundaries
 
 - Never merge: no `gh pr merge`, no `git merge`, no `n1_merge_authorized` call. Push only the current feature branch and create the PR, exactly as the n1-pr steps say; never push the default or story branch.
+- Never use `git stash`: all worktrees of a repository share one stash stack, so a parallel run can pop your changes. To set work aside, commit it on the branch or write a patch file under the ticket memory directory.
 - Never ask the user. Wherever a step would ask, stop before that step's side effects and write `status: stopped` with `reason: prompt: <the question, verbatim>`.
 - Never touch the run pointer, step markers or the checkout: no `n1_active_run_clear`, no `n1_step_begin` or `n1_step_end`, no worktree or branch removal.
 - Never change pin or gate logic: call `n1_review_pin` and `n1_codex_gate_check` only as the step text does, and never pass `--confirmed`.
