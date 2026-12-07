@@ -30,7 +30,7 @@ Record the outcome as `DEPLOY` for the Step 9 `Deployment:` line.
    - Read `.github/workflows/` contents.
    - Classify into one of the five categories.
 3. **Category 5** (deployment triggered by a release or a tag push exists):
-   Report: "Deployment pipeline: `<filename>` — triggered on <release or tag push>, targets `<environment>` (if detectable)." Set `TAGPUSH` = `yes` when any Category 5 workflow has an `on: push: tags` trigger, else `no`.
+   Report: "Deployment pipeline: `<filename>` — triggered on <release or tag push>, targets `<environment>` (if detectable)." Set `TAGPUSH` = `yes` when any Category 5 workflow has an `on: push: tags` trigger or a `push` trigger that also receives tag pushes (unrestricted `on: push`, or `tags-ignore` not excluding the current tag), else `no`.
 
    a0. When `TAGPUSH` = `yes`, the tag push triggers the deploy, so a draft or missing Release does not stop it: short-circuit only when the custom-flow Release line is `missing (tag not on origin)`, report "The tag is not on origin, so no deployment can run." `DEPLOY` = `not triggered`. Go to Step 8b. Otherwise watch normally. When `TAGPUSH` = `no`: no `release` event can fire when the built-in flow created a draft (`release.draft` is `true`), or when the custom-flow Release line is `missing (declined)`, `missing (create failed)` or `missing (tag not on origin)`. A `not yet created (workflow still running)` Release is watched normally (a PAT or GitHub App token fires `release` events; the grace covers the wait for publication). Do not wait out the 5-minute grace: report "No GitHub Release was published, so no release-triggered deployment can run." `DEPLOY` = `not triggered`. Go to Step 8b.
 
