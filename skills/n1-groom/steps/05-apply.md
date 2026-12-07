@@ -42,4 +42,4 @@ n1_groom_ledger_upsert "$D/final.tsv" && echo ledger=ok || echo ledger=failed
 printf 'ok=%s failed=%s skipped=%s\n' "$(cut -f3 "$D/applied.md" | grep -c '^ok')" "$(cut -f3 "$D/applied.md" | grep -c '^failed')" "$(cut -f3 "$D/applied.md" | grep -c '^skipped')"
 ```
 
-Print the summary line: `Applied <ok>, failed <failed>, skipped <skipped>.` A failed or skipped row keeps applied 0. End of session.
+Print the summary line: `Applied <ok>, failed <failed>, skipped <skipped>.` A failed or skipped row keeps applied 0. Go to Step 6 (Suggest).
