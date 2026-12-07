@@ -522,4 +522,38 @@ OUT="$T/drop.tsv" K=2 bash -c "$(printf '%s\n' "$snip" | sed '/preamble\.sh/d;s|
 [ "$(cut -f3 "$T/drop.tsv" | tr '\n' ' ')" = "after drop " ] \
     && echo "PASS: drop drops a check row" || { echo "FAIL: drop did not drop a check row"; FAIL=1; }
 
+# --- N1-692: Check it for me on a Manual row (A1-A4)
+check "walk N1-692: plain menu offers Check it for me as option 2" "^  2 — Check it for me \(read-only, dev\)$" "$P"
+grep -A2 -F '2 — Check it for me (read-only, dev)' "$P" | grep -qF '4 — Abort' \
+    && echo "PASS: walk N1-692: new plain menu ends with 4 — Abort" || { echo "FAIL: walk N1-692: new plain menu order"; FAIL=1; }
+grep -B2 -F '2 — Check it for me (read-only, dev)' "$P" | grep -qF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' \
+    && echo "PASS: walk N1-692: new plain menu states No recommendation" || { echo "FAIL: walk N1-692: new plain menu lacks No recommendation"; FAIL=1; }
+grep -A1 -F '1 — Yes, done' "$P" | grep -qF '2 — Skip (not done yet)' \
+    && echo "PASS: walk N1-692: three-option plain menu kept" || { echo "FAIL: walk N1-692: three-option plain menu changed"; FAIL=1; }
+check "walk N1-692: Run it for me menu gains the check hint" 'Reply "check" for a read-only check on dev instead\.' "$P"
+check "walk N1-692: Run it for me menu keeps four options" "keeps its four options" "$P"
+check "walk N1-692: free text maps check requests" '"check", "you check it", "check on your side"' "$P"
+check "walk N1-692: free text names the failed condition" "Cannot check this item: <which condition failed>" "$P"
+check "walk N1-692: A1 caller is n1-finish" "the caller is n1-finish" "$P"
+check "walk N1-692: A1 n1-release walks never offer it" "n1-release walks never offer it" "$P"
+check "walk N1-692: A1 column 2 is not release" "column 2 is not .release." "$P"
+check "walk N1-692: A1 attended only" "the run is attended \(.mode:walk.\)" "$P"
+check "walk N1-692: A1 runbook never offers it" "queue and headless runs \(.mode:runbook.\) never offer it" "$P"
+check "walk N1-692: A1 dev-access.md exists" "dev-access\.md. exists" "$P"
+check "walk N1-692: A1 author gate passes" "the § Check step 0 author gate passes" "$P"
+check "walk N1-692: no check command before the pick" "no command of the check itself runs before the user picks it" "$P"
+check "walk N1-692: conditions fail leaves menus unchanged" "every menu and free-text mapping stays exactly as without this option" "$P"
+check "walk N1-692: A3 reuses § Check steps 1-3" "run § Check steps 1-3 unchanged" "$P"
+check "walk N1-692: A3 targets only dev-access.md hosts" "listed in .dev-access\.md. under .## URL or entry point." "$P"
+check "walk N1-692: A3 replaces the literal-host rule only here" "replaces step 1's literal-host rule for this check only" "$P"
+check "walk N1-692: A3 allowed commands only" "## Allowed commands and data constraints. permits" "$P"
+check "walk N1-692: A3 never runs the row's own command" "never run the row's own command" "$P"
+check "walk N1-692: A3 no read-only observation is refused" "no read-only observation is possible.*CHECK=refused" "$P"
+check "walk N1-692: A4 dev-only excludes other environments" '"prod", "production", "staging", "stage", "live", "release"' "$P"
+check "walk N1-692: A4 no environment named is not dev-only" "naming no environment is not dev-only" "$P"
+check "walk N1-692: A4 pass and dev-only ticks with evidence" "CHECK=pass. and dev-only → § Tick" "$P"
+check "walk N1-692: A4 pass but not dev-only never ticks" "CHECK=pass. but not dev-only → never tick" "$P"
+check "walk N1-692: A4 result line names what was not checked" 'Checked dev: pass — "<quoted line>"\. Not checked: <other environments, or "environment not named">\.' "$P"
+check "walk N1-692: A4 fail or refused never ticks and re-asks" "CHECK=refused. → never tick; say why and ask the same menu again" "$P"
+
 exit $FAIL

@@ -44,6 +44,33 @@ This is an unconditional gate. Ask the user for every item except a `check` item
   3 — Abort
   ```
   Yes → § Tick.
+  **Check it for me** (N1-692) is a read-only check on dev that the user asks for. It is offered for a Manual item only when all of these hold. When any one fails, every menu and free-text mapping stays exactly as without this option:
+  - the caller is n1-finish (Step 2, or Step 4 including `LATE=1`). `PHASE` does not identify the caller, because n1-release also walks with `PHASE=before` and `PHASE=after`. n1-release walks never offer it;
+  - the row's column 2 is not `release`;
+  - the run is attended (`mode:walk`); queue and headless runs (`mode:runbook`) never offer it;
+  - `$N1_HOME/dev-access.md` exists (`[ -f "$N1_HOME/dev-access.md" ]` after `source ~/.n1/preamble.sh`);
+  - the § Check step 0 author gate passes: `gh pr view <PR> --json author --jq .author.login` equals `gh api user --jq .login`. A mismatch or a failed lookup means no option. Evaluate it once per PR in this walk, before the menu is shown, and only to decide the offer; no command of the check itself runs before the user picks it.
+  The plain menu that § Check step 5 shows for a failed `Check:` row keeps its three options. When Check it for me is offered, the plain menu is:
+  ```
+  Deployment action (<label>, PR #<N>): <item text>
+  Done?
+  No recommendation. The options are equivalent given the available evidence; select based on team preference.
+  1 — Yes, done
+  2 — Check it for me (read-only, dev)
+  3 — Skip (not done yet)
+  4 — Abort
+  ```
+  The Run it for me menu keeps its four options, because four is the most options one question can carry. It gets one added line directly under `How:`: `Reply "check" for a read-only check on dev instead.`
+  Check it for me → run § Check steps 1-3 unchanged (read-only, each command shown, `env -i PATH HOME`, pass only with a quoted line of this run's output, commit-id binding), with these limits:
+  - targets only hosts and URLs listed in `dev-access.md` under `## URL or entry point`. This replaces step 1's literal-host rule for this check only, and there is no other source of targets;
+  - runs only commands that `dev-access.md` `## Allowed commands and data constraints` permits;
+  - never run the row's own command (`"$OUT.cmd"`) or any part of it;
+  - never put a secret value on a command line or in evidence;
+  - when no read-only observation is possible (a UI step, a secret, a rotation, an external system), `CHECK=refused`.
+  The item is **dev-only** when its text names dev ("dev", "development", or a host listed in `dev-access.md`), names no other environment ("prod", "production", "staging", "stage", "live", "release"), and names no host that is absent from `dev-access.md`. An item naming no environment is not dev-only. Outcomes (§ Check steps 4-5 and the drop snippet do not apply, because the row is not a `Check:` row):
+  - `CHECK=pass` and dev-only → § Tick, then report `Check passed (<label>, PR #<N>): <item> — evidence: "<quoted line>"`. Ask no second question.
+  - `CHECK=pass` but not dev-only → never tick. Print `Checked dev: pass — "<quoted line>". Not checked: <other environments, or "environment not named">.` and ask the same menu again.
+  - `CHECK=fail` or `CHECK=refused` → never tick; say why and ask the same menu again.
 - **Check item** (§ Command printed `check`): no prompt → § Check. With `LATE=1` the deploy already ran, so the check is offered and never run silently:
   ```
   Deployment action (before deploy, deploy already ran, PR #<N>): <item text>
@@ -52,7 +79,7 @@ This is an unconditional gate. Ask the user for every item except a `check` item
   3 — Abort
   ```
   1 → § Check.
-- **Free-text answers** map to the option they name ("do it yourself" → Run it for me when it is offered; "done" → Done or Yes). When an answer maps to no option, ask once more.
+- **Free-text answers** map to the option they name ("do it yourself" → Run it for me when it is offered; "done" → Done or Yes). When an answer maps to no option, ask once more. An answer asking to check ("check", "you check it", "check on your side") maps to Check it for me when that option is offered. When it is not offered, print `Cannot check this item: <which condition failed>` and ask the same menu again.
 - **Skip** (including skipping a failed command or check) leaves the item unticked; a later run offers it again.
 - **Abort** stops the walk; nothing after it runs.
 
