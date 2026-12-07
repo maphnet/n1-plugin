@@ -74,9 +74,10 @@ Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `d
    echo "multi-step:$(n1_delivery_is_multi_step)"
    echo "command:$(n1_config_val '.delivery.command')"
    echo "verify:$(n1_config_val '.delivery.verifyCommand')"
+   echo "auto-approve:$(n1_delivery_auto_approve)"
    ```
    `multi-step:true` → go to the **Multi-step execute** section below; steps 2–7 here do not apply. Otherwise, if the command is empty, report "`delivery.mode` is \"ssh\" but `delivery.command` is empty. Set it in `$N1_HOME/config.json`." Do not close the ticket. **STOP.**
-2. Ask the user. This is an unconditional gate: never auto-resolve it and never pick an option on the user's behalf.
+2. Ask the user unless step 1 printed `auto-approve:true`. Without `auto-approve:true` this is an unconditional gate: never auto-resolve it and never pick an option on the user's behalf. `auto-approve:true` (`n1_delivery_auto_approve`, `lib/config.sh`) means the project opted in with `delivery.autoApprove: true`, `autonomy.fullAuto` is true, delivery is a single `delivery.command` and `delivery.verifyCommand` is non-empty, in an attended run (queue and headless runs never reach this branch). Then do not ask: print `Auto-approved: deploying <ID> (delivery.autoApprove)` followed by the `Command:` and `Verify:` lines below, and go to step 4. Steps 4-7 run unchanged; a failed deploy or verify still writes the runbook, leaves the ticket open and stops.
    ```
    Deploy <ID> now?
    Command: <delivery.command>
@@ -128,7 +129,7 @@ Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `d
    case "<ID>" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
    n1_write_frontmatter "$N1_HOME/memory/<ID>/overview.md" deploy_pending false || true
    ```
-   Add this line to the `## Finish` section of overview.md: `- **Delivery:** succeeded (<verified | not verified>)`. Return to Step 4 and continue with its After-deploy actions and ticket close, then Step 5 and Step 6 (One Cleanup Call) in this same run; the finish is incomplete until Step 6 runs. Step 4's close comment gets the delivery suffix.
+   Add this line to the `## Finish` section of overview.md: `- **Delivery:** succeeded (<verified | not verified>)`, or `- **Delivery:** succeeded (verified; auto-approved)` when step 2 skipped the question. Return to Step 4 and continue with its After-deploy actions and ticket close, then Step 5 and Step 6 (One Cleanup Call) in this same run; the finish is incomplete until Step 6 runs. Step 4's close comment gets the delivery suffix.
 
 ## Multi-step execute (interactive runs only, `delivery.steps`)
 
@@ -244,3 +245,4 @@ rm -f "$N1_HOME/memory/<ID>/deploy-step.cmd"
 | `.delivery.command` | `null` |
 | `.delivery.steps` | `null` (ordered; used only when `.delivery.command` is empty) |
 | `.delivery.verifyCommand` | `null` (optional post-deploy check) |
+| `.delivery.autoApprove` | `false` (JSON `true` only; skips the Execute branch question when `autonomy.fullAuto` is true, delivery is a single `.delivery.command` and `.delivery.verifyCommand` is non-empty; attended runs only, never `.delivery.steps`) |

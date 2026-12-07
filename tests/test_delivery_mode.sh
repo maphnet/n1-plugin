@@ -367,6 +367,18 @@ test_wiring() {
         "$(grep -c '\*\*Deploy:\*\*' "$step" || true)"
     assert_eq "wiring: execute branch asks first" "yes" \
         "$(grep -q 'Ask the user' <<<"$xb" && echo yes || echo no)"
+    assert_eq "wiring: execute step 1 reads the auto-approve helper" "yes" \
+        "$(grep -qF 'echo "auto-approve:$(n1_delivery_auto_approve)"' <<<"$xb" && echo yes || echo no)"
+    assert_eq "wiring: execute step 2 skips only on auto-approve:true" "yes" \
+        "$(grep -F 'Ask the user unless step 1 printed `auto-approve:true`' <<<"$xb" | grep -qF 'unconditional gate' && echo yes || echo no)"
+    assert_eq "wiring: auto-approved Finish line shares the success exit line" "1" \
+        "$(grep -F -- '- **Delivery:** succeeded (' <<<"$xb" | grep -cF 'succeeded (verified; auto-approved)' || true)"
+    assert_eq "wiring: config table documents delivery.autoApprove" "yes" \
+        "$(grep -qF '| `.delivery.autoApprove` | `false`' "$step" && echo yes || echo no)"
+    assert_eq "wiring: architecture documents delivery.autoApprove" "yes" \
+        "$(grep -qF 'n1_delivery_auto_approve' "$REPO_ROOT/references/architecture.md" && grep -qF 'delivery.autoApprove' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
+    assert_eq "wiring: n1_delivery_action comment names the auto-approve helper" "yes" \
+        "$(sed -n '/^n1_delivery_action()/,/^}/p' "$REPO_ROOT/lib/config.sh" | grep -qF 'n1_delivery_auto_approve' && echo yes || echo no)"
     head4=$(sed -n '1,6p' "$s/n1-finish/steps/04-close-ticket.md")
     assert_eq "wiring: Step 4 enters the delivery step first" "yes" \
         "$(grep -qF '03b-ssh-deploy.md' <<<"$head4" && echo yes || echo no)"
@@ -504,6 +516,8 @@ test_wiring_multi_step() {
         "$(grep -qF 'cat "$N1_HOME/memory/<ID>/deploy-step.cmd"' <<<"$ms" && echo yes || echo no)"
     assert_eq "multi-step wiring: per-step unconditional gate" "yes" \
         "$(grep -qF 'ask the user for every step' <<<"$ms" && echo yes || echo no)"
+    assert_eq "multi-step wiring: no auto-approve in the step walk" "0" \
+        "$(grep -c 'auto-approve' <<<"$ms" || true)"
     assert_eq "multi-step wiring: runs in the merge-SHA checkout" "yes" \
         "$(grep -qF 'git worktree add -q --detach "$DEPLOY_DIR" "<SHA>"' <<<"$ms" && echo yes || echo no)"
     assert_eq "multi-step wiring: checkout is removed" "yes" \
