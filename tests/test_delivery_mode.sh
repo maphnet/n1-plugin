@@ -510,7 +510,15 @@ test_wiring() {
         "$(grep -cF 'not needed (repo-only paths)' "$s/n1-finish/steps/06-cleanup.md" || true)"
 
     # Non-regression: the PR / local-merge / deploy-watch step files and n1-start's finish step are not touched.
-    assert_eq "non-regression: 02-merge has no delivery logic" "0" "$(grep -c 'delivery' "$s/n1-finish/steps/02-merge.md" || true)"
+    # N1-695: 02-merge reads delivery only for the headless ssh Before-row exemption.
+    local m2="$s/n1-finish/steps/02-merge.md"
+    assert_eq "02-merge: delivery read once, for the ssh exemption" "1" "$(grep -c 'n1_delivery_action' "$m2" || true)"
+    assert_eq "02-merge: ssh headless continues to the merge" "yes" \
+        "$(grep -F '`delivery:runbook`' "$m2" | grep -qF 'continue to 3.3 and 3.4' && echo yes || echo no)"
+    assert_eq "02-merge: non-ssh headless still writes the runbook and stops" "yes" \
+        "$(grep -F '`delivery:none`' "$m2" | grep -qF 'Deployment actions pending for <ID>. Resume with `n1-finish <ID>`' && echo yes || echo no)"
+    assert_eq "02-merge: attended walk before the merge unchanged" "yes" \
+        "$(grep -qF 'Merge blocked: before-deploy actions are not complete' "$m2" && echo yes || echo no)"
     assert_eq "non-regression: 03-deploy has no delivery logic" "0" "$(grep -c 'delivery\.' "$s/n1-finish/steps/03-deploy.md" || true)"
     assert_eq "non-regression: n1-start finish gate has no delivery logic" "0" "$(grep -c 'delivery' "$s/n1-start/steps/finish.md" || true)"
 }

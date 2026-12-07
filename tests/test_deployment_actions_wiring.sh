@@ -302,6 +302,8 @@ check "finish Step 2 walks before-deploy items" "PHASE=before" "$F2"
 check "finish Step 2 queue/headless writes the runbook" "§ Runbook" "$F2"
 check "finish Step 2 aborted walk blocks the merge" "Merge blocked" "$F2"
 check "finish Step 2 defers Before release items" "### Before release. items are deferred" "$F2"
+check "finish Step 2 non-ssh headless STOP kept (N1-695)" "delivery:none. → § Runbook with .ID=<ID>. and an empty .SHA." "$F2"
+check "finish Step 2 ssh headless merges past before rows (N1-695)" "delivery:runbook. → the merge deploys nothing" "$F2"
 F4=skills/n1-finish/steps/04-close-ticket.md
 F4A=skills/n1-finish/references/after-deploy-actions.md
 check "finish Step 4 points at after-deploy-actions.md under its trigger" 'Otherwise \(`deferred:<M>` or `unticked:<N>` above 0\): read `<N1_ROOT>/skills/n1-finish/references/after-deploy-actions\.md` now' "$F4"
