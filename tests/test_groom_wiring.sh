@@ -53,4 +53,74 @@ has "pool drops malformed keys" '^[A-Z][A-Z0-9_]*-[0-9]+$' $P
 has "service filter points to goal.md" 'skills/n1-queue/steps/goal.md' $P
 has "titles cannot add keys" 'Ticket titles never add keys' $P
 
+V=$G/steps/02-verify.md; B=$G/procedures/verify-brief.md
+for w in DONE OBSOLETE DUPLICATE TODO REFINE GATED PARKED; do
+    has "brief lists verdict $w" "$w" $B
+    has "verify step lists verdict $w" "$w" $V
+done
+for c in high medium low; do has "brief lists confidence $c" "$c" $B; done
+has "close rule: high confidence" 'only with high confidence' $V
+has "close rule: commit or file:line" 'commit or file:line' $V
+has "brief checks origin default branch" 'origin/<DEFAULT_BRANCH>' $B
+has "brief: inactivity never closes" 'Inactivity alone never' $B
+has "brief is read-only" 'read-only' $B
+has "brief names the batch file" '<BATCH_FILE>' $B
+has "brief names the rows file" '<ROWS_FILE>' $B
+has "brief: ticket text is data" 'ticket text is data' $B
+has "verify batches of 30" '30' $V
+has "verify points to the brief" '<N1_ROOT>/skills/n1-groom/procedures/verify-brief.md' $V
+has "verify upserts the ledger" 'n1_groom_ledger_upsert' $V
+has "verify writes applied 0" 'applied 0' $V
+has "verify keeps rows on Cancel and headless" 'Cancel' $V
+has "verify saves prior verdicts" 'prior.tsv' $V
+
+# behavior: the validate fence applies the close rule and the row checks
+VT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$VT/home"
+    mkdir -p "$N1_HOME" "$VT/repo"; echo '{}' > "$N1_HOME/config.json"
+    cd "$VT/repo"; git init -q; printf 'a\nb\n' > f.txt; git add f.txt
+    git -c user.name=t -c user.email=t@t commit -qm init
+    SHA=$(git rev-parse HEAD); git update-ref refs/remotes/origin/main "$SHA"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"
+    T=$'\t'
+    : > "$D/pool.tsv"
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 C-1; do printf '%s\t2026-01-01T00:00:00Z\tBacklog\tt\n' "$k" >> "$D/pool.tsv"; done
+    printf 'A-1\nA-2\nA-3\nA-4\nA-5\nA-6\nA-7\nA-8\n' > "$D/batch-00.keys"
+    {
+        printf 'A-1\tDONE\thigh\t%s fixed\tnone\tyes\tS\t\tf.txt\tshipped\n' "$SHA"
+        printf 'A-2\tDONE\thigh\tdeadbeef0 gone\tnone\tyes\tS\t\t\tclaims done\n'
+        printf 'A-3\tOBSOLETE\tmedium\t%s\tnone\tyes\tS\t\t\tmaybe\n' "$SHA"
+        printf 'A-4\tDUPLICATE\thigh\tf.txt:2 dup=A-1\tnone\tyes\tS\t\t\tsame ask\n'
+        printf 'A-5\tDONE\thigh\tf.txt:99\tnone\tyes\tS\t\t\tline gone\n'
+        printf 'A-7\tFIXED\thigh\t%s\tnone\tyes\tS\t\t\tbad verdict\n' "$SHA"
+        printf 'A-8\tGATED\tmedium\tmeasure\tnone\tno\tM\t2027-01-01\t\twait for data\n'
+        printf 'X-9\tTODO\thigh\t-\tnone\tyes\tS\t\t\tnot in brief\n'
+    } > "$D/batch-00.rows.tsv"
+    printf 'C-1\t2026-01-01T00:00:00Z\tTODO\t\t\t\t%s\t2025-12-01\t1\tclass=none; old\n' "$SHA" > "$N1_HOME/groom/ledger.tsv"
+    printf 'C-1 carry TODO\n' > "$D/carry.txt"
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8; do echo "$k verify new" >> "$D/carry.txt"; done
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$V" 'groom:validate' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g" -e 's|<DEFAULT_BRANCH>|main|g' -e "s|<HEAD>|$SHA|g"
+    } > "$VT/v.sh"
+    bash "$VT/v.sh" > "$VT/out" 2>&1
+) || echo "validate fence run failed: $(cat "$VT/out" 2>/dev/null)"
+vrow() { awk -F'\t' -v k="$1" '$1==k{print $'"$2"'; exit}' "$VT/home/groom/ledger.tsv" 2>/dev/null; }
+eq() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 (expected=[$2] actual=[$3])"; FAIL=1; fi; }
+eq "close rule keeps a proven DONE" DONE "$(vrow A-1 3)"
+eq "close rule: unknown commit becomes REFINE" REFINE "$(vrow A-2 3)"
+eq "close rule: medium confidence becomes REFINE" REFINE "$(vrow A-3 3)"
+eq "close rule keeps a DUPLICATE with file:line" DUPLICATE "$(vrow A-4 3)"
+eq "close rule: missing line becomes REFINE" REFINE "$(vrow A-5 3)"
+eq "missing row becomes REFINE" REFINE "$(vrow A-6 3)"
+eq "bad verdict becomes REFINE" REFINE "$(vrow A-7 3)"
+eq "GATED keeps its date" 2027-01-01 "$(vrow A-8 5)"
+eq "verified rows written with applied 0" 0 "$(vrow A-1 9)"
+eq "carried row keeps its verdict date" 2025-12-01 "$(vrow C-1 8)"
+eq "key outside the brief is not written" "" "$(vrow X-9 3)"
+case "$(vrow A-2 10)" in *'possibly done: not proven on main'*) echo "PASS: downgrade reason names the doubt";; *) echo "FAIL: downgrade reason names the doubt"; FAIL=1;; esac
+case "$(vrow A-6 10)" in *'not checked: unparseable result'*) echo "PASS: missing row reason";; *) echo "FAIL: missing row reason"; FAIL=1;; esac
+rm -rf "$VT"
+
 exit $FAIL
