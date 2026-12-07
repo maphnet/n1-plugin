@@ -34,7 +34,7 @@ outcome: <success | skipped | failed>
 metadata: 
 ```
 
-`outcome`: every check passed, with or without fixes → `success`; no checks configured → `skipped`; the answer chose skip with CI still red → `failed`. A command failure the steps name as a stop: `status: stopped`, `reason: <the stop message>`.
+`outcome`: every check passed, with or without fixes → `success`; no checks configured → `skipped`; the answer chose skip with CI still red → `failed`. A command failure the steps name as a stop: `status: stopped`, `reason: <the stop message>`. A conflicting PR (the Conflict check printed `ci:conflict`) is such a stop: `reason:` is the message after `ci:conflict`, verbatim, on one line.
 
 ## Question
 

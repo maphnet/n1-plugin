@@ -56,6 +56,20 @@ From config:
 
 > **Polling discipline:** Each poll is a **separate shell command**. NEVER combine into a bash loop. `sleep 30` between polls as a standalone command. Every poll result must be visible in reasoning context.
 
+### Conflict check
+
+GitHub starts no `pull_request` checks on a PR that conflicts with its base, so run this check now (before the `ci:none` skip and the Phase 1 wait) and again where the steps below say so:
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/memory.sh"
+source "$N1_ROOT/lib/poll.sh"
+n1_ci_conflict_gate "<PR#>" "<ticket ID when known, else empty>"
+```
+
+- `ci:conflict <message>` → print the message verbatim and **STOP**: no Step 7a, no wait, no fix loop. The message names the conflict and the base branch. In headless runs, the helper records the escalation itself.
+- `ci:merge-state <state>` → continue, and keep `<state>` for the "Last mergeable state" messages below. UNKNOWN never stops: the helper re-reads it a bounded number of times, then reports it as the state.
+
 **If Step 1 printed `ci:none`**: print "No CI: no CI config and no checks registered." and end n1-ci as no checks configured (a skipped CI step): no sleep, no poll, no Step 7a, no fix loop.
 
 ### Phase 1 — Wait for registration (up to 15 min; 2 min on a non-default base)
@@ -65,8 +79,8 @@ Read the PR base once: `gh pr view <PR#> --json baseRefName --jq .baseRefName`. 
 1. `sleep 15` (initial delay).
 2. The poll command — separate command.
 3. No checks or `total=0` → `sleep 30`, re-poll (step 2).
-4. Default base, nothing after 15 min → run **Step 7a** (Reconcile PR Body, in 02-fix.md) before stopping — a prior fix cycle may already have pushed, then "No CI checks appeared after 15 minutes." **STOP.**
-5. Non-default base, nothing after 2 min → print "No CI on story base: no checks registered on <base> within 2 minutes." and end n1-ci as no checks configured (a skipped CI step): no Step 7a, no fix loop.
+4. Default base, nothing after 15 min → run the **Conflict check** (a `ci:conflict` line ends n1-ci there), else run **Step 7a** (Reconcile PR Body, in 02-fix.md) before stopping — a prior fix cycle may already have pushed, then "No CI checks appeared after 15 minutes. Last mergeable state: <state from ci:merge-state>." **STOP.**
+5. Non-default base, nothing after 2 min → run the **Conflict check** (a `ci:conflict` line ends n1-ci there), else print "No CI on story base: no checks registered on <base> within 2 minutes. Last mergeable state: <state from ci:merge-state>." and end n1-ci as no checks configured (a skipped CI step): no Step 7a, no fix loop.
 6. Checks appear → Phase 2.
 
 ### Phase 2 — Poll until resolution (up to 30 min)
@@ -82,7 +96,7 @@ n1_wait_ci_checks <PR#> <remaining-minutes>
 Re-invoke while `pending` and budget remains:
 - `green` → **Step 4** (all green)
 - `red` → run the poll command to enumerate failures, apply Phase 3 grace (`sleep 30` + the poll command, up to 2 times, reading `pending=`), then **Step 4**
-- `pending` at budget exhaustion → run **Step 7a** (Reconcile PR Body, in 02-fix.md) before stopping — a prior fix cycle may already have pushed, then report pending checks, ask "Wait longer or skip?" **STOP.**
+- `pending` at budget exhaustion → run the **Conflict check** (a `ci:conflict` line ends n1-ci there), else run **Step 7a** (Reconcile PR Body, in 02-fix.md) before stopping — a prior fix cycle may already have pushed, then report pending checks with "Last mergeable state: <state from ci:merge-state>.", ask "Wait longer or skip?" **STOP.**
 
 ### Phase 3 — Failure grace (max 60s)
 
@@ -94,6 +108,7 @@ Once failure detected but other checks still pending:
 ## Step 4: Evaluate Results
 
 `total>0`, `pending=0` and no `FAIL` lines:
+- Run the **Conflict check** first: a `ci:conflict` line ends n1-ci there, never green (push-triggered checks can pass on a conflicting head).
 - Report "All CI checks passed."
 - Run **Step 7a** (in 02-fix.md) now. n1-finish reads the PR body's Deployment Actions, so the body must match the pushed diff first. The later pass through Step 7 prints `reconcile:skip`.
 - **Finish chaining:** none here. n1-ci never merges a PR and never chains into n1-finish or release; n1-start's finish step chains n1-finish when `autonomy.fullAuto` is on (N1-146).

@@ -29,6 +29,50 @@ n1_wait_ci_checks() {
     done
 }
 
+n1_pr_merge_state() {
+    # Usage: n1_pr_merge_state <pr-number> (N1-702). Read-only; always rc 0. Prints one line:
+    #   "<verdict><TAB><mergeable>/<mergeStateStatus><TAB><base>"
+    # verdict: conflicting (mergeable CONFLICTING or mergeStateStatus DIRTY) | mergeable (any other known
+    # state, BEHIND included) | unknown (UNKNOWN, gh/jq failure or bad PR after the retries; never a conflict).
+    # UNKNOWN (GitHub still computing) is re-read up to N1_MERGE_STATE_RETRIES (default 4) times,
+    # N1_MERGE_STATE_SLEEP (default 3) seconds apart.
+    local pr="${1:-}" tries="${N1_MERGE_STATE_RETRIES:-4}" nap="${N1_MERGE_STATE_SLEEP:-3}" i=0 out m="" s="" b=""
+    [[ "$tries" =~ ^[0-9]+$ ]] || tries=4
+    [[ "$nap" =~ ^[0-9]+$ ]] || nap=3
+    [[ "$pr" =~ ^[0-9]+$ ]] || { printf 'unknown\tUNKNOWN/UNKNOWN\t\n'; return 0; }
+    while :; do
+        out=$(timeout 30 gh pr view "$pr" --json mergeable,mergeStateStatus,baseRefName \
+            --jq '"\(.mergeable // "UNKNOWN")|\(.mergeStateStatus // "UNKNOWN")|\(.baseRefName // "")"' 2>/dev/null) || out=""
+        m=""; s=""; b=""
+        [ -n "$out" ] && IFS='|' read -r m s b <<<"$out"
+        if [ "$m" = CONFLICTING ] || [ "$s" = DIRTY ]; then
+            printf 'conflicting\t%s/%s\t%s\n' "${m:-UNKNOWN}" "${s:-UNKNOWN}" "$b"; return 0
+        fi
+        if [ -n "$m" ] && [ "$m" != UNKNOWN ]; then
+            printf 'mergeable\t%s/%s\t%s\n' "$m" "${s:-UNKNOWN}" "$b"; return 0
+        fi
+        [ "$i" -ge "$tries" ] && break
+        i=$((i + 1)); sleep "$nap"
+    done
+    printf 'unknown\t%s/%s\t%s\n' "${m:-UNKNOWN}" "${s:-UNKNOWN}" "$b"
+}
+
+n1_ci_conflict_gate() {
+    # Usage: n1_ci_conflict_gate <pr-number> [ticket-id] (N1-702). Always rc 0. Prints one line:
+    #   "ci:conflict <stop message>"   the PR conflicts with its base: n1-ci stops at once
+    #   "ci:merge-state <mergeable>/<mergeStateStatus>"   anything else (UNKNOWN included): continue
+    # Headless (N1_HEADLESS=1) with a valid id and n1_append_escalation loaded (caller sources lib/memory.sh):
+    # a conflict is also recorded under ## Escalations in $N1_HOME/memory/<id>/overview.md.
+    local pr="${1:-}" id="${2:-}" v st base msg
+    IFS=$'\t' read -r v st base <<<"$(n1_pr_merge_state "$pr")"
+    if [ "$v" != conflicting ]; then printf 'ci:merge-state %s\n' "$st"; return 0; fi
+    msg="PR #$pr conflicts with base ${base:-unknown} ($st). CI checks do not start on a conflicting PR. Rebase or merge ${base:-the base branch}, push, then re-run n1-ci."
+    if [ "${N1_HEADLESS:-}" = 1 ] && [[ "$id" =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]] && declare -F n1_append_escalation >/dev/null; then
+        n1_append_escalation "$N1_HOME/memory/$id/overview.md" "- [ci] conflict: $msg" >/dev/null 2>&1
+    fi
+    printf 'ci:conflict %s\n' "$msg"
+}
+
 # <json> -> "total<TAB>bad<TAB>running", empty when gh/jq gave no array
 _n1_release_counts() {
     jq -r 'select(type == "array") | [length,

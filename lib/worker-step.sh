@@ -113,12 +113,17 @@ n1_sw_lt_auto_skip() {
 n1_sw_ci_no_checks() {
     # Usage: n1_sw_ci_no_checks <pr> — prints true only when the worktree has no CI config file AND the PR has zero
     # checks (the n1-ci N1-484 rule, no wait). Any config file, positive count, gh error or timeout, bad PR or empty root
-    # prints false. Always rc 0. Records the ci-no-checks-skip decision.
+    # prints false; so does a PR that conflicts with its base (N1-702: no checks start on it, n1-ci reports the
+    # conflict). Always rc 0. Records the ci-no-checks-skip decision.
     local PR="${1:-}" ROOT CK SKIP=false
     ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
     if [[ "$PR" =~ ^[0-9]+$ ]] && [ -n "$ROOT" ] && [ -z "$(ls -d "$ROOT"/.github/workflows/*.y*ml "$ROOT"/.circleci "$ROOT"/.gitlab-ci.yml "$ROOT"/Jenkinsfile "$ROOT"/.buildkite "$ROOT"/azure-pipelines.yml "$ROOT"/.travis.yml 2>/dev/null)" ]; then
         CK=$(timeout 30 gh pr checks "$PR" --json name --jq length 2>&1)
-        if [ "$CK" = 0 ] || [[ "$CK" == *"no checks reported"* ]]; then SKIP=true; fi
+        if [ "$CK" = 0 ] || [[ "$CK" == *"no checks reported"* ]]; then
+            SKIP=true
+            source "$_n1_sw_dir/poll.sh"
+            [ "$(n1_pr_merge_state "$PR" | cut -f1)" = conflicting ] && SKIP=false
+        fi
     fi
     n1_record_decision ci-no-checks-skip "$SKIP" '{}' "skip=$SKIP" >&2
     echo "$SKIP"
