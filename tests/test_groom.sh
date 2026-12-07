@@ -170,4 +170,61 @@ has "carry: bad gated_until is gated-due" "$OUT" "K-13 verify gated-due"
 has "carry: renamed file is files-changed" "$OUT" "K-14 verify files-changed"
 has "carry: non-ASCII path is files-changed" "$OUT" "K-15 verify files-changed"
 
+# --- N1-700: Suggest commands ---
+SG="$T/suggest"; mkdir -p "$SG"
+row() { # <key> <verdict> <bucket> <class> <fit> [reason]
+    printf '%s\tu\t%s\t%s\t\t\tabcdef1\t2026-01-02\t0\tclass=%s; fit=%s; size=S; conf=high; ev=-; %s\n' "$1" "$2" "$3" "$4" "$5" "${6:-r}"
+}
+# AC1: two Stories with two ready children each plus three standalone Now tickets
+{ row S1-1 TODO Now none yes; row S1-2 TODO Now none yes; row S2-1 TODO Now none yes; row S2-2 TODO Next none yes
+  row A-1 TODO Now none yes; row A-2 TODO Now none yes; row A-3 TODO Now none yes; } > "$SG/rows.tsv"
+printf 'S1-1\tNow\tr\t\tS-1\nS1-2\tNow\tr\t\tS-1\nS2-1\tNow\tr\t\tS-2\nS2-2\tNext\tr\t\tS-2\nA-1\tNow\tr\t\t\nA-2\tNow\tr\t\t\nA-3\tNow\tr\t\t\n' > "$SG/rank.tsv"
+: > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md"); rc=$?
+eq "suggest: rc 0" 0 $rc
+eq "suggest AC1: two --story commands and one list command" \
+"/n1:n1-queue A-1 A-2 A-3 --plan
+/n1:n1-queue --story S-1 --plan
+  (runs every open Sub-task of S-1)
+/n1:n1-queue --story S-2 --plan
+  (runs every open Sub-task of S-2)" "$OUT"
+
+# AC2: fourteen REFINE tickets -> 10 + 4 keys; a premise doubt -> --investigate
+: > "$SG/rows.tsv"; for i in $(seq 1 14); do row "R-$i" REFINE "" none yes >> "$SG/rows.tsv"; done
+row R-15 REFINE "" none no "Premise in doubt: feature may be gone" >> "$SG/rows.tsv"
+: > "$SG/rank.tsv"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+eq "suggest AC2: refine command count" 3 "$(printf '%s\n' "$OUT" | grep -c '^/n1:n1-refine ')"
+has "suggest AC2: first chunk has 10 keys" "$OUT" "/n1:n1-refine R-1 R-2 R-3 R-4 R-5 R-6 R-7 R-8 R-9 R-10"$'\n'
+has "suggest AC2: second chunk has 4 keys" "$OUT" "/n1:n1-refine R-11 R-12 R-13 R-14"$'\n'
+has "suggest: premise doubt gets --investigate" "$OUT" "/n1:n1-refine R-15 --investigate"
+lacks "suggest: no queue command without Now tickets" "$OUT" "/n1:n1-queue"
+
+# AC3: stop-list class, fit=no, Story with an attended child, single ready child, failed apply
+{ row X-1 TODO Now security yes; row A-1 TODO Now none yes; row U-1 TODO Now none no
+  row S4-1 TODO Now none yes; row S4-2 TODO Now architecture yes; row O-1 TODO Now none yes
+  row F-1 TODO Now none yes; row M-1 TODO Now none yes; row N-1 TODO Next none yes; } > "$SG/rows.tsv"
+printf 'X-1\tNow\tr\t\t\nA-1\tNow\tr\t\t\nU-1\tNow\tr\t\t\nS4-1\tNow\tr\t\tS-4\nS4-2\tNow\tr\t\tS-4\nO-1\tNow\tr\t\tS-3\nF-1\tNow\tr\t\t\nM-1\tNow\tr\t\t\nN-1\tNext\tr\t\t\n' > "$SG/rank.tsv"
+printf 'F-1\tMove to To Do\tfailed: 429\nM-1\tMove to To Do\tok\n' > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+eq "suggest AC3: full output" \
+"/n1:n1-queue A-1 S4-1 O-1 M-1 --plan
+Run attended:
+/n1:n1-start X-1
+  (class=security)
+/n1:n1-start U-1
+  (not fit for unattended run)
+/n1:n1-start S4-2
+  (class=architecture)
+Not applied (fix and re-run n1-groom): F-1" "$OUT"
+eq "suggest AC3: stop-list ticket in no queue command" 0 "$(printf '%s\n' "$OUT" | grep '^/n1:n1-queue' | grep -c 'X-1')"
+lacks "suggest: Story with an attended child gets no --story" "$OUT" "--story S-4"
+lacks "suggest: Story with one ready child gets no --story" "$OUT" "--story S-3"
+
+# missing files: nothing printed, rc 0
+OUT=$(n1_groom_suggest "$SG/none1" "$SG/none2" "$SG/none3"); rc=$?
+eq "suggest: missing files rc 0" 0 $rc
+eq "suggest: missing files print nothing" "" "$OUT"
+
+
 exit $FAIL
