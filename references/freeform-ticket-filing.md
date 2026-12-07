@@ -1,0 +1,30 @@
+# Procedure: Free-form Ticket Filing
+
+Offer and file tickets proposed in a final report outside the pipeline (n1-run, ad hoc). The pipeline counterpart is `<N1_ROOT>/references/followup-filing.md`; it needs `overview.md` and is not reused here.
+
+## § Offer
+
+1. Number the proposals in the report. No proposals: ask nothing.
+2. `N1_HEADLESS=1`: never ask, never file; print the numbered proposals only.
+3. Otherwise end the report with exactly one question, in the layout of `<N1_ROOT>/references/question-format.md`:
+
+        File tickets?
+        1 — All <N> (Recommended): pipeline runs already file follow-ups unasked (`followup-filing.md`, N1-690)
+        2 — Choose: works when only some proposals should be filed; the reply is free text with the numbers
+        3 — None: works when the proposals are only notes
+
+   One proposal: `File it (Recommended)` (same evidence) / `No` (works when the proposal is only a note).
+4. Run § File for the chosen proposals. Ask nothing else.
+
+## § File
+
+Per chosen proposal, in order, no further question.
+
+- **F1** A proposal naming several repositories becomes one ticket per repo.
+- **F2** Type per `<N1_ROOT>/references/ticket-scope.md` § Free-form creation. Tag per `<N1_ROOT>/references/ticket-tagging.md` § Resolve, then § Label after create.
+- **F3** Run `<N1_ROOT>/references/duplicate-check.md` § Check with `CONTEXT=create`. A `duplicate` hit means no create; report `existing: <HIT_ID>`. `related` hits do not block: after the create, link them per `duplicate-check.md` § Apply Links (reuse `SOURCE_ID` and `DUP_LINKS`; a missing link operation is skipped there).
+- **F4** Body sections: Problem (session evidence), Change, Acceptance criteria (plain `- ` bullets), Technical Context (paths read this session). Open decisions go under `## Open decisions`; report that ticket as `needs refine`.
+- **F5** Security-relevant proposal: generic summary, no exploit detail (as `followup-filing.md` § Append).
+- **F6** Links, after all creates. Blocks only where the report states one ticket cannot start before another (source = blocker, target = blocked): call `LINK_OP` (as in `duplicate-check.md` § Apply Links) directly, not through § Apply Links, whose TYPE allow-list excludes Blocks. Jira: `cloudId`, `type: { name: "Blocks" }`, `outwardIssue` = blocker, `inwardIssue` = blocked. YouTrack: command `is required for` with source = blocker. Otherwise Relates between same-batch tickets touching the same file; F1 siblings are Relates-linked to each other. When the prompt names exactly one tracker ticket, Relates each new ticket to it.
+- **F7** Cap 10 creates; the remaining chosen proposals are `unfiled`. The cap counts created tickets, `existing:` hits do not count, and a proposal whose creates would exceed it is `unfiled` as a whole.
+- **F8** Report one line per proposal (one per created ticket for an F1 split): `<n>. <KEY> <summary>`, `existing: <HIT_ID>`, `failed: <error>` or `unfiled`; then the links made. A failed create or link warns and continues.
