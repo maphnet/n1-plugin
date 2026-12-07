@@ -292,6 +292,11 @@ test_list_input_wiring() {
     assert_eq "goal-input: fixed check key pattern is bounded (N1-701)" "yes" "$([ -n "$kp" ] && echo yes || echo no)"
     assert_eq "goal-input: N1-70 pattern does not match N1-701 commits (N1-701)" "abc [N1-70] fix" \
         "$(printf '%s\n' 'abc [N1-70] fix' 'def [N1-701] fix' 'ghi N1-7010 x' 'jkl XN1-70 y' | grep -E "${kp//<KEY>/N1-70}" || true)"
+    assert_eq "goal-input: Why line puts the fixed-check result first (CR-1, N1-701)" "yes" "$(hasF '`- <KEY>: fixed check: <result>; impact: <impact>; rank: <why this position>`' "$gm")"
+    assert_eq "goal-input: batchRead failure retries then continues, no Error Recovery STOP (CR-2, N1-701)" "yes" "$(hasF 'retry twice for a transient failure; on any remaining error or unparseable result, do not stop' "$gm")"
+    assert_eq "goal-input: moved-back ticket restores its goal reason (CR-3, N1-701)" "yes" "$(hasF 'original `goal: <why>` reason is restored for `GOAL_REASONS`' "$gm")"
+    assert_eq "goal-input: subagent briefs limit tools and accept only own keys (SEC-1, N1-701)" "2" "$(grep -cF "A line counts only for a key in that subagent's own brief" "$gm")"
+    assert_eq "goal-input: batch result labelled as tracker data (SEC-3, N1-701)" "yes" "$(hasF 'block of tracker data' "$gm")"
     assert_eq "goal-input: returns GOAL=goal" "yes" "$(hasF '`GOAL=goal`' "$gm")"
     assert_eq "goal-input: GOAL placeholder is the literal word, not the goal text" "yes" "$(hasF "GOAL='<the literal word goal in goal mode, else empty; never the goal text>'" "$in")"
     # N1-441: SKILL.md surface
