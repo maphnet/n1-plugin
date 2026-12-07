@@ -78,4 +78,15 @@ check "pre-existing failed diff means no downgrade (N1-275)" 'non-zero exit or e
 check "pre-existing command has no pathspec or finding text" 'no pathspec, never put a finding path or title in a command' "$RP"
 check "pre-existing unparsable file:line fails closed" 'missing or unparsable `file:line` counts as in-diff' "$RP"
 
+# N1-703: trigger per finding, same-class merge, coincident conditions
+check "code-reviewer: Trigger field in Critical/High/Medium template" '^  - Trigger: <input, state or call path' "$C"
+check "code-reviewer: Locations field for merged findings" '^  - Locations: <path>:<line>, <path>:<line>' "$C"
+check "code-reviewer: trigger rule drops or downgrades a finding without trigger" '^- \*\*Trigger rule:\*\*.*No trigger: drop the finding, or report it as Low when it is a hardening note' "$C"
+check "code-reviewer: trigger judged by reachability, not traffic" 'reachability in the changed code, not traffic' "$C"
+check "code-reviewer: same-class rule lists every location" '^- \*\*Same-class rule:\*\* one `\[CR-N\]` per defect class.*`Locations:` lists every location of that class in the diff' "$C"
+check "code-reviewer: primary location and title stable across cycles" 'keep the same ID, title and primary location in the Index' "$C"
+check "code-reviewer: coincident unlikely conditions are Low" '^- \*\*Coincident-conditions rule:\*\*.*several unlikely conditions.*is Low' "$C"
+check "code-reviewer: Index line carries one location" 'Each Index line carries one location: the primary `File:`' "$C"
+check "code-reviewer: example finding has a trigger" '^- Trigger: any request with an unknown or expired token' "$C"
+
 exit $FAIL
