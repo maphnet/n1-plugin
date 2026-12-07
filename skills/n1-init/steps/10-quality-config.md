@@ -22,6 +22,8 @@ Queue and headless runs merge only when both keys are true. Such merges include 
 
 If `autonomy.fullAuto` already exists in the current config: show the current value and re-ask the question.
 
+When the answer sets `autonomy.fullAuto` to false, or this run's Delivery answer was autoApprove Yes, and the current config has `delivery.autoApprove: true`, warn: `Warning: delivery.autoApprove is true but has no effect while autonomy.fullAuto is false; n1-finish will keep asking before the deploy.` Read `delivery.autoApprove` from the current config; do not edit it.
+
 ## Analysis Cache Configuration
 
 Ask whether N1 should cache project-level analysis snapshots to speed up sequential tickets. **Default is Yes.**

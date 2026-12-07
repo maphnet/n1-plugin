@@ -83,7 +83,7 @@ Used when the config has no missing keys and `/n1-init` received arguments other
 | Ticket tagging | `ticketTagging`, tagging | **Ticket Tagging Configuration** "On reconfiguration" |
 | Observability | `observability`, logs, sentry | **Observability Configuration** "On reconfiguration" |
 | Finish work | `finishWork`, `mergeOnFinish`, `postDeployVerification`, finish, merge | **Finish Work Configuration** "On reconfiguration" |
-| Delivery | `delivery`, ssh deploy | **Delivery (SSH deploy)** "On reconfiguration" |
+| Delivery | `delivery`, `autoApprove`, auto approve, auto deploy, ssh deploy | **Delivery (SSH deploy)** "On reconfiguration" |
 | Release | `release` | **Release Configuration** "On reconfiguration" |
 | Autonomy | `autonomy`, `fullAuto`, full auto | **Autonomy Configuration** "On reconfiguration" |
 | Analysis cache | `analysisCache`, analysis cache | **Analysis Cache Configuration** "On reconfiguration" |
