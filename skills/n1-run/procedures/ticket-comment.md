@@ -14,13 +14,7 @@ echo "HAS_COMMENT=$HAS_COMMENT ENRICHMENT_ENABLED=$ENRICHMENT_ENABLED N1_HEADLES
 
 3. **Verdict.** One of `still relevant`, `already done`, `obsolete`, `needs decision`, with one evidence sentence. No evidence means `needs decision`.
 4. **Comment.** One addComment per ticket: `**Investigation Results (N1)**\n**Question:** ...\n**Verdict:** <verdict>: <evidence sentence>\n**Summary:** ...(max 3 sentences)\n**Findings:** ...(max 10 bullets)\n**Recommendations:** ...\n**Next Steps:** ...`. No secrets, raw logs or personal data. On failure: warn, continue, report `Comment failed: <KEY>`.
-5. **Close question.** Only for verdicts `already done` and `obsolete`, asked after the comment, in the layout of `<N1_ROOT>/references/question-format.md`. Ask the user (groups of 4 when more tickets qualify):
-
-       Close <KEY>? <verdict>: <evidence sentence>
-       1 — Close (Recommended): <evidence>
-       2 — Keep open: works when the ticket still needs a human check
-
-6. **Close gate:** `tracker.mcp` configured AND `tracker.statuses.done` present AND `tracker.operations.moveStatus` exists. If any is missing, ask nothing and report `Left open: <KEY> (no done transition configured)`.
+5. **Close gate** (before any close question): `tracker.mcp` configured AND `tracker.statuses.done` present AND `tracker.operations.moveStatus` exists. If any is missing, ask nothing and report `Left open: <KEY> (no done transition configured)`.
 
 ```bash
 source ~/.n1/preamble.sh
@@ -30,5 +24,11 @@ HAS_MOVE=$(n1_config_val ".tracker.operations.moveStatus" "$N1_HOME/config.json"
 echo "TRACKER_MCP=$TRACKER_MCP DONE_STATUS=$DONE_STATUS HAS_MOVE=$HAS_MOVE"
 ```
 
-7. **Close.** Jira: getTransitions, find the done transition, moveStatus. YouTrack: moveStatus with the done state. Post no second comment. On failure: print the error and leave the ticket open.
-8. **Report.** Per ticket: `Comment posted: <KEY>` or the skip reason; `Closed: <KEY>` or `Left open: <KEY>`.
+6. **Close question.** Only for verdicts `already done` and `obsolete`, asked after the comment and only when the step 5 gate passed; a failed comment post does not block it, because the verdict and evidence are known and shown in the question, in the layout of `<N1_ROOT>/references/question-format.md`. Ask the user (groups of 4 when more tickets qualify):
+
+       Close <KEY>? <verdict>: <evidence sentence>
+       1 — Close (Recommended): <evidence>
+       2 — Keep open: works when the ticket still needs a human check
+
+7. **Close.** Only after the user answers `1 — Close` for that ticket; `Keep open`, no answer or any other reply leaves it open. Jira: getTransitions, find the done transition, moveStatus. YouTrack: moveStatus with the done state. Post no second comment. On failure: print the error and leave the ticket open.
+8. **Report.** Per ticket: `Comment posted: <KEY>`, `Comment failed: <KEY>` or the skip reason; `Closed: <KEY>` or `Left open: <KEY>`.
