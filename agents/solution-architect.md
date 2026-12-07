@@ -157,7 +157,7 @@ n1:signals blast_radius=<low|medium|high> security_relevant=<true|false> files_c
 tier: <simple|standard|complex> [confirmed|revised from <previous>]
 context: |
   <2-8 lines of plain prose, 50-100 words>
-SNAPSHOT_DRIFT: <description>  ← only if snapshot was provided and appears incorrect/outdated
+SNAPSHOT_DRIFT: <description>  ← only if snapshot was provided and appears incorrect/outdated; omit the line when there is no drift, never emit "none"
 XREPO_SUGGEST: <slug> <reason>  ← one line per related project discovered outside the provided list
 XREPO_MAP_GENERATED: <slug>  ← one line per peer project map you generated on demand
 <3-10 line summary of key findings>

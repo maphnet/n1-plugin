@@ -38,7 +38,7 @@ n1_analysis_finalize() {
     [ "$CACHE_ENABLED" = "true" ] && CACHE_STATE=$(n1_snapshot_check_freshness "$SNAPSHOT_PATH" "$N1_HOME/config.json") || true
     { [ ! -f "$SNAPSHOT_PATH" ] || [ ! -s "$SNAPSHOT_PATH" ]; } && echo "Snapshot persistence failed."
     [ "$CACHE_STATE" != "fresh" ] && [ "$CACHE_ENABLED" = "true" ] && [ "$LITE_MODE" != "true" ] && { [ ! -f "$PROJECT_MAP_PATH" ] || [ ! -s "$PROJECT_MAP_PATH" ]; } && echo "Project map persistence failed."
-    DRIFT=$(echo "$AGENT_OUTPUT" | grep -m1 '^SNAPSHOT_DRIFT:'); [ -n "$DRIFT" ] && rm -f "$SNAPSHOT_PATH"
+    DRIFT=$(echo "$AGENT_OUTPUT" | grep '^SNAPSHOT_DRIFT:' | grep -viEm1 '^SNAPSHOT_DRIFT:[[:space:]]*none([^[:alnum:]_]|$)'); [ -n "$DRIFT" ] && rm -f "$SNAPSHOT_PATH"
     CONTEXT_BLOCK=$(echo "$AGENT_OUTPUT" | sed -n '/^context: |$/,/^[^ ]/{/^context: |$/d;/^[^ ]/d;s/^  //;p}')
     SIGNAL_LINE=$(echo "$AGENT_OUTPUT" | grep -m1 '^n1:signals ')
     # shellcheck disable=SC2086 # PAIRS splits into key=value words on purpose
