@@ -24,6 +24,8 @@ sw() { # <helper> [args...] — runs one lib helper in a fresh shell against the
 mkdir -p "$T/bin"
 cat > "$T/bin/gh" <<'EOG'
 #!/usr/bin/env bash
+# pr view: mergeable state from GH_MERGE (default MERGEABLE), already in the --jq output shape.
+[ "$1 $2" = "pr view" ] && { printf '%s|%s|main\n' "${GH_MERGE:-MERGEABLE}" "${GH_MSS:-CLEAN}"; exit 0; }
 case "${GH_MODE:-}" in
   none) echo "no checks reported on the 'feat/x' branch" >&2; exit 1 ;;
   zero) echo 0 ;;
@@ -50,12 +52,16 @@ rm -f "$MEM/qa.md"; sw n1_sw_entry lt >/dev/null
 eq "entry lt: no qa.md -> empty block" "$(printf 'mode: live\nqa_runner_cmds: |')" "$(cat "$MEM/lt-input.md")"
 
 # ci no-checks probe
-nc() { GH_MODE=$1 PATH="$T/bin:$PATH" sw n1_sw_ci_no_checks "${2:-42}" 2>/dev/null; }
+nc() { GH_MODE=$1 N1_MERGE_STATE_SLEEP=0 PATH="$T/bin:$PATH" sw n1_sw_ci_no_checks "${2:-42}" 2>/dev/null; }
 eq "no-checks: none -> true" true "$(nc none)"
 eq "no-checks: zero -> true" true "$(nc zero)"
 eq "no-checks: two -> false" false "$(nc two)"
 eq "no-checks: gh error -> false" false "$(nc err)"
 eq "no-checks: bad PR -> false" false "$(nc zero 'x;y')"
+eq "no-checks: conflicting PR -> false (n1-ci reports the conflict)" false "$(GH_MERGE=CONFLICTING GH_MSS=DIRTY nc zero)"
+eq "no-checks: conflicting PR, 'no checks reported' -> false" false "$(GH_MERGE=CONFLICTING GH_MSS=DIRTY nc none)"
+eq "no-checks: UNKNOWN mergeable state is not a conflict -> true" true "$(GH_MERGE=UNKNOWN GH_MSS=UNKNOWN nc zero)"
+eq "no-checks: mergeable PR unchanged -> true" true "$(GH_MERGE=MERGEABLE nc zero)"
 mkdir -p "$WT/.github/workflows"; : > "$WT/.github/workflows/ci.yml"
 eq "no-checks: CI config present + zero checks -> false" false "$(nc zero)"
 rm -rf "$WT/.github"
