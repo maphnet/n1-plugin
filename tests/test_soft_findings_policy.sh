@@ -89,4 +89,6 @@ check "code-reviewer: coincident unlikely conditions are Low" '^- \*\*Coincident
 check "code-reviewer: Index line carries one location" 'Each Index line carries one location: the primary `File:`' "$C"
 check "code-reviewer: example finding has a trigger" '^- Trigger: any request with an unknown or expired token' "$C"
 
+check "fix FAIL: a Locations finding is fixed at every location in one line" 'never defer one\. A finding with `Locations:` covers every listed location in its one line\.' "$F"
+
 exit $FAIL
