@@ -678,6 +678,16 @@ test_queue_id_wiring() {
     assert_eq "id-wiring: saved plan advances state" "yes" "$(hasF 'n1_queue_plan_state step saved' "$s/run.md")"
     assert_eq "id-wiring: launch clears planning state" "yes" "$(hasF 'n1_queue_plan_state clear' "$s/run.md")"
     assert_eq "id-wiring: --plan stop clears planning state" "yes" "$(hasF 'n1_queue_plan_state clear`, then print "Plan saved' "$s/run.md")"
+    # N1-689: --plan preview offers Save and start, which falls through to Launch.
+    assert_eq "id-wiring: preview offers Save and start" "yes" "$(hasF 'Save the plan and start it now; the queue watch runs in this session.' "$s/preview.md")"
+    local sp ss
+    sp=$(grep -nF -- '**Save plan** (`--plan`)' "$s/preview.md" | head -1 | cut -d: -f1)
+    ss=$(grep -nF -- '**Save and start** (`--plan`)' "$s/preview.md" | head -1 | cut -d: -f1)
+    assert_eq "id-wiring: Save plan listed before Save and start" "yes" "$([ -n "$sp" ] && [ "$sp" = "$ss" ] && grep -qF 'Save plan, Save and start, Edit, Cancel' "$s/preview.md" && echo yes || echo no)"
+    assert_eq "id-wiring: preview keeps bare Start" "yes" "$(hasF '- **Start** (bare) -> proceed to the run step.' "$s/preview.md")"
+    assert_eq "id-wiring: run.md has Save and start branch" "yes" "$(hasF '`--plan` with Save and start:' "$s/run.md")"
+    assert_eq "id-wiring: Save and start branch has no --run hint" "no" "$(grep -F -- '`--plan` with Save and start:' "$s/run.md" | grep -qF -- '--run' && echo yes || echo no)"
+    assert_eq "id-wiring: Save and start continues to Launch" "yes" "$(grep -F -- '`--plan` with Save and start:' "$s/run.md" | grep -qF 'continue to § Launch' && echo yes || echo no)"
     assert_eq "id-wiring: report reads tag attribute" "yes" "$(hasF 'TAG=$(n1_read_frontmatter "$QUEUE_FILE" tag)' "$s/report.md")"
     assert_eq "id-wiring: runner reads tag attribute" "yes" "$(hasF 'N1_QUEUE_TAG=$(n1_read_frontmatter "$QUEUE" tag)' "$REPO_ROOT/scripts/n1-queue-run.sh")"
     # --run in a new session: input.md never ran, so the Hierarchy block's SRC comes from the saved frontmatter.
