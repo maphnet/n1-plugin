@@ -197,7 +197,7 @@ test_covered() {
     export GIT_CEILING_DIRECTORIES="$TMP"
     g() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
     git init -q -b main "$repo"
-    g commit -q --allow-empty -m 'A [T-1] [T-8] [T-9] [T-7-old] bad.id T-130 [T-6]'; a=$(g rev-parse HEAD)
+    g commit -q --allow-empty -m 'A [T-1] [T-8] [T-9] [T-16] [T-7-old] bad.id T-130 [T-6]'; a=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'B (OWN) T-2 [T-4]'; b=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'T-14 id at the start of the message'; c14=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'subject' -m 'T-15 id on a later line'; c15=$(g rev-parse HEAD)
@@ -222,6 +222,10 @@ test_covered() {
     printf '# R\n\n## Deployment Actions\n\n### After deploy\n\n- [ ] #1 restart worker\n' > "$home/memory/T-8/runbook.md"
     mk T-9 true "$a"                 # all actions ticked -> ok
     printf '# R\n\n## Deployment Actions\n\n### After deploy\n\n- [x] #1 restart worker\n\n## Notes\n\n- [ ] unrelated todo\n' > "$home/memory/T-9/runbook.md"
+    mk T-16 true "$a"                # N1-695: helper-written ssh runbook, After row after the delivery text -> actions
+    printf '5\tafter\tafter\tManual: restart worker\n' > "$TMP/rows-T-16.tsv"
+    echo "$SSH_CFG" > "$TEST_CONFIG"
+    N1_HOME="$home" n1_delivery_runbook T-16 "$a" 0 "$TMP/rows-T-16.tsv" >/dev/null
     mk T-10 true "$x"                # equal to X -> ok
     mk T-14 true "$c14"              # id at the very start of the message -> ok
     mk T-15 true "$c15"              # id on a later line of the body -> ok
@@ -232,7 +236,7 @@ test_covered() {
     before=$(cat "$home"/memory/*/overview.md "$home"/memory/*/runbook.md | cksum)
     nf_before=$(find "$home" | wc -l)
     out=$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN | LC_ALL=C sort)
-    exp=$(printf '%s\n' "T-1 $a ok" "T-10 $x ok" "T-14 $c14 ok" "T-15 $c15 ok" "T-2 ${b:0:7} ok" "T-8 $a actions" "T-9 $a ok" | LC_ALL=C sort)
+    exp=$(printf '%s\n' "T-1 $a ok" "T-10 $x ok" "T-14 $c14 ok" "T-15 $c15 ok" "T-16 $a actions" "T-2 ${b:0:7} ok" "T-8 $a actions" "T-9 $a ok" | LC_ALL=C sort)
     assert_eq "covered: exact candidate set" "$exp" "$out"
     after=$(cat "$home"/memory/*/overview.md "$home"/memory/*/runbook.md | cksum)
     nf_after=$(find "$home" | wc -l)
@@ -248,7 +252,7 @@ test_covered() {
     assert_eq "covered: outside a git repo -> nothing" "" "$(cd "$home" && N1_HOME="$home" n1_delivery_covered "$x" OWN)"
     assert_eq "covered: empty N1_HOME -> nothing" "" "$(cd "$repo" && N1_HOME='' n1_delivery_covered "$x" OWN)"
     assert_eq "covered: earlier X covers fewer tickets" "T-1 $a ok" \
-        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$a" OWN | grep -v -e '^T-8 ' -e '^T-9 ')"
+        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$a" OWN | grep -v -e '^T-8 ' -e '^T-9 ' -e '^T-16 ')"
     unset GIT_CEILING_DIRECTORIES
 }
 
@@ -331,6 +335,45 @@ test_runbook_steps() {
     # Single-command runbooks never gain the key (AC3).
     assert_eq "runbook: single-command has no deploy_next_step" "" \
         "$(n1_read_frontmatter "$TMP/home/memory/T-9/overview.md" deploy_next_step)"
+}
+
+# --- N1-695: ssh runbook lists Deployment Actions in deploy order -----------------
+test_runbook_actions_order() {
+    export N1_HOME="$TMP/home"
+    local f="$TMP/home/memory/T-20/runbook.md" rows="$TMP/rows-T-20.tsv" lb ld lv la
+    printf '{"delivery":{"mode":"ssh","command":"touch %s/DEPLOYED20","verifyCommand":"touch %s/VERIFIED20"}}\n' "$TMP" "$TMP" > "$TEST_CONFIG"
+    printf '5\tbefore\tbefore\tManual: disable writes\n5\tbefore\tbefore\tCheck: queue is empty\n5\tafter\tafter\t`npm run backfill`\n5\tafter\tdrop\tCheck: health returns 200\n' > "$rows"
+    n1_delivery_runbook T-20 abc123 0 "$rows" >/dev/null
+    lb=$(grep -n '^- \[ \] #5 Manual: disable writes$' "$f" | cut -d: -f1 || true)
+    ld=$(grep -n 'Deploy command' "$f" | cut -d: -f1 || true)
+    lv=$(grep -n 'Verify command' "$f" | cut -d: -f1 || true)
+    la=$(grep -n '^- \[ \] #5 `npm run backfill`$' "$f" | cut -d: -f1 || true)
+    assert_eq "runbook-order: Before row listed" "yes" "$([ -n "$lb" ] && echo yes || echo no)"
+    assert_eq "runbook-order: Before check row listed, never run" "yes" \
+        "$(grep -qF -- '- [ ] #5 Check: queue is empty' "$f" && echo yes || echo no)"
+    assert_eq "runbook-order: Before < deploy < verify < After" "yes" \
+        "$([ -n "$lb" ] && [ -n "$ld" ] && [ -n "$lv" ] && [ -n "$la" ] && [ "$lb" -lt "$ld" ] && [ "$ld" -lt "$lv" ] && [ "$lv" -lt "$la" ] && echo yes || echo no)"
+    assert_eq "runbook-order: dropped (passed) check omitted" "0" "$(grep -c 'health returns 200' "$f" || true)"
+    assert_eq "runbook-order: two Deployment Actions sections" "2" "$(grep -c '^## Deployment Actions$' "$f" || true)"
+    assert_eq "runbook-order: delivery text under its own heading" "1" "$(grep -c '^## Deploy$' "$f" || true)"
+    assert_eq "runbook-order: nothing executed" "no" \
+        "$([ -e "$TMP/DEPLOYED20" ] || [ -e "$TMP/VERIFIED20" ] && echo yes || echo no)"
+    # No rows: output identical to the 2-argument call (missing file, empty file).
+    n1_delivery_runbook T-21 abc123 >/dev/null
+    cp "$TMP/home/memory/T-21/runbook.md" "$TMP/rb-T-21.base"
+    n1_delivery_runbook T-21 abc123 0 "$TMP/missing.tsv" >/dev/null
+    assert_eq "runbook-order: missing rows file -> unchanged output" "" \
+        "$(diff "$TMP/rb-T-21.base" "$TMP/home/memory/T-21/runbook.md" || true)"
+    : > "$TMP/empty.tsv"
+    n1_delivery_runbook T-21 abc123 0 "$TMP/empty.tsv" >/dev/null
+    assert_eq "runbook-order: empty rows file -> unchanged output" "" \
+        "$(diff "$TMP/rb-T-21.base" "$TMP/home/memory/T-21/runbook.md" || true)"
+    # Only After rows: no Before section and no Deploy heading; After section follows the verify command.
+    printf '5\tafter\tafter\tManual: warm the cache\n' > "$rows"
+    n1_delivery_runbook T-22 abc123 0 "$rows" >/dev/null
+    f="$TMP/home/memory/T-22/runbook.md"
+    assert_eq "runbook-order: after-only has no Deploy heading" "0" "$(grep -c '^## Deploy$' "$f" || true)"
+    assert_eq "runbook-order: after-only lists the row last" "- [ ] #5 Manual: warm the cache" "$(tail -1 "$f")"
 }
 
 # --- Skill wiring ---------------------------------------------------------------
@@ -565,6 +608,7 @@ test_skip_no_jq
 test_runbook_never_executes
 test_multi_step_helpers
 test_runbook_steps
+test_runbook_actions_order
 test_covered
 test_finish_line_set
 
