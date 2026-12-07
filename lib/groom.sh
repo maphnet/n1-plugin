@@ -39,8 +39,10 @@ n1_groom_pool_jql() {
 n1_groom_ledger_path() { printf '%s/groom/ledger.tsv\n' "${N1_HOME:-$(n1_home)}"; }
 
 # n1_groom_ledger_upsert <rows_file> — rows: tab-separated, 10 columns, reason last. A line that does not start a row
-# (key-shaped first field, >= 9 columns) continues the previous row's reason. Tabs/newlines/CR in the reason become spaces.
-# rc 2 and nothing written on a bad applied value, no valid row, or an unreadable rows file.
+# (key-shaped first field, >= 9 columns) continues the previous row's reason. Tabs/newlines/CR in the reason become spaces;
+# control bytes in columns 1-9 become spaces. rc 2 and nothing written on a bad applied value, a sha that is not 7-64
+# lowercase hex, a gated_until that is not YYYY-MM-DD, a key-shaped short row (2-8 columns), no valid row, or an
+# unreadable rows file.
 n1_groom_ledger_upsert() {
     local rows="${1:-}" ledger dir tmp norm today
     [ -f "$rows" ] || return 2
@@ -57,8 +59,12 @@ n1_groom_ledger_upsert() {
             n++; have = 0
         }
         { gsub(/\r/, " ") }
+        $1 ~ /^[A-Z][A-Z0-9_]*-[0-9]+$/ && NF >= 2 && NF < 9 { bad = 1; exit }
         $1 ~ /^[A-Z][A-Z0-9_]*-[0-9]+$/ && NF >= 9 {
+            for (i = 1; i <= 9; i++) gsub(/[\001-\037]/, " ", $i)
             if ($9 != "0" && $9 != "1") { bad = 1; exit }
+            if ($7 != "" && $7 !~ /^[0-9a-f]+$/ || length($7) > 64 || ($7 != "" && length($7) < 7)) { bad = 1; exit }
+            if ($5 != "" && $5 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { bad = 1; exit }
             flush(); have = 1
             for (i = 1; i <= 9; i++) k[i] = $i
             reason = ""
@@ -123,10 +129,10 @@ n1_groom_carry() {
         cause=""
         if [ "${L_UPD[$key]}" != "$upd" ]; then cause=ticket-updated
         elif [ -n "${L_FILES[$key]}" ] && [ "${L_SHA[$key]}" != "$head" ]; then
-            if [ -z "${L_SHA[$key]}" ]; then cause=files-changed
+            if ! [[ "${L_SHA[$key]}" =~ ^[0-9a-f]{7,64}$ && "$head" =~ ^[0-9a-f]{7,64}$ ]]; then cause=files-changed
             else
                 if [ -z "${DIFFOK[${L_SHA[$key]}]+x}" ]; then
-                    if DIFF[${L_SHA[$key]}]=$(git diff --name-only "${L_SHA[$key]}" "$head" 2>/dev/null); then
+                    if DIFF[${L_SHA[$key]}]=$(git -c core.quotePath=false diff --no-renames --name-only --end-of-options "${L_SHA[$key]}" "$head" -- 2>/dev/null); then
                         DIFFOK[${L_SHA[$key]}]=1
                     else DIFFOK[${L_SHA[$key]}]=0; fi
                 fi
@@ -139,7 +145,7 @@ n1_groom_carry() {
                 fi
             fi
         fi
-        if [ -z "$cause" ] && [ -n "${L_GATE[$key]}" ] && ! [[ "${L_GATE[$key]}" > "$today" ]]; then cause=gated-due; fi
+        if [ -z "$cause" ] && [ -n "${L_GATE[$key]}" ] && { ! [[ "${L_GATE[$key]}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! [[ "${L_GATE[$key]}" > "$today" ]]; }; then cause=gated-due; fi
         if [ -n "$cause" ]; then rest+=("$key verify $cause"); else rest+=("$key carry ${L_VER[$key]}"); fi
     done < "$pool"
     [ "${#first[@]}" -eq 0 ] || printf '%s\n' "${first[@]}"

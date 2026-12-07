@@ -101,7 +101,7 @@ eq "upsert: other key preserved" other "$(n1_groom_ledger_read K-9 reason)"
 eq "read: missing key rc 1" 1 "$(n1_groom_ledger_read K-404 >/dev/null; echo $?)"
 has "read: whole row" "$(n1_groom_ledger_read K-9)" "K-9${TAB}U9${TAB}READY"
 # tab, newline, key-shaped continuation
-printf 'K-2\tU\tV\tB\t\tf\ts\t2026-01-01\t1\tpart1\tpart2\npart3\nK-5 was fine\nK-3\tU\tV\tB\t\t\t\t2026-01-01\t0\tr3\r\n' > "$T/rows"
+printf 'K-2\tU\tV\tB\t\tf\tabc1234\t2026-01-01\t1\tpart1\tpart2\npart3\nK-5 was fine\nK-3\tU\tV\tB\t\t\t\t2026-01-01\t0\tr3\r\n' > "$T/rows"
 n1_groom_ledger_upsert "$T/rows"
 eq "upsert: tab/newline reason in one row" "part1 part2 part3 K-5 was fine" "$(n1_groom_ledger_read K-2 reason)"
 eq "upsert: every row has 10 columns" "" "$(awk -F'\t' 'NF != 10' "$LED")"
@@ -111,6 +111,23 @@ cp "$LED" "$T/before"
 row K-1 U2 SKIP b2 "" a.txt "$C2" "" 7 "x" > "$T/rows"
 n1_groom_ledger_upsert "$T/rows"; eq "upsert: bad applied rc 2" 2 $?
 eq "upsert: ledger unchanged after bad applied" "$(cat "$T/before")" "$(cat "$LED")"
+
+# short row, bad sha, bad date: rc 2, ledger unchanged
+cp "$LED" "$T/before"
+printf 'K-1\tU2\tSKIP\n' > "$T/rows"
+n1_groom_ledger_upsert "$T/rows"; eq "upsert: short row rc 2" 2 $?
+printf 'K-8\tU\tV\tB\t\tf\ts\t\t1\tr\nK-9\tU\n' > "$T/rows"
+n1_groom_ledger_upsert "$T/rows"; eq "upsert: short row after valid row rc 2" 2 $?
+row K-1 U2 SKIP b2 "" a.txt "--output=$T/clobber" "" 0 x > "$T/rows"
+n1_groom_ledger_upsert "$T/rows"; eq "upsert: non-hex sha rc 2" 2 $?
+row K-1 U2 SKIP b2 soon a.txt "$C2" "" 0 x > "$T/rows"
+n1_groom_ledger_upsert "$T/rows"; eq "upsert: bad gated_until rc 2" 2 $?
+eq "upsert: ledger unchanged after rejects" "$(cat "$T/before")" "$(cat "$LED")"
+row K-1 U2 SKIP b2 "" a.txt "$C2" "" 0 "x" > "$T/rows"
+printf 'K-1\tU2\tSK\037IP\tb\t\ta.txt\t%s\t\t0\tx\n' "$C2" > "$T/rows"
+n1_groom_ledger_upsert "$T/rows"
+eq "upsert: control byte stripped" "SK IP" "$(n1_groom_ledger_read K-1 verdict)"
+eq "upsert: missing rows file rc 2" 2 "$(n1_groom_ledger_upsert "$T/none"; echo $?)"
 
 # --- AC4/5/7/D7: carry ---
 : > "$LED"
@@ -124,6 +141,13 @@ row K-8 U8 READY b "" a.txt "$C1" 2026-01-01 1 r >> "$T/rows"
 row K-10 U10 READY b "" a.txt deadbeefdeadbeefdeadbeefdeadbeefdeadbeef 2026-01-01 1 r >> "$T/rows"
 row K-11 U11 SKIP b "" "" "$C2" 2026-01-01 0 r >> "$T/rows"
 n1_groom_ledger_upsert "$T/rows"
+# injected sha written straight into the ledger (bypasses upsert)
+printf 'K-12\tU12\tREADY\tb\t\ta.txt\t--output=%s/clobber\t2026-01-01\t1\tr\n' "$T" >> "$LED"
+printf 'K-13\tU13\tREADY\tb\tsoon\t\t%s\t2026-01-01\t1\tr\n' "$C2" >> "$LED"
+git mv a.txt moved.txt; git commit -qm rename; C3=$(git rev-parse HEAD)
+echo x > $'caf\303\251.txt'; git add .; git commit -qm nonascii; C4=$(git rev-parse HEAD)
+printf 'K-14\tU14\tREADY\tb\t\ta.txt\t%s\t2026-01-01\t1\tr\n' "$C2" >> "$LED"
+printf 'K-15\tU15\tREADY\tb\t\tcaf\303\251.txt\t%s\t2026-01-01\t1\tr\n' "$C3" >> "$LED"
 printf 'K-1\tU1\nK-3\tNEW\nK-4\tU4\nK-5\tU5\nK-6\tU6\nK-7\tU7\nK-8\tU8\nK-10\tU10\nK-11\tU11\nK-2\tU2\n' > "$T/pool"
 OUT=$(n1_groom_carry "$T/pool" "$C2"); rc=$?
 eq "carry: rc 0" 0 $rc
@@ -138,5 +162,12 @@ has "carry: untouched file at old sha" "$OUT" "K-8 carry READY"
 has "carry: unreachable sha is files-changed" "$OUT" "K-10 verify files-changed"
 has "carry: applied 0 still carries" "$OUT" "K-11 carry SKIP"
 eq "carry: line count" 10 "$(printf '%s\n' "$OUT" | wc -l)"
+printf 'K-12\tU12\nK-13\tU13\nK-14\tU14\nK-15\tU15\n' > "$T/pool"
+OUT=$(n1_groom_carry "$T/pool" "$C4")
+eq "carry: option-like sha makes no file" no "$([ -e "$T/clobber" ] && echo yes || echo no)"
+has "carry: option-like sha is files-changed" "$OUT" "K-12 verify files-changed"
+has "carry: bad gated_until is gated-due" "$OUT" "K-13 verify gated-due"
+has "carry: renamed file is files-changed" "$OUT" "K-14 verify files-changed"
+has "carry: non-ASCII path is files-changed" "$OUT" "K-15 verify files-changed"
 
 exit $FAIL
