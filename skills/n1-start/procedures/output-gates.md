@@ -74,7 +74,7 @@ Never close Gate 3 with an offer or question to fix Codex findings or file follo
 
 Rules: 1) Verbatim commands/results from qa.md/local-testing.md. 2) Skipped steps printed; for local testing skipped with `no_live_verification`, print the stub's line `Local testing: not run — no live verification configured for this project`. 3) `Ticket:` omitted when `ticket_url` is empty. 4) `PR:` is Gate 3's final field.
 
-**Investigation-mode:** use `=== <ID> — done ===`; print In short (the Summary, per `<N1_ROOT>/references/report-shape.md`), Next Steps, Recommendations, Findings (capped), Metrics, the Validation summary line, Background last, from `investigation.md`. Append `Ticket: <TICKET_URL>` (omit if empty). Add the `Follow-ups:` line as in Gate 3 (omit if § File skipped). Full text pointer if Findings exceed budget.
+**Investigation-mode:** use `=== <ID> — done ===`; print In short (the Summary) and Next Steps per `<N1_ROOT>/references/report-shape.md` (`Next steps: none` when empty), Recommendations, Findings (capped), Metrics, the Validation summary line, Background last, from `investigation.md`. Append `Ticket: <TICKET_URL>` (omit if empty). Add the `Follow-ups:` line as in Gate 3 (omit if § File skipped). Full text pointer if Findings exceed budget.
 
 ### Wait Contract
 
