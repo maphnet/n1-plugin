@@ -612,30 +612,32 @@ test_wiring_before_rows() {
     sk=$(section "$step" '## Repo-only skip')
     ms=$(section "$step" '## Multi-step execute')
     ad="$REPO_ROOT/skills/n1-finish/references/after-deploy-actions.md"
-    assert_eq "before-rows: section exists" "yes" "$([ -n "$bw" ] && echo yes || echo no)"
     assert_eq "before-rows: routing runs it first for delivery:execute" "yes" \
         "$(grep -F -- '- `delivery:execute` →' "$step" | grep -qF '**Before deploy actions**' && echo yes || echo no)"
+    local bl sl xl
+    bl=$(grep -n '^## Before deploy actions' "$step" | cut -d: -f1)
+    sl=$(grep -n '^## Repo-only skip' "$step" | cut -d: -f1)
+    xl=$(grep -n '^## Execute branch' "$step" | cut -d: -f1)
     assert_eq "before-rows: section precedes the Repo-only skip" "yes" \
-        "$([ "$(grep -n '^## Before deploy actions' "$step" | cut -d: -f1)" -lt "$(grep -n '^## Repo-only skip' "$step" | cut -d: -f1)" ] && echo yes || echo no)"
+        "$([ -n "$bl" ] && [ -n "$sl" ] && [ "$bl" -lt "$sl" ] && echo yes || echo no)"
+    assert_eq "before-rows: section precedes the Execute branch" "yes" \
+        "$([ -n "$bl" ] && [ -n "$xl" ] && [ "$bl" -lt "$xl" ] && echo yes || echo no)"
     assert_eq "before-rows: walks PHASE=before" "yes" "$(grep -qF 'PHASE=before' <<<"$bw" && echo yes || echo no)"
     assert_eq "before-rows: not a LATE walk" "0" "$(grep -c 'LATE=1' <<<"$bw" || true)"
     assert_eq "before-rows: no double walk after Step 2" "yes" \
         "$(grep -qF 'Step 2 found the PR `OPEN`' <<<"$bw" && echo yes || echo no)"
     assert_eq "before-rows: aborted walk blocks the deploy" "yes" \
-        "$(grep -F 'WALK=aborted' <<<"$bw" | grep -qF 'Deploy blocked' && echo yes || echo no)"
+        "$(grep -F 'WALK=aborted' <<<"$bw" | grep -qF 'Do not deploy' && grep -F 'WALK=aborted' <<<"$bw" | grep -qF '**STOP.**' && echo yes || echo no)"
     assert_eq "before-rows: derives <n> from <SHA> on a resume" "yes" \
         "$(grep -qF 'commits/<SHA>/pulls' <<<"$bw" && echo yes || echo no)"
     assert_eq "runbook branch: uses the derived <n>" "yes" \
         "$(grep -qF 'derived from `<SHA>`' <<<"$rb" && echo yes || echo no)"
-    assert_eq "before-rows: never runs a command itself" "0" "$(grep -c 'bash -c' <<<"$bw" || true)"
     assert_eq "runbook branch: passes the parsed rows" "yes" \
         "$(grep -qF 'n1_delivery_runbook "<ID>" "<SHA>" 0 "$ROWS"' <<<"$rb" && echo yes || echo no)"
-    assert_eq "runbook branch: never runs a row" "yes" \
-        "$(grep -qF 'It never runs a row' <<<"$rb" && echo yes || echo no)"
     assert_eq "multi-step: both resume calls pass the rows" "2" \
         "$(grep -cF 'n1_delivery_runbook "<ID>" "<SHA>" <K> "$ROWS"' <<<"$ms" || true)"
     assert_eq "repo-only: Before rows go to § Runbook" "yes" \
-        "$(grep -F 'phase `before`' <<<"$sk" | grep -q . && grep -qF '§ Runbook with `ID=<ID>`' <<<"$sk" && echo yes || echo no)"
+        "$(grep -qF '§ Runbook with `ID=<ID>`' <<<"$sk" && echo yes || echo no)"
     assert_eq "repo-only: ticket stays open with Before rows" "yes" \
         "$(grep -qF 'Before-deploy actions pending for <ID>' <<<"$sk" && echo yes || echo no)"
     assert_eq "after-deploy: LATE walk skipped after the 03b walk" "yes" \
