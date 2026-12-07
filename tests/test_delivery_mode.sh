@@ -410,6 +410,21 @@ test_wiring() {
     assert_eq "init: never writes both shapes" "yes" "$(grep -qF 'Never write both' "$init" && echo yes || echo no)"
     assert_eq "init: asks for repo-only skipPaths" "yes" "$(grep -qF '"skipPaths": [' "$init" && echo yes || echo no)"
     assert_eq "init: reconfiguration shows skipPaths" "yes" "$(grep -qF 'skipPaths     →' "$init" && echo yes || echo no)"
+    local f10="$s/n1-init/steps/10-quality-config.md" aq vq st
+    aq=$(grep -nF 'Auto-approve the deploy (delivery.autoApprove)?' "$init" | head -1 | cut -d: -f1)
+    vq=$(grep -nF '"Verify command?' "$init" | head -1 | cut -d: -f1)
+    st=$(grep -nF '**If 3 (Yes, several steps)**' "$init" | head -1 | cut -d: -f1)
+    assert_eq "init: asks for autoApprove after verifyCommand, before the steps flow" "yes" \
+        "$([ -n "$aq" ] && [ "$aq" -gt "$vq" ] && [ "$aq" -lt "$st" ] && echo yes || echo no)"
+    assert_eq "init: single-command template carries autoApprove" "yes" "$(grep -qF '"autoApprove": true' "$init" && echo yes || echo no)"
+    assert_eq "init: empty verifyCommand explained" "yes" "$(grep -qF 'Auto-approve needs a verify command' "$init" && echo yes || echo no)"
+    assert_eq "init: fullAuto notice" "yes" "$(grep -qF 'takes effect only while autonomy.fullAuto is true' "$init" && echo yes || echo no)"
+    assert_eq "init: reconfiguration shows autoApprove" "yes" "$(grep -qF 'autoApprove   →' "$init" && echo yes || echo no)"
+    assert_eq "init: reconfiguration warns when autoApprove is inert" "yes" "$(grep -qF 'autoApprove has no effect' "$init" && echo yes || echo no)"
+    assert_eq "init: Delivery keywords in 01" "yes" \
+        "$(L="$(grep -F '| Delivery |' "$s/n1-init/steps/01-prerequisites.md")"; grep -qF 'autoApprove' <<<"$L" && grep -qF 'auto approve' <<<"$L" && grep -qF 'auto deploy' <<<"$L" && echo yes || echo no)"
+    assert_eq "init: Autonomy reconfiguration warns" "yes" \
+        "$(grep -qF 'delivery.autoApprove is true but has no effect' <<<"$(section "$f10" '## Autonomy Configuration')" && echo yes || echo no)"
     assert_eq "docs: architecture documents skipPaths" "yes" \
         "$(grep -qF 'delivery.skipPaths' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
     # SEC-1/SEC-2: failure/pending tracker comments never carry command text or raw output.
