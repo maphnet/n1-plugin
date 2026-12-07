@@ -67,6 +67,61 @@ test_action_no_jq() {
     rm -rf "$nopath"
 }
 
+# --- N1-684: delivery.autoApprove ------------------------------------------------
+auto_approve() { echo "$1" > "$TEST_CONFIG"; n1_delivery_auto_approve; }
+
+AA_CFG='{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":true}}'
+
+test_auto_approve() {
+    assert_eq "auto-approve: every condition holds -> true" "true" "$(auto_approve "$AA_CFG")"
+    # autoApprove must be the JSON boolean true
+    assert_eq "auto-approve: autoApprove false -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":false}}')"
+    assert_eq "auto-approve: autoApprove string \"true\" -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":"true"}}')"
+    assert_eq "auto-approve: autoApprove 1 -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":1}}')"
+    assert_eq "auto-approve: autoApprove absent -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health"}}')"
+    # fullAuto must be true
+    assert_eq "auto-approve: fullAuto false -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":false},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":true}}')"
+    assert_eq "auto-approve: fullAuto absent -> false" "false" \
+        "$(auto_approve '{"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":true}}')"
+    # single command only, never delivery.steps
+    assert_eq "auto-approve: steps instead of command -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","steps":["`./deploy.sh`"],"verifyCommand":"curl -fsS http://host/health","autoApprove":true}}')"
+    # verifyCommand must be a non-empty string
+    assert_eq "auto-approve: empty verifyCommand -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"","autoApprove":true}}')"
+    assert_eq "auto-approve: verifyCommand absent -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","autoApprove":true}}')"
+    assert_eq "auto-approve: verifyCommand number -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":1,"autoApprove":true}}')"
+    assert_eq "auto-approve: verifyCommand boolean -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":true,"autoApprove":true}}')"
+    # action must be execute
+    assert_eq "auto-approve: mode not ssh -> false" "false" \
+        "$(auto_approve '{"autonomy":{"fullAuto":true},"delivery":{"mode":"rsync","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":true}}')"
+    assert_eq "auto-approve: queue child -> false" "false" "$(N1_QUEUE_RUN_ID=R1 auto_approve "$AA_CFG")"
+    assert_eq "auto-approve: headless -> false" "false" "$(N1_HEADLESS=1 auto_approve "$AA_CFG")"
+    assert_eq "auto-approve: queue child action stays runbook" "runbook" "$(N1_QUEUE_RUN_ID=R1 action "$AA_CFG")"
+    assert_eq "auto-approve: headless action stays runbook" "runbook" "$(N1_HEADLESS=1 action "$AA_CFG")"
+    assert_eq "auto-approve: malformed config -> false" "false" "$(auto_approve '{"delivery":')"
+}
+
+test_auto_approve_no_jq() {
+    local nopath
+    nopath=$(mktemp -d)
+    for b in bash sh grep awk sed head tr; do
+        local real; real=$(command -v "$b")
+        [ -n "$real" ] && ln -s "$real" "$nopath/$b"
+    done
+    printf '%s\n' "$AA_CFG" > "$TEST_CONFIG"
+    assert_eq "auto-approve: no jq -> false" "false" "$(PATH="$nopath" n1_delivery_auto_approve)"
+    rm -rf "$nopath"
+}
+
 # --- N1-531: delivery.skipPaths --------------------------------------------------
 skip() { echo "$1" > "$TEST_CONFIG"; printf '%s' "$2" | n1_delivery_skip; }
 
@@ -312,6 +367,18 @@ test_wiring() {
         "$(grep -c '\*\*Deploy:\*\*' "$step" || true)"
     assert_eq "wiring: execute branch asks first" "yes" \
         "$(grep -q 'Ask the user' <<<"$xb" && echo yes || echo no)"
+    assert_eq "wiring: execute step 1 reads the auto-approve helper" "yes" \
+        "$(grep -qF 'echo "auto-approve:$(n1_delivery_auto_approve)"' <<<"$xb" && echo yes || echo no)"
+    assert_eq "wiring: execute step 2 skips only on auto-approve:true" "yes" \
+        "$(grep -F 'Ask the user unless step 1 printed `auto-approve:true`' <<<"$xb" | grep -qF 'unconditional gate' && echo yes || echo no)"
+    assert_eq "wiring: auto-approved Finish line shares the success exit line" "1" \
+        "$(grep -F -- '- **Delivery:** succeeded (' <<<"$xb" | grep -cF 'succeeded (verified; auto-approved)' || true)"
+    assert_eq "wiring: config table documents delivery.autoApprove" "yes" \
+        "$(grep -qF '| `.delivery.autoApprove` | `false`' "$step" && echo yes || echo no)"
+    assert_eq "wiring: architecture documents delivery.autoApprove" "yes" \
+        "$(grep -qF 'n1_delivery_auto_approve' "$REPO_ROOT/references/architecture.md" && grep -qF 'delivery.autoApprove' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
+    assert_eq "wiring: n1_delivery_action comment names the auto-approve helper" "yes" \
+        "$(sed -n '/^n1_delivery_action()/,/^}/p' "$REPO_ROOT/lib/config.sh" | grep -qF 'n1_delivery_auto_approve' && echo yes || echo no)"
     head4=$(sed -n '1,6p' "$s/n1-finish/steps/04-close-ticket.md")
     assert_eq "wiring: Step 4 enters the delivery step first" "yes" \
         "$(grep -qF '03b-ssh-deploy.md' <<<"$head4" && echo yes || echo no)"
@@ -449,6 +516,8 @@ test_wiring_multi_step() {
         "$(grep -qF 'cat "$N1_HOME/memory/<ID>/deploy-step.cmd"' <<<"$ms" && echo yes || echo no)"
     assert_eq "multi-step wiring: per-step unconditional gate" "yes" \
         "$(grep -qF 'ask the user for every step' <<<"$ms" && echo yes || echo no)"
+    assert_eq "multi-step wiring: no auto-approve in the step walk" "0" \
+        "$(grep -c 'auto-approve' <<<"$ms" || true)"
     assert_eq "multi-step wiring: runs in the merge-SHA checkout" "yes" \
         "$(grep -qF 'git worktree add -q --detach "$DEPLOY_DIR" "<SHA>"' <<<"$ms" && echo yes || echo no)"
     assert_eq "multi-step wiring: checkout is removed" "yes" \
@@ -474,6 +543,8 @@ test_wiring_multi_step
 test_wiring_covered
 test_action
 test_action_no_jq
+test_auto_approve
+test_auto_approve_no_jq
 test_skip
 test_skip_no_jq
 test_runbook_never_executes

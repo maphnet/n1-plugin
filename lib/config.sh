@@ -547,7 +547,9 @@ n1_delivery_action() {
     #   a runbook for the human (no auto-resolved confirm prompt can approve a deploy).
     #   Also forced when jq is unavailable: the grep/awk config-value fallback mis-parses
     #   escaped quotes, so its output must never be executed (SEC-3).
-    # execute: interactive runs ask, execute, verify.
+    # execute: interactive runs ask, execute, verify. The question is skipped only when
+    #   n1_delivery_auto_approve prints true (N1-684: delivery.autoApprove opt-in, fullAuto,
+    #   single command, non-empty verifyCommand); queue and headless runs stay runbook.
     # Without jq the fallback cannot read compact JSON, so any "delivery" key fails closed
     # to runbook; none only when the config has no delivery block at all.
     if ! command -v jq >/dev/null 2>&1; then
@@ -596,6 +598,28 @@ n1_delivery_is_multi_step() {
     if ! command -v jq >/dev/null 2>&1 || [ ! -f "$f" ]; then printf 'false'; return 0; fi
     jq -r 'if ((.delivery.command // "") == "") and ((.delivery.steps | type) == "array")
            then "true" else "false" end' "$f" 2>/dev/null || printf 'false'
+}
+
+n1_delivery_auto_approve() {
+    # N1-684. Prints true only when the attended ssh Execute branch may skip its "Deploy now?"
+    # question: n1_delivery_action is execute (so jq is present and the run is neither a queue
+    # child nor headless), autonomy.fullAuto is true, delivery is a single command (not
+    # delivery.steps), delivery.autoApprove is the JSON boolean true, and delivery.command and
+    # delivery.verifyCommand are non-empty strings. Anything else, including a jq error,
+    # prints false (fail closed, D3).
+    local f out
+    f=$(n1_config_file)
+    if [ "$(n1_delivery_action)" = execute ] && [ "$(n1_fullauto_enabled)" = true ] \
+        && [ "$(n1_delivery_is_multi_step)" = false ] && [ -f "$f" ] \
+        && out=$(jq -r '(.delivery? | objects) as $d
+                 | ($d.autoApprove == true)
+                   and ($d.command | type == "string" and length > 0)
+                   and ($d.verifyCommand | type == "string" and length > 0)' "$f" 2>/dev/null) \
+        && [ "$out" = true ]; then
+        printf 'true'
+    else
+        printf 'false'
+    fi
 }
 
 n1_delivery_step() {
