@@ -9,7 +9,7 @@ Skills are lightweight controllers that delegate all heavy work:
 | n1-start | product-analyst, solution-architect, planner, implementer, qa-engineer agents + n1-brainstorm, n1-plan | Full pipeline. Brainstorm step uses brainstormer agent (interactive investigation runs in n1-refine). Implementation uses an implementer agent wrapping n1-implement. |
 | n1-review | code-reviewer, security-reviewer, developer agents | Review + fix loop |
 | n1-pr | tech-writer agent + inline git/gh/MCP | Doc update, push, create PR, update tracker |
-| n1-ci | developer agent + inline gh CLI | Post-PR CI watch, rerun flaky/infra failures (cap 3 per head SHA), classify failures, fix loop |
+| n1-ci | developer agent + inline gh CLI | Post-PR CI watch, stop at once on a conflicting PR (`n1_ci_conflict_gate`, `lib/poll.sh`; N1-702), rerun flaky/infra failures (cap 3 per head SHA), classify failures, fix loop |
 | n1-finish | (inline: gh + tracker MCP) | Merge verify, deploy watch, ticket close, worktree cleanup |
 | n1-release | (inline: gh + git + tracker MCP) | Git tag, GitHub Release (or custom procedure), tracker comment |
 | n1-release-test | post-deploy-verifier agent (Release Mode) + inline git/gh/tracker MCP | Standalone pre-release test pass: scope, case plan, automated run on dev, Confluence page, readiness signal. Not a step of n1-release; files no tickets |
