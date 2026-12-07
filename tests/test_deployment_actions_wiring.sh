@@ -380,6 +380,14 @@ check "release: all-skipped runs are reported as nothing deployed" 'all jobs wer
 check "release: workflow-created Release is still watched" 'not triggered \(all runs skipped\)' "$R4"
 check "release: no-deploy case is reported" 'No deployment workflow triggered by this release' "$R4"
 check "release: gh errors are not a deploy failure" 'This is not a deploy failure' "$R4"
+# --- N1-686: tag-push deploys are Category 5 and watched with the tag; release-only behavior unchanged
+check "release: tag-push deploy passes the tag to the watch" 'n1_wait_release_runs <sha> <grace> <remaining-minutes> "" release <TAG>' "$R4"
+check "release: release-only deploy keeps the 3-arg watch" 'n1_wait_release_runs <sha> <grace> <remaining-minutes> +# TAGPUSH = no' "$R4"
+check "release: tag-push deploy short-circuits only when the tag is not on origin" 'The tag is not on origin, so no deployment can run' "$R4"
+check "release: re-check hint covers tag-push runs" 'gh run list --commit <sha>`' "$R4"
+if grep -qF 'gh run list --event release' "$R4"; then echo "FAIL: release: re-check hint still filters to release events"; FAIL=1; else echo "PASS: release: re-check hint has no --event release"; fi
+check "ci-detection: Category 5 covers tag-push triggers" 'Category 5.*on: push: tags|on: push: tags.*Category 5|\| 5 \|.*on: push: tags' references/ci-detection.md
+check "init: Category 5 message names the tag push" 'on <release or tag push>' skills/n1-init/steps/09-finish-release.md
 check "release: SKILL.md forbids stopping after step 2" 'do not stop after step 2' skills/n1-release/SKILL.md
 
 # --- N1-568: § Command classifies Check: items as check (Manual: wins; backticks inside Check: stay check)
