@@ -197,7 +197,7 @@ test_covered() {
     export GIT_CEILING_DIRECTORIES="$TMP"
     g() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
     git init -q -b main "$repo"
-    g commit -q --allow-empty -m 'A [T-1] [T-8] [T-9] [T-7-old] bad.id T-130 [T-6]'; a=$(g rev-parse HEAD)
+    g commit -q --allow-empty -m 'A [T-1] [T-8] [T-9] [T-16] [T-7-old] bad.id T-130 [T-6]'; a=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'B (OWN) T-2 [T-4]'; b=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'T-14 id at the start of the message'; c14=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'subject' -m 'T-15 id on a later line'; c15=$(g rev-parse HEAD)
@@ -222,6 +222,10 @@ test_covered() {
     printf '# R\n\n## Deployment Actions\n\n### After deploy\n\n- [ ] #1 restart worker\n' > "$home/memory/T-8/runbook.md"
     mk T-9 true "$a"                 # all actions ticked -> ok
     printf '# R\n\n## Deployment Actions\n\n### After deploy\n\n- [x] #1 restart worker\n\n## Notes\n\n- [ ] unrelated todo\n' > "$home/memory/T-9/runbook.md"
+    mk T-16 true "$a"                # N1-695: helper-written ssh runbook, After row after the delivery text -> actions
+    printf '5\tafter\tafter\tManual: restart worker\n' > "$TMP/rows-T-16.tsv"
+    echo "$SSH_CFG" > "$TEST_CONFIG"
+    N1_HOME="$home" n1_delivery_runbook T-16 "$a" 0 "$TMP/rows-T-16.tsv" >/dev/null
     mk T-10 true "$x"                # equal to X -> ok
     mk T-14 true "$c14"              # id at the very start of the message -> ok
     mk T-15 true "$c15"              # id on a later line of the body -> ok
@@ -232,7 +236,7 @@ test_covered() {
     before=$(cat "$home"/memory/*/overview.md "$home"/memory/*/runbook.md | cksum)
     nf_before=$(find "$home" | wc -l)
     out=$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN | LC_ALL=C sort)
-    exp=$(printf '%s\n' "T-1 $a ok" "T-10 $x ok" "T-14 $c14 ok" "T-15 $c15 ok" "T-2 ${b:0:7} ok" "T-8 $a actions" "T-9 $a ok" | LC_ALL=C sort)
+    exp=$(printf '%s\n' "T-1 $a ok" "T-10 $x ok" "T-14 $c14 ok" "T-15 $c15 ok" "T-16 $a actions" "T-2 ${b:0:7} ok" "T-8 $a actions" "T-9 $a ok" | LC_ALL=C sort)
     assert_eq "covered: exact candidate set" "$exp" "$out"
     after=$(cat "$home"/memory/*/overview.md "$home"/memory/*/runbook.md | cksum)
     nf_after=$(find "$home" | wc -l)
@@ -248,7 +252,7 @@ test_covered() {
     assert_eq "covered: outside a git repo -> nothing" "" "$(cd "$home" && N1_HOME="$home" n1_delivery_covered "$x" OWN)"
     assert_eq "covered: empty N1_HOME -> nothing" "" "$(cd "$repo" && N1_HOME='' n1_delivery_covered "$x" OWN)"
     assert_eq "covered: earlier X covers fewer tickets" "T-1 $a ok" \
-        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$a" OWN | grep -v -e '^T-8 ' -e '^T-9 ')"
+        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$a" OWN | grep -v -e '^T-8 ' -e '^T-9 ' -e '^T-16 ')"
     unset GIT_CEILING_DIRECTORIES
 }
 
@@ -331,6 +335,55 @@ test_runbook_steps() {
     # Single-command runbooks never gain the key (AC3).
     assert_eq "runbook: single-command has no deploy_next_step" "" \
         "$(n1_read_frontmatter "$TMP/home/memory/T-9/overview.md" deploy_next_step)"
+}
+
+# --- N1-695: ssh runbook lists Deployment Actions in deploy order -----------------
+test_runbook_actions_order() {
+    export N1_HOME="$TMP/home"
+    local f="$TMP/home/memory/T-20/runbook.md" rows="$TMP/rows-T-20.tsv" lb ld lv la
+    printf '{"delivery":{"mode":"ssh","command":"touch %s/DEPLOYED20","verifyCommand":"touch %s/VERIFIED20"}}\n' "$TMP" "$TMP" > "$TEST_CONFIG"
+    printf '5\tbefore\tbefore\tManual: disable writes\n5\tbefore\tbefore\tCheck: queue is empty\n5\tafter\tafter\t`npm run backfill`\n5\tafter\tdrop\tCheck: health returns 200\n' > "$rows"
+    n1_delivery_runbook T-20 abc123 0 "$rows" >/dev/null
+    lb=$(grep -n '^- \[ \] #5 Manual: disable writes$' "$f" | cut -d: -f1 || true)
+    ld=$(grep -n 'Deploy command' "$f" | cut -d: -f1 || true)
+    lv=$(grep -n 'Verify command' "$f" | cut -d: -f1 || true)
+    la=$(grep -n '^- \[ \] #5 `npm run backfill`$' "$f" | cut -d: -f1 || true)
+    assert_eq "runbook-order: Before row listed" "yes" "$([ -n "$lb" ] && echo yes || echo no)"
+    assert_eq "runbook-order: Before check row listed, never run" "yes" \
+        "$(grep -qF -- '- [ ] #5 Check: queue is empty' "$f" && echo yes || echo no)"
+    assert_eq "runbook-order: Before < deploy < verify < After" "yes" \
+        "$([ -n "$lb" ] && [ -n "$ld" ] && [ -n "$lv" ] && [ -n "$la" ] && [ "$lb" -lt "$ld" ] && [ "$ld" -lt "$lv" ] && [ "$lv" -lt "$la" ] && echo yes || echo no)"
+    assert_eq "runbook-order: dropped (passed) check omitted" "0" "$(grep -c 'health returns 200' "$f" || true)"
+    assert_eq "runbook-order: two Deployment Actions sections" "2" "$(grep -c '^## Deployment Actions$' "$f" || true)"
+    assert_eq "runbook-order: delivery text under its own heading" "1" "$(grep -c '^## Deploy$' "$f" || true)"
+    assert_eq "runbook-order: nothing executed" "no" \
+        "$([ -e "$TMP/DEPLOYED20" ] || [ -e "$TMP/VERIFIED20" ] && echo yes || echo no)"
+    # No rows: output identical to the 2-argument call (missing file, empty file).
+    n1_delivery_runbook T-21 abc123 >/dev/null
+    cp "$TMP/home/memory/T-21/runbook.md" "$TMP/rb-T-21.base"
+    n1_delivery_runbook T-21 abc123 0 "$TMP/missing.tsv" >/dev/null
+    assert_eq "runbook-order: missing rows file -> unchanged output" "" \
+        "$(diff "$TMP/rb-T-21.base" "$TMP/home/memory/T-21/runbook.md" || true)"
+    : > "$TMP/empty.tsv"
+    n1_delivery_runbook T-21 abc123 0 "$TMP/empty.tsv" >/dev/null
+    assert_eq "runbook-order: empty rows file -> unchanged output" "" \
+        "$(diff "$TMP/rb-T-21.base" "$TMP/home/memory/T-21/runbook.md" || true)"
+    # Only After rows: no Before section and no Deploy heading; After section follows the verify command.
+    printf '5\tafter\tafter\tManual: warm the cache\n' > "$rows"
+    n1_delivery_runbook T-22 abc123 0 "$rows" >/dev/null
+    f="$TMP/home/memory/T-22/runbook.md"
+    assert_eq "runbook-order: after-only has no Deploy heading" "0" "$(grep -c '^## Deploy$' "$f" || true)"
+    assert_eq "runbook-order: after-only lists the row last" "- [ ] #5 Manual: warm the cache" "$(tail -1 "$f")"
+}
+
+test_runbook_unknown_rows() {
+    export N1_HOME="$TMP/home"
+    printf '{"delivery":{"mode":"ssh","command":"true"}}\n' > "$TEST_CONFIG"
+    n1_delivery_runbook T-23 abc123 0 unknown >/dev/null
+    local f="$TMP/home/memory/T-23/runbook.md"
+    assert_eq "runbook-unknown: lists an unticked row" "1" "$(grep -c '^- \[ \] ' "$f" || true)"
+    assert_eq "runbook-unknown: pending flag set" "true" "$(n1_read_frontmatter "$TMP/home/memory/T-23/overview.md" deploy_pending)"
+    assert_eq "runbook-unknown: Deployment Actions heading present" "1" "$(grep -c '^## Deployment Actions$' "$f" || true)"
 }
 
 # --- Skill wiring ---------------------------------------------------------------
@@ -467,7 +520,17 @@ test_wiring() {
         "$(grep -cF 'not needed (repo-only paths)' "$s/n1-finish/steps/06-cleanup.md" || true)"
 
     # Non-regression: the PR / local-merge / deploy-watch step files and n1-start's finish step are not touched.
-    assert_eq "non-regression: 02-merge has no delivery logic" "0" "$(grep -c 'delivery' "$s/n1-finish/steps/02-merge.md" || true)"
+    # N1-695: 02-merge reads delivery only for the headless ssh Before-row exemption.
+    local m2="$s/n1-finish/steps/02-merge.md"
+    assert_eq "02-merge: delivery read once, for the ssh exemption" "1" "$(grep -c 'n1_delivery_action' "$m2" || true)"
+    assert_eq "02-merge: ssh headless continues to the merge" "yes" \
+        "$(grep -F '`delivery:runbook`' "$m2" | grep -qF 'continue to 3.3 and 3.4' && echo yes || echo no)"
+    assert_eq "02-merge: exemption needs an empty deployWatch.workflowName" "yes" \
+        "$(grep -F '`delivery:runbook`' "$m2" | grep -F 'workflowName' | grep -qF 'continue to 3.3 and 3.4' && echo yes || echo no)"
+    assert_eq "02-merge: non-ssh headless still writes the runbook and stops" "yes" \
+        "$(grep -F '`delivery:none`' "$m2" | grep -qF 'Deployment actions pending for <ID>. Resume with `n1-finish <ID>`' && echo yes || echo no)"
+    assert_eq "02-merge: attended walk before the merge unchanged" "yes" \
+        "$(grep -qF 'Merge blocked: before-deploy actions are not complete' "$m2" && echo yes || echo no)"
     assert_eq "non-regression: 03-deploy has no delivery logic" "0" "$(grep -c 'delivery\.' "$s/n1-finish/steps/03-deploy.md" || true)"
     assert_eq "non-regression: n1-start finish gate has no delivery logic" "0" "$(grep -c 'delivery' "$s/n1-start/steps/finish.md" || true)"
 }
@@ -553,8 +616,65 @@ test_wiring_multi_step() {
         "$(grep -qF '.delivery.steps' "$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md" && echo yes || echo no)"
 }
 
+# --- N1-695: 03b gates the deploy on Before deploy rows ---------------------------
+test_wiring_before_rows() {
+    local step="$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md" bw rb sk ms ad
+    bw=$(section "$step" '## Before deploy actions')
+    rb=$(section "$step" '## Runbook branch')
+    sk=$(section "$step" '## Repo-only skip')
+    ms=$(section "$step" '## Multi-step execute')
+    ad="$REPO_ROOT/skills/n1-finish/references/after-deploy-actions.md"
+    assert_eq "before-rows: routing runs it first for delivery:execute" "yes" \
+        "$(grep -F -- '- `delivery:execute` →' "$step" | grep -qF '**Before deploy actions**' && echo yes || echo no)"
+    local bl sl xl
+    bl=$(grep -n '^## Before deploy actions' "$step" | cut -d: -f1)
+    sl=$(grep -n '^## Repo-only skip' "$step" | cut -d: -f1)
+    xl=$(grep -n '^## Execute branch' "$step" | cut -d: -f1)
+    assert_eq "before-rows: section precedes the Repo-only skip" "yes" \
+        "$([ -n "$bl" ] && [ -n "$sl" ] && [ "$bl" -lt "$sl" ] && echo yes || echo no)"
+    assert_eq "before-rows: section precedes the Execute branch" "yes" \
+        "$([ -n "$bl" ] && [ -n "$xl" ] && [ "$bl" -lt "$xl" ] && echo yes || echo no)"
+    assert_eq "before-rows: walks PHASE=before" "yes" "$(grep -qF 'PHASE=before' <<<"$bw" && echo yes || echo no)"
+    assert_eq "before-rows: not a LATE walk" "0" "$(grep -c 'LATE=1' <<<"$bw" || true)"
+    assert_eq "before-rows: no double walk after Step 2" "yes" \
+        "$(grep -qF 'Step 2 found the PR `OPEN`' <<<"$bw" && echo yes || echo no)"
+    assert_eq "before-rows: aborted walk blocks the deploy" "yes" \
+        "$(grep -F 'WALK=aborted' <<<"$bw" | grep -qF 'Do not deploy' && grep -F 'WALK=aborted' <<<"$bw" | grep -qF '**STOP.**' && echo yes || echo no)"
+    local top
+    top=$(sed -n '/^A=\$(n1_delivery_action)/,/^```$/p' "$step")
+    assert_eq "fail-closed: entry snippet derives <n> from <SHA> and reports a failed lookup" "yes" \
+        "$(grep -qF 'commits/$SHA/pulls' <<<"$top" && grep -qF '|| echo pr-lookup:failed' <<<"$top" && echo yes || echo no)"
+    assert_eq "fail-closed: entry snippet prints the PR number" "yes" \
+        "$(grep -qF 'echo "pr:${PR:-none}"' <<<"$top" && echo yes || echo no)"
+    assert_eq "fail-closed: pr-lookup:failed runs the runbook with ROWS=unknown and stops" "yes" \
+        "$(grep -F -- '`pr-lookup:failed`' "$step" | grep -F 'Runbook branch steps 1 and 3 with `ROWS=unknown`' | grep -qF '**STOP.**' && echo yes || echo no)"
+    assert_eq "fail-closed: repo-only fetch-failed keeps the ticket open" "yes" \
+        "$(grep -F 'fetch-failed' <<<"$sk" | grep -qF 'ROWS=unknown' && echo yes || echo no)"
+    assert_eq "fail-closed: runbook branch writes ROWS=unknown on a failed parse" "yes" \
+        "$(grep -F 'fetch-failed' <<<"$rb" | grep -qF 'ROWS=unknown' && echo yes || echo no)"
+    assert_eq "fail-closed: before walk fetch-failed uses ROWS=unknown" "yes" \
+        "$(grep -F 'fetch-failed' <<<"$bw" | grep -qF 'ROWS=unknown' && echo yes || echo no)"
+    local pl el
+    pl=$(grep -n 'pr-lookup:failed. (N1-695' "$step" | cut -d: -f1)
+    el=$(grep -n '^- .delivery:execute. →' "$step" | cut -d: -f1)
+    assert_eq "fail-closed: lookup-failed rule precedes the routing lines" "yes" \
+        "$([ -n "$pl" ] && [ -n "$el" ] && [ "$pl" -lt "$el" ] && echo yes || echo no)"
+    assert_eq "runbook branch: passes the parsed rows" "yes" \
+        "$(grep -qF 'n1_delivery_runbook "<ID>" "<SHA>" 0 "$ROWS"' <<<"$rb" && echo yes || echo no)"
+    assert_eq "multi-step: both resume calls pass the rows" "2" \
+        "$(grep -cF 'n1_delivery_runbook "<ID>" "<SHA>" <K> "$ROWS"' <<<"$ms" || true)"
+    assert_eq "repo-only: Before rows go to § Runbook" "yes" \
+        "$(grep -qF '§ Runbook with `ID=<ID>`' <<<"$sk" && echo yes || echo no)"
+    assert_eq "repo-only: ticket stays open with Before rows" "yes" \
+        "$(grep -qF 'Before-deploy actions pending for <ID>' <<<"$sk" && echo yes || echo no)"
+    assert_eq "after-deploy: LATE walk skipped after the 03b walk" "yes" \
+        "$(grep -F 'delivery:execute' "$ad" | grep -qF 'skip the `LATE=1` walk' && echo yes || echo no)"
+}
+
 test_wiring
 test_wiring_multi_step
+test_wiring_before_rows
+test_runbook_unknown_rows
 test_wiring_covered
 test_action
 test_action_no_jq
@@ -565,6 +685,7 @@ test_skip_no_jq
 test_runbook_never_executes
 test_multi_step_helpers
 test_runbook_steps
+test_runbook_actions_order
 test_covered
 test_finish_line_set
 

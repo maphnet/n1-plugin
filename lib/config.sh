@@ -651,8 +651,26 @@ n1_delivery_step() {
     fi
 }
 
+_n1_runbook_actions() {
+    # N1-695. Usage: _n1_runbook_actions <before|after> <rows-tsv> <resume-arg>
+    # Prints a "## Deployment Actions" section with the <phase> rows of a § Parse TSV
+    # (PR, orig phase, phase, item; references/deployment-actions.md), one "- [ ] #<PR> <item>"
+    # line each, or nothing when the file is absent or holds no such row. Never runs a row.
+    local phase="$1" rows="$2" res="$3" title='After deploy'
+    if [ "$rows" = unknown ]; then   # parse failed: keep one unticked row so n1_delivery_covered never reports ok
+        [ "$phase" = before ] || return 0
+        printf '## Deployment Actions\n\n`n1-finish %s` asks before each action and ticks it in the PR body.\n\n### Before deploy\n\n- [ ] The merged PR deployment actions could not be read; re-run `n1-finish %s`\n' "$res" "$res"
+        return 0
+    fi
+    { [ -n "$rows" ] && [ -f "$rows" ]; } || return 0
+    awk -F'\t' -v p="$phase" '$3 == p { f = 1 } END { exit !f }' "$rows" || return 0
+    [ "$phase" = before ] && title='Before deploy'
+    printf '## Deployment Actions\n\n`n1-finish %s` asks before each action and ticks it in the PR body.\n\n### %s\n\n' "$res" "$title"
+    awk -F'\t' -v p="$phase" '$3 == p { s = $4; for (i = 5; i <= NF; i++) s = s "\t" $i; print "- [ ] #" $1 " " s }' "$rows"
+}
+
 n1_delivery_runbook() {
-    # NP-219. Usage: n1_delivery_runbook <ID> [merge-sha] [first-step]
+    # NP-219. Usage: n1_delivery_runbook <ID> [merge-sha] [first-step] [rows-tsv]
     # Writes $N1_HOME/memory/<ID>/runbook.md with the configured deploy/verify commands and
     # sets overview.md deploy_pending: true (+ deploy_merge_sha when the merge already
     # happened, so `n1-finish <ID>` skips straight to the deploy). NEVER executes either
@@ -660,7 +678,11 @@ n1_delivery_runbook() {
     # NP-240: with delivery.steps, lists the steps from index <first-step> (default 0) and
     # records it as overview deploy_next_step, so a resumed walk starts there and steps
     # that already ran are never offered again.
-    local id="$1" sha="${2:-}" first="${3:-0}" dir ov cmd verify multi
+    # N1-695: [rows-tsv] is a § Parse TSV of the merged PR's unticked Deployment Actions. Its
+    # before rows are listed ahead of the delivery text and its after rows after the verify
+    # command, so the one file reads in deploy order; nothing is run.
+    # The literal "unknown" (the PR body or PR number could not be read) writes one unticked row instead.
+    local id="$1" sha="${2:-}" first="${3:-0}" rows="${4:-}" dir ov cmd verify multi pre post
     case "$first" in ''|*[!0-9]*) first=0 ;; esac
     local res="$id"
     case "$id" in queue-*) res='<final PR number>' ;; esac   # N1-462: n1-finish refuses a queue- ID
@@ -671,6 +693,8 @@ n1_delivery_runbook() {
     multi=$(n1_delivery_is_multi_step)
     {
         printf '# Deploy runbook: %s\n\n' "$id"
+        pre=$(_n1_runbook_actions before "$rows" "$res")
+        [ -z "$pre" ] || printf '%s\n\n## Deploy\n\n' "$pre"
         if [ -n "$sha" ]; then
             printf 'Merged at `%s`. The deploy is pending.\n\n' "$sha"
         else
@@ -692,6 +716,8 @@ n1_delivery_runbook() {
         if [ -n "$verify" ]; then
             printf '\nVerify command:\n\n```\n%s\n```\n' "$verify"
         fi
+        post=$(_n1_runbook_actions after "$rows" "$res")
+        [ -z "$post" ] || printf '\n%s\n' "$post"
     } > "$dir/runbook.md"
     if [ ! -f "$ov" ]; then printf -- '---\n---\n' > "$ov"; fi
     n1_write_frontmatter "$ov" deploy_pending true

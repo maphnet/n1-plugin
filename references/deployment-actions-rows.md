@@ -215,6 +215,7 @@ ID="<ID>"
 OUT="<TSV path>"
 SHA="<merge SHA, or empty when not merged>"
 DIR="$N1_HOME/memory/$ID"; F="$DIR/runbook.md"; OV="$DIR/overview.md"
+RES="$ID"; case "$ID" in queue-*) RES='<final PR number>';; esac   # the entry refuses a queue- ID
 mkdir -p "$DIR"
 if [ -f "$F" ]; then sed '/^## Deployment Actions$/,$d' "$F" > "$F.tmp" && mv "$F.tmp" "$F"; fi
 if ! awk -F'\t' '$3 == "before" || $3 == "after" { f = 1 } END { exit !f }' "$OUT"; then
@@ -222,7 +223,7 @@ if ! awk -F'\t' '$3 == "before" || $3 == "after" { f = 1 } END { exit !f }' "$OU
 else
   [ -f "$F" ] || printf '# Deploy runbook: %s\n' "$ID" > "$F"
   {
-    printf '\n## Deployment Actions\n\nResume with `n1-finish %s`: it asks before each action and ticks it in the PR body.\n' "$ID"
+    printf '\n## Deployment Actions\n\nResume with `n1-finish %s`: it asks before each action and ticks it in the PR body.\n' "$RES"
     printf '\n### Before deploy\n\n'; awk -F'\t' '$3 == "before" { print "- [ ] #" $1 " " $4 }' "$OUT"
     printf '\n### After deploy\n\n'; awk -F'\t' '$3 == "after" { print "- [ ] #" $1 " " $4 }' "$OUT"
   } >> "$F"
@@ -233,4 +234,4 @@ else
 fi
 ```
 
-The section is always last in `runbook.md`, so a re-run replaces it instead of duplicating it. `n1_delivery_runbook` (SSH delivery) rewrites the file without this section. The PR body still holds every unticked item, so a resumed `n1-finish` offers them again. The runbook holds item text only (names, never secret values) and is never posted to the tracker.
+The section is always last in `runbook.md`, so a re-run replaces it instead of duplicating it. `n1_delivery_runbook` (SSH delivery) writes the action sections itself, Before deploy rows ahead of the delivery text and After deploy rows after the verify command, so with SSH delivery only the 03b Repo-only skip (no delivery text) calls this section. The PR body still holds every unticked item, so a resumed `n1-finish` offers them again. The runbook holds item text only (names, never secret values) and is never posted to the tracker.
