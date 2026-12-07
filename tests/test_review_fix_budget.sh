@@ -222,15 +222,15 @@ eq "C9 an unreadable review.md fails closed" "missing: review.md" "$(n1_fix_veri
 
 # ---- N1-703: same-class finding with two locations keeps one identity ----
 L="$T/loc"; mkdir -p "$L"
-loc_review() { # <file> ; writes a review.md with report body + single-location Index for CR-1
-    cat > "$1" <<'EOF'
+loc_review() { # <file> [locations] ; writes a review.md with report body + single-location Index for CR-1
+    cat > "$1" <<EOF
 ### Verdict: FAIL
 ## Code Review Findings
 
 ### High
 - **[CR-1]** Unquoted path variable in rm calls
   - File: lib/a.sh:10
-  - Locations: lib/a.sh:10, lib/b.sh:22
+  - Locations: ${2:-lib/a.sh:10, lib/b.sh:22}
   - Trigger: N1_HOME under a home directory with a space reaches both calls
   - Issue: word splitting deletes the wrong path
   - Impact: data loss outside the memory dir
@@ -240,10 +240,11 @@ Index:
 - [CR-1] High lib/a.sh:10 — Unquoted path variable in rm calls
 EOF
 }
-loc_review "$L/review-prev.md"; loc_review "$L/review.md"   # cycle 2: lib/b.sh fixed, primary and title unchanged
+loc_review "$L/review-prev.md"; loc_review "$L/review.md" "lib/a.sh:10"   # cycle 2: lib/b.sh fixed, primary and title unchanged
 eq "L1 body lines (File/Locations/Trigger) never parse as Index lines: one blocking row" "1" "$(n1_review_blocking_ids "$L/review.md" | wc -l | tr -d ' ')"
 eq "L2 blocking row carries the primary file and the class title" "CR-1|High|lib/a.sh|Unquoted path variable in rm calls" "$(n1_review_blocking_ids "$L/review.md" | tr '\t' '|')"
 fp_of() { n1_review_blocking_ids "$1" | { IFS=$'\t' read -r _ _ f t; n1_fingerprint_finding "$f" "$t"; }; }
+cmp -s "$L/review-prev.md" "$L/review.md" && { echo "FAIL L3 fixture bodies are identical"; FAIL=$((FAIL+1)); }
 eq "L3 same fingerprint across cycles while a secondary location is fixed" "$(fp_of "$L/review-prev.md")" "$(fp_of "$L/review.md")"
 : > "$L/fingerprints.jsonl"; rm -f "$L/review-status.md"
 eq "L4 no status line: same ID + same primary file -> carried" "resolved=0 carried=1 new=0 unlabeled=1" "$(n1_fix_states "$L" 1)"
