@@ -111,7 +111,7 @@ line_has "n1-brainstorm never re-asks refined decisions" '**Refined decisions:**
 # --- Task 6: n1-refine dispatcher + fetch
 R=skills/n1-refine
 has "refine skill named" 'name: n1-refine' "$R/SKILL.md"
-has "refine argument-hint" 'argument-hint: "<ticket-id>... [--investigate]"' "$R/SKILL.md"
+has "refine argument-hint" 'argument-hint: "[<ticket-id>...] [--investigate]"' "$R/SKILL.md"
 has "refine requires a ticket ID" 'Run `/n1:n1-ticket` first' "$R/SKILL.md"
 has "refine documents queue-plan order" 'Run refine before `n1-queue --plan`' "$R/SKILL.md"
 has "fetch disables enrichment" 'enrichmentEnabled=false' "$R/steps/01-fetch.md"
@@ -600,5 +600,26 @@ line_has "N1-706: label uses the Step 5 verdict" '§ Readiness label' 'Step 5 ve
 L=skills/n1-refine/steps/02-loop.md
 line_has "N1-706: loop names both readiness labels" '`n1-ready`' '`n1-not-ready`' "$L"
 line_has "N1-706: loop points at the reference section" 'Executable without questions: yes' '§ Readiness label' "$L"
+
+# --- N1-711: bare call lists need-refine tickets and asks before refining
+# Catches: a bare call falling into the brain-dump message; refine running before approval; a search not limited to open
+# need-refine tickets or ignoring the service; more than one Recommended option; YouTrack reaching the search.
+PK=skills/n1-refine/steps/00-pick.md
+line_has "N1-711: empty argument reads 00-pick.md" 'Empty argument' 'skills/n1-refine/steps/00-pick.md' skills/n1-refine/SKILL.md
+has "N1-711: brain-dump message kept" 'n1-refine works on an existing ticket. Run `/n1:n1-ticket` first' skills/n1-refine/SKILL.md
+has "N1-711: nothing before approval" 'Nothing is refined and nothing is written to the tracker before the user approves.' "$PK"
+has "N1-711: pick gate prints batch, edit and versionMcp" 'edit=$(n1_config_val '"'"'.tracker.operations.editTicket'"'"') versionMcp=' "$PK"
+has "N1-711: pick gate prints batchRead" "batch=\$(n1_config_val '.tracker.operations.batchRead')" "$PK"
+has "N1-711: search is need-refine and open" 'labels = "need-refine" AND statusCategory != Done' "$PK"
+has "N1-711: search capped at 50" 'maxResults 50' "$PK"
+has "N1-711: service clause helper" 'n1_groom_service_clause' "$PK"
+has "N1-711: title-prefix check from goal.md" 'skills/n1-queue/steps/goal.md' "$PK"
+has "N1-711: rows helper" 'n1_groom_pick_rows' "$PK"
+has "N1-711: table has Summary and Open point" '| # | Ticket | Title | Summary | Open point |' "$PK"
+has "N1-711: YouTrack or no tickets names n1-groom" '/n1:n1-groom' "$PK"
+has "N1-711: cancel writes nothing" 'Cancelled. Nothing was refined or written.' "$PK"
+has "N1-711: two or more keys run through 00-list.md" 'skills/n1-refine/steps/00-list.md' "$PK"
+before "N1-711: question before hand-off" '## Step 5: Question' '## Step 6: Hand-off' "$PK"
+[ "$(grep -c '(Recommended)' "$PK" 2>/dev/null)" = 1 ] && echo "PASS: N1-711: exactly one Recommended option" || { echo "FAIL: N1-711: exactly one Recommended option"; FAIL=1; }
 
 exit $FAIL

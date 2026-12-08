@@ -1,7 +1,7 @@
 ---
 name: n1-refine
-description: "Use when a tracker ticket has open decisions, unclear scope or unverified claims to settle with the user before the autonomous pipeline runs: /n1:n1-refine <ID>... [--investigate]"
-argument-hint: "<ticket-id>... [--investigate]"
+description: "Use when a tracker ticket has open decisions, unclear scope or unverified claims to settle with the user before the autonomous pipeline runs; a bare call lists the need-refine tickets n1-groom labeled: /n1:n1-refine [<ID>...] [--investigate]"
+argument-hint: "[<ticket-id>...] [--investigate]"
 model: sonnet
 effort: medium
 ---
@@ -27,7 +27,7 @@ If the output shows `N1_NOT_CONFIGURED` — N1 is not configured. Tell the user:
 
 ## Input
 
-`INVESTIGATE=true` when the argument contains `--investigate` (with several tickets it applies to each); strip the flag. The argument holds one or more ticket IDs or tracker URLs, separated by spaces or commas; resolve each, drop duplicates (first kept):
+`INVESTIGATE=true` when the argument contains `--investigate` (with several tickets it applies to each); strip the flag. Empty argument after that (a bare `/n1:n1-refine`): read `<N1_ROOT>/skills/n1-refine/steps/00-pick.md` and follow it instead of the rest of this section. Otherwise the argument holds one or more ticket IDs or tracker URLs, separated by spaces or commas; resolve each, drop duplicates (first kept):
 
 ```bash
 source ~/.n1/preamble.sh
