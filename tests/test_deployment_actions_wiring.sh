@@ -382,6 +382,7 @@ empty_check "7b safe default: required variable without default is not listed (A
 empty_check "7b safe default: empty defaults are not listed (AC3)" "$(safe_run emp "x: \${{ vars.EMPTY_D || '' }}" 'e = os.environ.get("E", "")')"
 empty_check "7b safe default: secrets and credential-like names are not listed (AC4)" "$(safe_run sec "x: \${{ secrets.DB_PW || 'x' }}" "y: \${{ vars.API_TOKEN || 'x' }}")"
 empty_check "7b safe default: connection-string names and userinfo defaults are not listed" "$(safe_run conn "x: process.env.DB_URL || 'postgres://u:p@h/d'" "y: process.env.SENTRY_DSN || 'x'" "z: process.env.MONGO_URI || 'x'" "w: process.env.TLS_PRIVATE_PEM || 'x'")"
+empty_check "7b safe default: expressions continuing past the literal are not listed" "$(safe_run expr 'a = os.getenv("MODE", "safe" if en else None)' 'b = os.getenv("NUM", 1e3)' 'c: process.env.X_V || "a" + y')"
 empty_check "7b safe default: defaulted and bare read of one name is not listed" "$(safe_run mix "x: \${{ vars.MIX_V || 'a' }}" 'y: ${{ vars.MIX_V }}')"
 empty_check "7b safe default: two defaults for one name are not listed" "$(safe_run two "x: \${{ vars.TWO_V || 'a' }}" "y: \${{ vars.TWO_V || 'b' }}")"
 # a name already present at the base is not new

@@ -135,8 +135,8 @@ Generate the PR title and body from implementation context.
    - **Safe defaults** (a new variable read that carries a non-empty literal default keeps current behavior when unset). After the diff scan, list the new names whose every added read has the same non-empty quoted or numeric default; secrets and credential-like names are never listed:
      ```bash
      A=$(git diff <base>...HEAD -U0 | grep -E '^\+[^+]')
-     D=$(printf '%s\n' "$A" | grep -oE "(vars\.|process\.env\.)[A-Za-z_][A-Za-z0-9_]*[[:space:]]*(\|\||\?\?)[[:space:]]*('[^']+'|\"[^\"]+\"|[0-9][0-9.]*)|([Gg]etenv|environ\.get)\([\"'][A-Za-z_][A-Za-z0-9_]*[\"'],[[:space:]]*('[^']+'|\"[^\"]+\"|[0-9][0-9.]*)" \
-       | sed -E "s/^(vars\.|process\.env\.)([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*(\|\||\?\?)[[:space:]]*/\2 /; s/^([Gg]etenv|environ\.get)\([\"']([A-Za-z_][A-Za-z0-9_]*)[\"'],[[:space:]]*/\2 /" \
+     D=$(printf '%s\n' "$A" | grep -oE "(vars\.|process\.env\.)[A-Za-z_][A-Za-z0-9_]*[[:space:]]*(\|\||\?\?)[[:space:]]*('[^']+'|\"[^\"]+\"|[0-9][0-9.]*)[[:space:]]*([;,)}]|$)|([Gg]etenv|environ\.get)\([\"'][A-Za-z_][A-Za-z0-9_]*[\"'],[[:space:]]*('[^']+'|\"[^\"]+\"|[0-9][0-9.]*)[[:space:]]*([;,)}]|$)" \
+       | sed -E "s/^(vars\.|process\.env\.)([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*(\|\||\?\?)[[:space:]]*/\2 /; s/^([Gg]etenv|environ\.get)\([\"']([A-Za-z_][A-Za-z0-9_]*)[\"'],[[:space:]]*/\2 /; s/[[:space:]]*[;,)}]?$//" \
        | grep -viE '^[A-Za-z0-9_]*(TOKEN|SECRET|KEY|PASS|PWD|CRED|AUTH|DSN|URI|PRIVATE|CERT)' | grep -vE '://[^/ ]*@')
      S=$(printf '%s\n' "$A" | grep -oE '(vars|secrets)\.[A-Za-z_][A-Za-z0-9_]*|process\.env\.[A-Za-z_][A-Za-z0-9_]*|[Gg]etenv\(.[A-Za-z_][A-Za-z0-9_]*|environ(\.get\(|\[).[A-Za-z_][A-Za-z0-9_]*|ENV\[.[A-Za-z_][A-Za-z0-9_]*' | sed -E 's/.*[^A-Za-z0-9_]//')
      printf '%s\n' "$D" | sort -u | while read -r n d; do
@@ -145,7 +145,7 @@ Generate the PR title and body from implementation context.
          && ! git grep -qw -- "$n" <base> && echo "$n $d"
      done
      ```
-     Each output line is `NAME DEFAULT`. Write no `Manual:` row for NAME (any of the three row kinds above), except that a listed name you judge credential-like keeps its `Manual: set secret` row and gets no `## Changes` line, and add one line per name to `## Changes`: `- **Deploy config:** NAME (default DEFAULT)`. Empty defaults, `None`, other variables, unquoted words, a name with any read that has no default, and names with two different defaults print nothing and keep their row.
+     Each output line is `NAME DEFAULT`. Write no `Manual:` row for NAME (any of the three row kinds above), except that a listed name you judge credential-like keeps its `Manual: set secret` row and gets no `## Changes` line, and add one line per name to `## Changes`: `- **Deploy config:** NAME (default DEFAULT)`. Empty defaults, `None`, other variables, unquoted words, expressions that continue past the literal (`"a" if x else None`, `1e3`), a name with any read that has no default, and names with two different defaults print nothing and keep their row.
    - **Auto-applied migrations** (only when the diff scan found a new migration file). Check whether a committed deploy entry point runs the migrations itself:
      ```bash
      (cd "$(git rev-parse --show-toplevel)" && git ls-files -z -- '*entrypoint*.sh' '*Dockerfile*' '*docker-compose*.y*ml' '*Procfile' '.github/workflows/*deploy*' '*helm/*' '*charts/*' '*k8s/*' \
