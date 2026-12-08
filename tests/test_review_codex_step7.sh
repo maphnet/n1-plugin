@@ -179,6 +179,50 @@ has "fix scope: mixed fix is trimmed, not reset" "$OUT" "trimmed="
 eq "fix scope: in-scope change kept" "a.txt" "$(git diff --name-only "$START" HEAD)"
 [ -e "$MEM/codex-gate-blocked" ] && no "fix scope: trim leaves no push block" || ok "fix scope: trim leaves no push block"
 rm -f "$MEM/codex-gate-blocked" "$MEM"/codex-bg.* "$MEM/codex-blocked-fix.patch"
+# N1-522: a gate that prints nothing (gate-unavailable) with fix commits saves the patch before the reset.
+printf '%s %s\n' "$(date +%s)" "$BASE_SHA" > "$MEM/codex-bg.started"
+mkdir -p "$T/nogate/lib" "$T/nogate/scripts"; printf '#!/bin/bash\nexit 1\n' > "$T/nogate/scripts/codex-push-gate.sh"
+unavail() { _n1_review_step_dir="$T/nogate/lib" n1_review_fix_scope "$1"; }
+P="$MEM/codex-blocked-fix.patch"
+START=$(git rev-parse HEAD); echo unavail >> a.txt; gc -am unavail-fix; TIP=$(git rev-parse HEAD)
+OUT=$(unavail "$START")
+has "unavail: patch written and reported" "$OUT" "push:blocked paths=gate-unavailable reset=$TIP patch=$P"
+eq "unavail: HEAD back at the pre-fix SHA" "$START" "$(git rev-parse HEAD)"
+[ -s "$P" ] && ok "unavail: patch is non-empty" || no "unavail: patch is non-empty"
+eq "unavail: patch mode 600" "600" "$(stat -c %a "$P" 2>/dev/null || stat -f %Lp "$P")"
+git apply --check "$P" 2>/dev/null && ok "unavail: patch re-applies the dropped fix on START" || no "unavail: patch re-applies the dropped fix on START"
+[ -e "$MEM/codex-gate-blocked" ] && no "unavail: saved reset leaves no push block" || ok "unavail: saved reset leaves no push block"
+eq "unavail: no new commit -> push:none" "push:none" "$(unavail "$(git rev-parse HEAD)" | head -n 1)"
+# Patch cannot be written (path is a directory): commits stay, kept= writes the marker.
+rm -f "$P"; mkdir -p "$P"
+START=$(git rev-parse HEAD); echo unwritable >> a.txt; gc -am unwritable-fix; TIP=$(git rev-parse HEAD)
+OUT=$(unavail "$START")
+has "unavail: unwritable patch keeps the commits" "$OUT" "push:blocked paths=gate-unavailable kept=$TIP"
+eq "unavail: HEAD unchanged when the patch cannot be written" "$TIP" "$(git rev-parse HEAD)"
+[ -e "$MEM/codex-gate-blocked" ] && ok "unavail: kept= writes the push block" || no "unavail: kept= writes the push block"
+rmdir "$P"; rm -f "$MEM/codex-gate-blocked"; git reset -q --keep "$START"
+# CX-1: an ignored local file at a path the fix created is not overwritten by the reset: tip kept, marker written.
+printf 'ign.txt\n' >> "$(git rev-parse --git-dir)/info/exclude"
+echo orig > ign.txt; git add -f ign.txt; gc -m ign-base; START=$(git rev-parse HEAD)
+git rm -q --cached ign.txt; gc -m ign-untrack-fix; TIP=$(git rev-parse HEAD); echo local > ign.txt
+OUT=$(unavail "$START")
+has "unavail: untracked collision keeps the tip" "$OUT" "kept=$TIP"
+eq "unavail: HEAD unchanged on collision" "$TIP" "$(git rev-parse HEAD)"
+eq "unavail: ignored file intact" "local" "$(cat ign.txt)"
+[ -e "$MEM/codex-gate-blocked" ] && ok "unavail: collision writes the push block" || no "unavail: collision writes the push block"
+rm -f "$MEM/codex-gate-blocked" "$P" ign.txt; git reset -q --hard "$START"
+# Secret path in the range: no patch (a stale one is removed), commits still dropped.
+echo stale > "$P"
+START=$(git rev-parse HEAD); echo s > .env.local; git add .env.local; gc -m secret-fix; TIP=$(git rev-parse HEAD)
+OUT=$(unavail "$START")
+has "unavail: secret path resets" "$OUT" "push:blocked paths=gate-unavailable reset=$TIP"
+lacks "unavail: secret path writes no patch token" "$OUT" "patch="
+[ -e "$P" ] && no "unavail: secret path leaves no patch file" || ok "unavail: secret path leaves no patch file"
+eq "unavail: secret fix removed" "$START" "$(git rev-parse HEAD)"
+rm -f "$MEM/codex-gate-blocked" "$MEM"/codex-bg.* "$P"
+# The secret rule is duplicated from the gate script: both copies must match.
+eq "unavail: SECDENY matches the gate" "$(grep -o "SECDENY='[^']*'" "$REPO_ROOT/scripts/codex-push-gate.sh" | head -n 1)" \
+  "$(grep -o "SECDENY='[^']*'" "$REPO_ROOT/lib/codex-review.sh" | head -n 1)"
 
 # --- validate phase wiring (codex-triage-worker.md) ---
 W="$REPO_ROOT/skills/n1-pr/procedures/codex-triage-worker-validate.md"
@@ -207,7 +251,7 @@ FX="$REPO_ROOT/skills/n1-start/steps/fix.md"
 G=$(line_of 'n1_review_fix_scope "$PRE_FIX_SHA"' "$FX"); D=$(line_of 'FIX_CHANGED=$(git diff --name-only "$PRE_FIX_SHA" HEAD)' "$FX")
 [ -n "$G" ] && [ -n "$D" ] && [ "$G" -lt "$D" ] && ok "fix.md: scope gate runs before fix.diff" || no "fix.md: scope gate runs before fix.diff"
 has "fix.md: gate only when CX findings exist" "$(cat "$FX")" "grep -q '^- \[CX-[0-9]'"
-has "fix.md: kept= stops and escalates" "$(cat "$FX")" '`kept=` or `tree:restore-failed`: STOP and escalate'
+has "fix.md: kept= stops and escalates" "$(cat "$FX")" '`kept=` (reset failed or the patch could not be saved) or `tree:restore-failed`: STOP and escalate'
 has "fix.md: trimmed= keeps the in-scope fix" "$(cat "$FX")" 'trimmed=<sha>`: only the blocked paths were removed'
 has "review-codex.md: validate failure removes the codex-step7 marker" "$(cat "$RC")" 'rm -f "$N1_HOME/memory/$ID/codex-step7" "$N1_HOME/memory/$ID/codex-step7.pending"'
 SOFT_BLOCK=$(sed -n '/^SOFT-ONLY, after the developer returns/,/^\*\*Security findings/p' "$FX")
