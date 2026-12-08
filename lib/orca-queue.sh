@@ -443,7 +443,8 @@ n1_orca_worker_done() {
     # the run is over (N1-310): a PR is open (status pr) AND, when the unattended merge chain is authorized
     # (mergeOnFinish and fullAuto, as the runner's chain_authorized), overview.md carries the ## Finish block, else
     # step is done. A PR alone is not the end: the child still runs triage/CI/finish. Any other turn end sends
-    # nothing (a premature worker_done would let the runner release and relaunch a live child). A lost send is not
+    # nothing, and so does any turn end while overview.md carries `ask_wait` (N1-727: the child asked and waits for
+    # Orca to wake it) (a premature worker_done would let the runner release and relaunch a live child). A lost send is not
     # fatal: the runner reconciles from overview.md and worker liveness. Requires lib/queue.sh. Always returns 0.
     [ -n "${N1_ORCA_TASK:-}" ] && [ -n "${N1_ORCA_DISPATCH:-}" ] && [ -n "${N1_ORCA_SENTINEL:-}" ] || return 0
     local sent="${N1_ORCA_SENTINEL%.env}.sent" ov st url oc=failed a home="${N1_ORCA_SENTINEL%/queue/sentinels/*}"
@@ -452,6 +453,8 @@ n1_orca_worker_done() {
     # N1-271: a resumed worktree's overview keeps the previous attempt's terminal step until this worker rewrites it
     # (the runner wrote the identity file just before worker-start). ponytail: mtime order, not a run stamp.
     [ -z "${N1_ORCA_RESUME:-}" ] || [ "$ov" -nt "$N1_ORCA_SENTINEL" ] || return 0
+    # N1-727 D7: asked and ended the turn to wait for the reply (ask-mode): not a stop point. Cleared before any answer.
+    if [ -n "$(n1_read_frontmatter "$ov" ask_wait)" ]; then return 0; fi
     st=$(n1_queue_child_status "$ov" 0 1)
     case "$st" in
         escalated) ;;

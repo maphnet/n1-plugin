@@ -462,6 +462,27 @@ has "stop: PR url in body" "https://github.com/o/r/pull/7" "$(calls)"
 has "stop: sent from the worker terminal" "--from term-9" "$(calls)"
 stop
 eq "stop: sent exactly once" 1 "$(grep -c 'type worker_done' "$FAKE/calls")"
+# N1-727 D7: a worker that asked and ended its turn (ask_wait set) never sends worker_done, even at a terminal step;
+# the key is cleared before any answer is applied, so the real stop (including "Stop this ticket") still reports.
+rm -f "$N1_HOME/queue/sentinels/T-1.sent"
+printf -- '---\nstep: done\nask_wait: m-7 /q/.question-T-1.json\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$OV"
+reset; stop
+eq "stop: step done with ask_wait sends nothing (N1-727)" "" "$(grep worker_done "$FAKE/calls")"
+printf '{"autonomy":{"fullAuto":true},"finishWork":{"mergeOnFinish":true}}' > "$N1_HOME/config.json"
+printf -- '---\nstep: pr\nask_wait: m-7 /q/.question-T-1.json\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n## Finish\npr_url: https://github.com/o/r/pull/7\n' > "$OV"
+reset; stop
+eq "stop: fullAuto pr + Finish with ask_wait sends nothing (N1-727)" "" "$(grep worker_done "$FAKE/calls")"
+printf -- '---\nstep: pr\nask_wait: \n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n## Finish\npr_url: https://github.com/o/r/pull/7\n' > "$OV"
+reset; stop
+eq "stop: ask_wait cleared sends once (N1-727)" 1 "$(grep -c 'worker_done --outcome succeeded' "$FAKE/calls")"
+rm -f "$N1_HOME/config.json" "$N1_HOME/queue/sentinels/T-1.sent"
+printf -- '---\nstep: escalated\nask_wait: m-7 /q/.question-T-1.json\n---\n' > "$OV"
+reset; stop
+eq "stop: escalated with ask_wait sends nothing (N1-727)" "" "$(grep worker_done "$FAKE/calls")"
+printf -- '---\nstep: escalated\nask_wait: \n---\n' > "$OV"
+reset; stop
+has "stop: escalated after ask_wait cleared reports failed (N1-727)" "worker_done --outcome failed" "$(calls)"
+rm -f "$N1_HOME/queue/sentinels/T-1.sent"
 rm -f "$N1_HOME/queue/sentinels/T-1.sent"; printf -- '---\nstep: implement\n---\n' > "$OV"
 reset; stop
 eq "stop: mid-pipeline turn end sends nothing" "" "$(grep worker_done "$FAKE/calls")"
