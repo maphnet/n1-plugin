@@ -629,7 +629,9 @@ check "walk N1-692: A1 attended only" "the run is attended \(.mode:walk.\)" "$P"
 check "walk N1-692: A1 runbook never offers it" "queue and headless runs \(.mode:runbook.\) never offer it" "$P"
 check "walk N1-692: A1 dev-access.md exists" "dev-access\.md. exists" "$P"
 check "walk N1-692: A1 author gate passes" "the § Check step 0 author gate passes" "$P"
-check "walk N1-692: no check command before the pick" "no command of the check itself runs before the user picks it" "$P"
+check "walk N1-714: auto-check runs § Check steps 1-3 before the menu" "§ Check steps 1-3 run before the menu, with no pick" "$P"
+! grep -qF 'no command of the check itself runs before the user picks it' "$P" \
+    && echo "PASS: walk N1-714: N1-692 pick-only sentence removed" || { echo "FAIL: walk N1-714: N1-692 pick-only sentence still present"; FAIL=1; }
 check "walk N1-692: conditions fail leaves menus unchanged" "every menu stays exactly as without this option, and a \"check\" answer gets the message below" "$P"
 check "walk N1-692: A3 reuses § Check steps 1-3" "run § Check steps 1-3 unchanged" "$P"
 check "walk N1-692: A3 targets only dev-access.md hosts" "listed in .dev-access\.md. under .## URL or entry point." "$P"
@@ -643,6 +645,32 @@ check "walk N1-692: A4 pass and dev-only ticks with evidence" "CHECK=pass. and d
 check "walk N1-692: A4 pass but not dev-only never ticks" "CHECK=pass. but not dev-only → never tick" "$P"
 check "walk N1-692: A4 result line names what was not checked" 'Checked dev: pass — "<quoted line>"\. Not checked: <other environments, or "environment not named">\.' "$P"
 check "walk N1-692: A4 fail or refused never ticks and re-asks" "CHECK=refused. → never tick; say why and ask the same menu again" "$P"
+
+# --- N1-714: auto-check before the menu in attended n1-finish walks
+check "walk N1-714: gate sentence names the auto-check exception" "except the read-only auto-check of a Manual item in an attended n1-finish walk" "$P"
+check "walk N1-714: gate keeps never auto-resolve" "never auto-resolve, never pick an option on the user's behalf" "$P"
+check "walk N1-714: auto-check independent of postDeployVerification" "independent of .finishWork\.postDeployVerification\.enabled." "$P"
+check "walk N1-714: failing condition means no auto-check" "When any one fails, no auto-check runs, every menu stays exactly as without this option" "$P"
+check "walk N1-714: n1-release never auto-checks" "n1-release walks never offer it and never auto-check" "$P"
+check "walk N1-714: runbook never auto-checks" "queue and headless runs \(.mode:runbook.\) never offer it and never auto-check" "$P"
+check "walk N1-714: author mismatch means no auto-check" "A mismatch or a failed lookup means no auto-check and no option" "$P"
+check "walk N1-714: merged rows need every PR to pass the author gate" "Merged rows .*get the auto-check only when every merged PR passes" "$P"
+check "walk N1-714: mixed merged set never partly ticked" "a mixed set is never partly ticked" "$P"
+check "walk N1-714: Manual item applies the auto-check first" "first apply the \*\*auto-check\*\* below; a dev-only pass ticks the item and no menu follows" "$P"
+check "walk N1-714: plain and single-command rows, both phases, LATE" "It applies to plain and single-command Manual items, in both phases and with .LATE=1.." "$P"
+check "walk N1-714: every command printed before it runs" "Print each command before it runs" "$P"
+check "walk N1-714: pass and dev-only ticks without a question" "auto-check .CHECK=pass. and dev-only → § Tick and report .*ask no question" "$P"
+check "walk N1-714: pass not dev-only prints result, never ticks" "auto-check .CHECK=pass. but not dev-only → never tick; print .Checked dev: pass" "$P"
+check "walk N1-714: fail or refused shows reason then menu without Check it for me" "auto-check .CHECK=fail. or .CHECK=refused. → never tick; print the evidence or the refusal reason, then the menu without Check it for me" "$P"
+check "walk N1-714: menu without Check it for me is the three-option plain menu" "The \*\*menu without Check it for me\*\* is the three-option plain menu above for a plain Manual item" "$P"
+check "walk N1-714: single-command row keeps Run it for me menu without the hint" "four-option Run it for me menu without the .Reply \"check\". line" "$P"
+check "walk N1-714: offer only when no auto-check ran" "only when every condition holds and no auto-check ran for the item in this walk" "$P"
+check "walk N1-714: free text check after auto-check" "already checked: <reason>" "$P"
+check "walk N1-714: LATE check row keeps label and shows result" "the row keeps the label and shows the result" "$P"
+check "walk N1-714: host-less Check rows use dev-access.md targets" "a .Check:. item that names no host or URL takes its targets from .dev-access\.md. .## URL or entry point." "$P"
+check "walk N1-714: Check row naming a host keeps literal-host rule" "a .Check:. item that names a host keeps the literal-host rule" "$P"
+check "walk N1-714: host-less rule unchanged outside attended finish walks" "this rule is unchanged and a host-less item is .CHECK=refused." "$P"
+check "architecture.md documents the auto-check (N1-714)" "runs automatically before the question" references/architecture.md
 
 # --- N1-692: tech-writer step 7b writes the dev host for private repos (B1)
 check "tech-writer N1-692: dev host only for a private repo" "isPrivate --jq \.isPrivate. prints .true." "$TW"
