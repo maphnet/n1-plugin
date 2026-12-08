@@ -169,7 +169,13 @@ n1_notify_question() {
     d=$(_n1_notify_dir "${1:-}") && [ -s "$d/question.json" ] || return 1
     to=$(n1_notify_handle "$1") || return 1
     body=$(jq -r "$_N1_QUEUE_QRENDER" "$d/question.json" 2>/dev/null) && [ -n "$body" ] || return 1
-    jq -e '(.recommended // "") == ""' "$d/question.json" >/dev/null 2>&1 && body+=$'\n'"  $_N1_NOTIFY_NOREC"
+    # Project rule: the no-recommendation sentence goes before the option list, i.e. right after the one "Q:" line.
+    if jq -e '(.recommended // "") == ""' "$d/question.json" >/dev/null 2>&1; then
+        case "$body" in
+            *$'\n'*) body="${body%%$'\n'*}"$'\n'"  $_N1_NOTIFY_NOREC"$'\n'"${body#*$'\n'}" ;;
+            *) body+=$'\n'"  $_N1_NOTIFY_NOREC" ;;
+        esac
+    fi
     if [ "$_N1_NOTIFY_REPLY_WAKES" = 1 ]; then
         body+=$'\n'"Answer: orca orchestration reply --id <this message id> --body \"<answer>\", or type it in the $1 workspace."
     else
@@ -179,6 +185,7 @@ n1_notify_question() {
     [ "$ty" = question ] || return 1
     mid=$(jq -r '.result.message.id // .result.messageId // .result.id // empty' <<<"$out" 2>/dev/null)
     _n1_mail_ok_handle "$mid" || { echo "n1-notify: no message id in the question receipt" >&2; return 1; }
+    n1_notify_clear "$1"   # a superseded pending question counts as answered: a late reply to it is not applied
     printf '%s\n' "$mid" > "$d/.notify-pending" || return 1
     printf '%s\n' "$mid"
 }
@@ -220,11 +227,13 @@ n1_notify_check() {
     fi
     while IFS=$'\t' read -r ty mid rto subj body; do
         [ "$mid" = - ] && mid=""; [ "$rto" = - ] && rto=""
-        if [ -n "$pend" ] && [ "$rto" = "$pend" ] && [ "$got" = 0 ]; then
-            got=1; ans="$body"; [ "$ans" = - ] && ans=""
-            continue
-        fi
-        if [ -n "$rto" ] && { [ "$rto" = "$pend" ] || grep -qxF -- "$rto" "$d/.notify-answered" 2>/dev/null; }; then
+        if [ -n "$pend" ] && [ "$rto" = "$pend" ]; then
+            # An empty (or blank) reply is not an answer: shown as mail, the question stays pending.
+            if [ "$got" = 0 ] && [ "$body" != - ] && [ -n "${body// /}" ]; then
+                got=1; ans="$body"; continue
+            fi
+            [ "$got" = 1 ] && { _n1_notify_late "$d" "$mid"; continue; }
+        elif [ -n "$rto" ] && grep -qxF -- "$rto" "$d/.notify-answered" 2>/dev/null; then
             _n1_notify_late "$d" "$mid"
             continue
         fi

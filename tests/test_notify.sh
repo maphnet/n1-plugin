@@ -165,8 +165,15 @@ test_question_mail() {
     has "question: body has Recommended" "Recommended: Postgres" "$(cat "$BODIES")"
     has "question: body names the reply route" "orca orchestration reply --id" "$(cat "$BODIES")"
     q_file ""; reset; n1_notify_question T-1 >/dev/null
-    has "question: no-recommendation sentence verbatim" "No recommendation. The options are equivalent given the available evidence; select based on team preference." "$(cat "$BODIES")"
-    rm -f "$D/.notify-pending"; reset
+    local norec="No recommendation. The options are equivalent given the available evidence; select based on team preference."
+    has "question: no-recommendation sentence verbatim" "$norec" "$(cat "$BODIES")"
+    local b; b=$(cat "$BODIES")
+    has "question: no-recommendation sentence before the option list" "$norec" "${b%%"  - Postgres"*}"
+    printf 'msg_old\n' > "$D/.notify-pending"; rm -f "$D/.notify-answered"
+    reset; n1_notify_question T-1 >/dev/null
+    has "question: superseded pending id moves to answered" msg_old "$(cat "$D/.notify-answered" 2>/dev/null)"
+    assert_eq "question: new pending id" msg_q1 "$(cat "$D/.notify-pending")"
+    rm -f "$D/.notify-pending" "$D/.notify-answered"; reset
     assert_eq "question: send failure -> rc 1" 1 "$(STUB_RC=1 n1_notify_question T-1 >/dev/null 2>&1; echo $?)"
     assert_eq "question: send failure -> no pending" no "$(exists "$D/.notify-pending")"
     reset; assert_eq "question: no message id -> rc 1" 1 "$(STUB_SEND='{"ok":true,"result":{}}' n1_notify_question T-1 >/dev/null 2>&1; echo $?)"
@@ -218,6 +225,12 @@ EOF
     printf 'msg_q4\n' > "$D/.notify-pending"
     reset; out=$(STUB_RC=1 n1_notify_check T-1 2>/dev/null)
     assert_eq "check: check failure keeps pending" pending:msg_q4 "$out"
+    printf '{"ok":true,"result":{"messages":[{"id":"msg_r5","type":"reply","body":"","replyTo":"msg_q4"},{"id":"msg_r6","type":"reply","body":" \\u0007 ","replyTo":"msg_q4"}]}}' > "$T/blank.json"
+    reset; out=$(STUB_CHECK="$T/blank.json" n1_notify_check T-1)
+    lacks "check: empty reply is not an answer" "answer:" "$out"
+    has "check: empty reply shown as mail" "mail:reply" "$out"
+    has "check: empty reply keeps pending" pending:msg_q4 "$out"
+    assert_eq "check: empty reply gets no late reply" 0 "$(grep -c '<reply>' "$LOG")"
     rm -f "$D/.notify-pending"
 }
 
