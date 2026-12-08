@@ -221,6 +221,65 @@ check "tick after moving a release row still succeeds" "^ticked:#7$" <(printf '%
 [ "$(grep -A1 '^### Before release' "$T/edited-rel.md" 2>/dev/null | tail -1)" = '- [x] `echo same`' ] \
     && echo "PASS: tick after move flips the Before release line" || { echo "FAIL: tick after move missed Before release"; FAIL=1; }
 
+# --- behavior (N1-713): with RELEASE_ROWS=defer, a before/after row that names prod (whole word prod or
+# production, or "next release" / "release tag") and no dev environment is deferred with its original phase.
+# dev/development guard, non-prod/pre-prod, bare "release" and "product" are not prod. include mode is unchanged.
+cat > "$T/body-prod.md" <<'EOF'
+## Deployment Actions
+
+### Before deploy
+- [ ] `echo before`
+- [ ] Manual: apply prod config
+
+### After deploy
+- [ ] Manual: prod dry run on X
+- [ ] Manual: dev smoke, then prod
+- [ ] Manual: check development and Production
+- [ ] Check: health endpoint returns 200
+- [ ] Manual: update release notes
+- [ ] Manual: restart non-prod worker
+- [ ] Manual: seed pre-prod data
+- [ ] Manual: verify product page
+- [ ] `echo next release`
+- [ ] Manual: verify release tag build
+- [x] Manual: prod already done
+EOF
+export GH_BODY="$T/body-prod.md"
+
+out=$(run6 defer)
+check "parse defer prod: unticked counts only rows that stay" "^unticked:8$" <(printf '%s\n' "$out")
+check "parse defer prod: counts deferred prod rows" "^deferred:4$" <(printf '%s\n' "$out")
+check "parse defer prod: lists the After deploy prod row" '^deferred #7 Manual: prod dry run on X$' <(printf '%s\n' "$out")
+check "parse defer prod: lists the Before deploy prod row" '^deferred #7 Manual: apply prod config$' <(printf '%s\n' "$out")
+[ "$(sed -n 1p "$TSV6.deferred" 2>/dev/null)" = "$(printf '7\tbefore\tbefore\tManual: apply prod config')" ] \
+    && echo "PASS: parse defer prod: Before deploy row keeps phase before" || { echo "FAIL: parse defer prod: .deferred row 1"; FAIL=1; }
+[ "$(sed -n 2p "$TSV6.deferred" 2>/dev/null)" = "$(printf '7\tafter\tafter\tManual: prod dry run on X')" ] \
+    && echo "PASS: parse defer prod: After deploy row keeps phase after" || { echo "FAIL: parse defer prod: .deferred row 2"; FAIL=1; }
+[ "$(sed -n 3p "$TSV6.deferred" 2>/dev/null)" = "$(printf '7\tafter\tafter\t`echo next release`')" ] \
+    && echo "PASS: parse defer prod: next release phrase deferred" || { echo "FAIL: parse defer prod: .deferred row 3"; FAIL=1; }
+[ "$(sed -n 4p "$TSV6.deferred" 2>/dev/null)" = "$(printf '7\tafter\tafter\tManual: verify release tag build')" ] \
+    && echo "PASS: parse defer prod: release tag phrase deferred" || { echo "FAIL: parse defer prod: .deferred row 4"; FAIL=1; }
+if grep -qE 'prod dry run|apply prod config|next release|release tag' "$TSV6" 2>/dev/null; then
+    echo "FAIL: parse defer prod: prod-only row leaked into OUT"; FAIL=1
+else echo "PASS: parse defer prod: OUT holds no prod-only row"; fi
+for item in 'Manual: dev smoke, then prod' 'Manual: check development and Production' 'Check: health endpoint returns 200' \
+    'Manual: update release notes' 'Manual: restart non-prod worker' 'Manual: seed pre-prod data' 'Manual: verify product page'; do
+    grep -qxF -- "$(printf '7\tafter\tafter\t%s' "$item")" "$TSV6" 2>/dev/null \
+        && echo "PASS: parse defer prod: kept '$item'" || { echo "FAIL: parse defer prod: '$item' not in OUT"; FAIL=1; }
+done
+grep -qxF -- "$(printf '7\tbefore\tbefore\t%s' '`echo before`')" "$TSV6" 2>/dev/null \
+    && echo "PASS: parse defer prod: no-env Before deploy row kept" || { echo "FAIL: parse defer prod: echo before not in OUT"; FAIL=1; }
+
+out=$(run6 include)
+check "parse include prod: every unticked row collected" "^unticked:12$" <(printf '%s\n' "$out")
+check "parse include prod: nothing deferred" "^deferred:0$" <(printf '%s\n' "$out")
+[ "$(sed -n 2p "$TSV6" 2>/dev/null)" = "$(printf '7\tbefore\tbefore\tManual: apply prod config')" ] \
+    && echo "PASS: parse include prod: Before deploy prod row stays before" || { echo "FAIL: parse include prod: row 2"; FAIL=1; }
+[ "$(sed -n 3p "$TSV6" 2>/dev/null)" = "$(printf '7\tafter\tafter\tManual: prod dry run on X')" ] \
+    && echo "PASS: parse include prod: After deploy prod row stays after" || { echo "FAIL: parse include prod: row 3"; FAIL=1; }
+export GH_BODY="$T/body-rel.md"
+check "Parse documents prod-row deferral" 'name prod and no dev environment' "$P"
+
 # --- agents
 TW=$(split_cat "$T/tw.md" TW)
 check "tech-writer template has Deployment Actions" "^## Deployment Actions" "$TW"

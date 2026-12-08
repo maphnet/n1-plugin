@@ -234,7 +234,7 @@ The caller reached its after-deploy point with `after` rows, but no deploy was w
 
 ## § Runbook
 
-n1-finish only, for headless runs. It never executes an item. It writes the unticked items into the ticket's runbook and marks the ticket deploy-pending, the same handling as the SSH-delivery runbook. `### Before release` items never reach it: n1-finish's § Parse defers them to `"$OUT.deferred"`. A `drop` row (a passed check, § Check) is not listed. When no `before` or `after` row is left, it strips any stale section, prints `runbook:none`, and writes nothing else: no section and no `deploy_pending`.
+n1-finish only, for headless runs. It never executes an item. It writes the unticked items into the ticket's runbook and marks the ticket deploy-pending, the same handling as the SSH-delivery runbook. `### Before release` items and prod-only `before`/`after` items never reach it: n1-finish's § Parse defers them to `"$OUT.deferred"`. A `drop` row (a passed check, § Check) is not listed. When no `before` or `after` row is left, it strips any stale section, prints `runbook:none`, and writes nothing else: no section and no `deploy_pending`.
 
 ```bash
 source ~/.n1/preamble.sh
