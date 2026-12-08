@@ -2019,8 +2019,8 @@ n1_queue_close() {
     local -A tasks=()
     [ -n "$q" ] && [ -f "$q" ] || { echo "No queue runs found."; return 1; }
     dir=$(dirname -- "$q"); id=${dir##*/}
-    { [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ ! -L "$dir" ] && [ "$(basename -- "${dir%/*}")" = queue ]; } \
-        || { echo "n1-queue: invalid queue dir: $dir"; return 1; }   # the rm -rf below only ever targets <home>/queue/<id>
+    { [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ "$id" != sentinels ] && [ "$id" != sessions ] && [ ! -L "$dir" ] && [ "$(basename -- "${dir%/*}")" = queue ]; } \
+        || { echo "n1-queue: invalid queue dir: $dir"; return 1; }   # the rm -rf below only ever targets <home>/queue/<id>, never the shared sentinels/sessions dirs (N1-488)
     if n1_queue_runner_alive "$(n1_read_frontmatter "$q" pid)" "$q"; then
         echo "close refused: queue $id is running; nothing removed (let it end, or --stop it first)"; return 1
     fi
