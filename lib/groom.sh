@@ -155,13 +155,13 @@ n1_groom_carry() {
 }
 
 # n1_groom_suggest <rank.tsv> <rows.tsv> <applied.md> — prints the Suggest step's follow-up commands and launches
-# nothing. Ready = rank bucket Now or Next, class none, fit yes (from the rows.tsv reason prefix), and an applied.md
-# result starting "ok" or no applied.md row. Groups, in this order (an empty group prints nothing):
+# nothing. Ready = rank bucket Now or Next, fit yes (from the rows.tsv reason prefix; any class, the n1-queue --plan pre-scan
+# handles stop-list classes), and an applied.md result starting "ok" or no applied.md row. Groups, in this order (an empty group prints nothing):
 #   /n1:n1-queue <keys> --plan          ready Now tickets in rank order whose parent gets no --story command
-#   /n1:n1-queue --story <ID> --plan    per parent with >= 2 ready Now/Next children and no attended Now/Next child
+#   /n1:n1-queue --story <ID> --plan    per parent with >= 2 ready Now/Next children and no unfit Now/Next child
 #   /n1:n1-refine <keys>                REFINE rows in rows.tsv order, at most 10 keys per command
 #   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; prefix) starts with "premise:"
-#   Run attended: /n1:n1-start <KEY>    Now tickets with class other than none or fit=no; reason on the next line
+#   Run attended: /n1:n1-start <KEY>    Now tickets with fit=no; reason on the next line
 #   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped)
 # Missing files read as empty; rows whose first field is not a ticket key are skipped. Always rc 0.
 n1_groom_suggest() {
@@ -173,10 +173,9 @@ n1_groom_suggest() {
         { sub(/\r$/, "") }
         $1 !~ KRE { next }
         phase == 1 {
-            r = $10; c = "none"; f = "yes"
-            if (match(r, /class=[a-z-]+/)) c = substr(r, RSTART + 6, RLENGTH - 6)
+            r = $10; f = "yes"
             if (match(r, /fit=[a-z]+/)) f = substr(r, RSTART + 4, RLENGTH - 4)
-            cls[$1] = c; fit[$1] = f
+            fit[$1] = f
             if ($3 == "REFINE" && !($1 in isref)) {
                 isref[$1] = 1
                 while (match(r, /^[a-z_]+=[^;]*; ?/)) r = substr(r, RLENGTH + 1)
@@ -189,10 +188,10 @@ n1_groom_suggest() {
             if (($2 != "Now" && $2 != "Next") || ($1 in seen)) next
             seen[$1] = 1; k = $1; p = ($5 ~ KRE) ? $5 : ""
             if ((k in res) && res[k] !~ /^ok/) { un = un " " k; if (p != "") bad[p] = 1; next }
-            c = (k in cls) ? cls[k] : "none"; f = (k in fit) ? fit[k] : "yes"
-            if (c != "none" || f == "no") {
+            f = (k in fit) ? fit[k] : "yes"
+            if (f == "no") {
                 if (p != "") bad[p] = 1
-                if ($2 == "Now") { ak[++na] = k; ar[na] = (c != "none") ? "class=" c : "not fit for unattended run" }
+                if ($2 == "Now") { ak[++na] = k; ar[na] = "not fit for unattended run" }
                 next
             }
             if (p != "") { if (!(p in cnt)) po[++np] = p; cnt[p]++ }

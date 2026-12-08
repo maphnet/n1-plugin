@@ -202,7 +202,7 @@ lacks "suggest: premise holds is not --investigate" "$OUT" "R-16 --investigate"
 has "suggest: premise doubt gets --investigate" "$OUT" "/n1:n1-refine R-15 --investigate"
 lacks "suggest: no queue command without Now tickets" "$OUT" "/n1:n1-queue"
 
-# AC3: stop-list class, fit=no, Story with an attended child, single ready child, failed apply
+# AC3: stop-list class stays ready, fit=no, Story with a stop-list child, single ready child, failed apply
 { row X-1 TODO Now security yes; row A-1 TODO Now none yes; row U-1 TODO Now none no
   row S4-1 TODO Now none yes; row S4-2 TODO Now architecture yes; row O-1 TODO Now none yes
   row F-1 TODO Now none yes; row M-1 TODO Now none yes; row N-1 TODO Next none yes; } > "$SG/rows.tsv"
@@ -210,18 +210,25 @@ printf 'X-1\tNow\tr\t\t\nA-1\tNow\tr\t\t\nU-1\tNow\tr\t\t\nS4-1\tNow\tr\t\tS-4\n
 printf 'F-1\tMove to To Do\tfailed: 429\nM-1\tMove to To Do\tok\n' > "$SG/applied.md"
 OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 eq "suggest AC3: full output" \
-"/n1:n1-queue A-1 S4-1 O-1 M-1 --plan
+"/n1:n1-queue X-1 A-1 O-1 M-1 --plan
+/n1:n1-queue --story S-4 --plan
+  (runs every open Sub-task of S-4)
 Run attended:
-/n1:n1-start X-1
-  (class=security)
 /n1:n1-start U-1
   (not fit for unattended run)
-/n1:n1-start S4-2
-  (class=architecture)
 Not applied (fix and re-run n1-groom): F-1" "$OUT"
-eq "suggest AC3: stop-list ticket in no queue command" 0 "$(printf '%s\n' "$OUT" | grep '^/n1:n1-queue' | grep -c 'X-1')"
-lacks "suggest: Story with an attended child gets no --story" "$OUT" "--story S-4"
+eq "suggest AC3: stop-list fit=yes ticket is in the queue command" 1 "$(printf '%s\n' "$OUT" | grep '^/n1:n1-queue' | grep -c 'X-1')"
+lacks "suggest: Run attended has no stop-list ticket" "$OUT" "n1-start X-1"
+has "suggest: Story with a stop-list fit=yes child gets --story" "$OUT" "--story S-4 --plan"
 lacks "suggest: Story with one ready child gets no --story" "$OUT" "--story S-3"
+
+# unfit child (stop-list class, fit=no) blocks its parent's --story and is listed under Run attended
+{ row S6-1 TODO Now none yes; row S6-2 TODO Now security yes; row S6-3 TODO Now security no; } > "$SG/rows.tsv"
+printf 'S6-1\tNow\tr\t\tS-6\nS6-2\tNow\tr\t\tS-6\nS6-3\tNow\tr\t\tS-6\n' > "$SG/rank.tsv"
+: > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+lacks "suggest: unfit child blocks parent --story" "$OUT" "--story S-6"
+has "suggest: unfit stop-list child under Run attended" "$OUT" "Run attended:"$'\n'"/n1:n1-start S6-3"
 
 # failed child disqualifies its parent's --story even with two ready siblings
 { row P-1 TODO Now none yes; row P-2 TODO Now none yes; row P-3 TODO Now none yes; } > "$SG/rows.tsv"
