@@ -2200,6 +2200,41 @@ n1_queue_event() {
     return 0
 }
 
+# N1-726: Orca terminal handle check; same pattern as _n1_orca_id (lib/orca-queue.sh), which queue.sh callers
+# do not always source. Rejects newlines, so a handle can never break queue.md frontmatter.
+_n1_queue_mail_ok_handle() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$ ]]; }
+
+n1_queue_mail_handle_record() {
+    # Usage: n1_queue_mail_handle_record <queue.md> — N1-726: record this session's Orca terminal handle as queue.md
+    # mail_handle when it is valid and $ORCA_CLI_COMMAND is executable; otherwise write it empty, so a resume from a
+    # non-Orca session clears a stale handle. Resets the escalation dedupe (<queue-dir>/.mail-relayed): a relaunched
+    # runner re-escalates still-open questions, as a restarted watch re-prints them. Prints mail:yes or mail:no.
+    local q="$1" h="${ORCA_TERMINAL_HANDLE:-}"
+    rm -f "${q%/*}/.mail-relayed"
+    if _n1_queue_mail_ok_handle "$h" && [ -n "${ORCA_CLI_COMMAND:-}" ] && [ -x "$ORCA_CLI_COMMAND" ] \
+        && n1_write_frontmatter "$q" mail_handle "$h"; then
+        echo mail:yes; return 0
+    fi
+    n1_write_frontmatter "$q" mail_handle "" 2>/dev/null || true
+    echo mail:no
+}
+
+n1_queue_mail_status() {
+    # Usage: n1_queue_mail_status <queue.md> — N1-726: one --status line when the queue mails a session: the handle
+    # and the send failures recorded in <queue-dir>/.mail-failed (ts, event, ticket, rc). Nothing without a handle.
+    local q="$1" h f n last
+    h=$(n1_read_frontmatter "$q" mail_handle 2>/dev/null)
+    _n1_queue_mail_ok_handle "$h" || return 0
+    f="${q%/*}/.mail-failed"
+    if [ -s "$f" ]; then
+        n=$(wc -l < "$f"); n="${n//[[:space:]]/}"
+        last=$(tail -1 "$f" | awk -F'\t' '{ print $1 " " $2 " " $3 }')
+        printf 'Mail: session %s; %s send failure(s), last %s (events.jsonl keeps every event)\n' "$h" "$n" "$last"
+    else
+        printf 'Mail: session %s; no send failures\n' "$h"
+    fi
+}
+
 _n1_queue_finished_logged() {
     # Usage: _n1_queue_finished_logged <events.jsonl> <run_id> <ticket> <outcome> — N1-676: exit 0 when <events.jsonl>
     # already holds a ticket_finished line with this run id, ticket and outcome.
