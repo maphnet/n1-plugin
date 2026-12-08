@@ -172,8 +172,8 @@ has "carry: non-ASCII path is files-changed" "$OUT" "K-15 verify files-changed"
 
 # --- N1-700: Suggest commands ---
 SG="$T/suggest"; mkdir -p "$SG"
-row() { # <key> <verdict> <bucket> <class> <fit> [reason]
-    printf '%s\tu\t%s\t%s\t\t\tabcdef1\t2026-01-02\t0\tclass=%s; fit=%s; size=S; conf=high; ev=-; %s\n' "$1" "$2" "$3" "$4" "$5" "${6:-r}"
+row() { # <key> <verdict> <bucket> <class> <fit> [reason] [prefix tail, e.g. 'sum=..; fitwhy=..; ']
+    printf '%s\tu\t%s\t%s\t\t\tabcdef1\t2026-01-02\t0\tclass=%s; fit=%s; size=S; conf=high; ev=-; %s%s\n' "$1" "$2" "$3" "$4" "$5" "${7:-}" "${6:-r}"
 }
 # AC1: two Stories with two ready children each plus three standalone Now tickets
 { row S1-1 TODO Now none yes; row S1-2 TODO Now none yes; row S2-1 TODO Now none yes; row S2-2 TODO Next none yes
@@ -242,6 +242,17 @@ has "suggest: failed child still listed" "$OUT" "Not applied (fix and re-run n1-
 OUT=$(n1_groom_suggest "$SG/none1" "$SG/none2" "$SG/none3"); rc=$?
 eq "suggest: missing files rc 0" 0 $rc
 eq "suggest: missing files print nothing" "" "$OUT"
+# N1-710: sum= and fitwhy= in the prefix keep premise detection and fit parsing
+T7='sum=Adds a CSV export, for admins; fitwhy=needs a product decision, fit=yes text; '
+{ row R-1 REFINE "" none yes "premise: feature may be gone" "$T7"; row R-2 REFINE "" none yes "acceptance criteria missing" "$T7"
+  row U-1 TODO Now none no r "$T7"; row A-1 TODO Now none yes r 'sum=; fitwhy=; '; } > "$SG/rows.tsv"
+printf 'U-1\tNow\tr\t\t\nA-1\tNow\tr\t\t\n' > "$SG/rank.tsv"
+: > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+has "suggest N1-710: premise detected after sum= and fitwhy=" "$OUT" "/n1:n1-refine R-1 --investigate"
+eq "suggest N1-710: plain REFINE row listed" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine R-2')"
+has "suggest N1-710: fit=no with fitwhy= is Run attended" "$OUT" "Run attended:"$'\n'"/n1:n1-start U-1"
+has "suggest N1-710: empty sum= row is queued" "$OUT" "/n1:n1-queue A-1 --plan"
 
 # --- N1-700: PLAN.md and the session-start summary line ---
 PH="$T/ph"; PD="$PH/groom/2026-03-04"; mkdir -p "$PD"

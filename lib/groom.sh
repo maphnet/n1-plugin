@@ -160,7 +160,7 @@ n1_groom_carry() {
 #   /n1:n1-queue <keys> --plan          ready Now tickets in rank order whose parent gets no --story command
 #   /n1:n1-queue --story <ID> --plan    per parent with >= 2 ready Now/Next children and no unfit Now/Next child
 #   /n1:n1-refine <keys>                REFINE rows in rows.tsv order, at most 10 keys per command
-#   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; prefix) starts with "premise:"
+#   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; sum=..; fitwhy=..; prefix) starts with "premise:"
 #   Run attended: /n1:n1-start <KEY>    Now tickets with fit=no; reason on the next line
 #   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped)
 # Missing files read as empty; rows whose first field is not a ticket key are skipped. Always rc 0.
