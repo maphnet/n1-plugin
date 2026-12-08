@@ -1,6 +1,6 @@
 # Procedure: Ticket Tagging
 
-Applies to every tracker create call N1 makes: n1-ticket, n1-refine children, n1-start brain-dump creation and investigation follow-ups, n1-finish telemetry follow-ups, follow-up filing (`followup-filing.md` § File), and n1-run or ad hoc creation (`ticket-scope.md` § Create-call parameters). Creation only: an adopted ticket (n1-refine Adopt) or any existing ticket is never re-tagged or labeled.
+Applies to every tracker create call N1 makes: n1-ticket, n1-refine children, n1-start brain-dump creation and investigation follow-ups, n1-finish telemetry follow-ups, follow-up filing (`followup-filing.md` § File), and n1-run or ad hoc creation (`ticket-scope.md` § Create-call parameters). Creation only: an adopted ticket (n1-refine Adopt) or any existing ticket is never re-tagged or labeled with the service label. The readiness label (§ Readiness label) is the only N1 label write to an existing ticket.
 
 ## § Resolve
 
@@ -32,3 +32,14 @@ Run after the create call succeeds and the new key is known, before any assign, 
 - **YouTrack:** no label operation. Emit `> Warning: Service label skipped: YouTrack has no label operation (prefix and **Service:** line still applied)` once per run, not per ticket, and continue.
 - **Jira, any other create op, ticket created through `mcp__<VERSION_MCP>__jcm_createIssue`** (n1-refine children on a Rovo tracker with a jc-mcp version server): the ticket was created by jc-mcp, so label it with `mcp__<VERSION_MCP>__jcm_editIssue` using the same `issueKey` and `update` arguments and the same failure handling.
 - **Jira, any other create op, created through the tracker's own op** (Atlassian Rovo `createJiraIssue`): no label; the prefix and the `**Service:**` line still apply.
+
+## § Readiness label
+
+Written by n1-refine (`skills/n1-refine/steps/03-write.md` Step 3) on the refined ticket, only after its description Write succeeded; read by n1-queue goal mode (`skills/n1-queue/steps/goal.md` § Pool) through label searches. The label is the verdict at the last refine: a re-refine replaces it, and nothing clears it when the ticket text changes later.
+
+- **Names:** `n1-ready` for `Executable without questions: yes`; `n1-not-ready` for `Executable without questions: no — N open`. Fixed, not configurable, and reserved: never use either as a queue tag or service name (labels share the queue tag namespace, § Resolve).
+- **Jira, `EDIT_OP` starts with `jcm_`:** one `mcp__<TRACKER_MCP>__<EDIT_OP>` call with `issueKey: <KEY>` and, for `yes`, `update: {"labels":[{"add":"n1-ready"},{"remove":"n1-not-ready"}]}`; for `no`, `update: {"labels":[{"add":"n1-not-ready"},{"remove":"n1-ready"}]}`. Add and remove in one `update` leave exactly one readiness label; removing an absent label is a no-op. Never pass labels under `fields`.
+- **Jira, any other `EDIT_OP`, `VERSION_MCP` set** (Atlassian Rovo with a jc-mcp version server): the same `issueKey` and `update` arguments through `mcp__<VERSION_MCP>__jcm_editIssue`; this readiness write never uses the Rovo edit op, whose `update` support is unverified.
+- **Jira, any other `EDIT_OP`, `VERSION_MCP` empty:** emit `> Warning: Readiness label skipped: no jc-mcp edit operation` once per run, not per ticket, and continue.
+- **YouTrack:** no label operation. Emit `> Warning: Readiness label skipped: YouTrack has no label operation` once per run, not per ticket, and continue.
+- **Failure:** a tool error or an `ok:false` response emits `> Warning: Could not label <KEY> with <label>: <error or message>` and continues. No retry, no rollback, never block; the verdict line is still printed.

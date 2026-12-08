@@ -103,6 +103,18 @@ else
 fi
 check "tail-worker files follow-ups via followup-filing" 'followup-filing\.md` § File' agents/tail-worker.md
 
+# N1-706: readiness label written by n1-refine on an existing ticket.
+check "reference has § Readiness label" '^## § Readiness label$' "$R"
+check "readiness yes adds n1-ready and removes n1-not-ready in one update" '"labels":\[\{"add":"n1-ready"\},\{"remove":"n1-not-ready"\}\]' "$R"
+check "readiness no adds n1-not-ready and removes n1-ready in one update" '"labels":\[\{"add":"n1-not-ready"\},\{"remove":"n1-ready"\}\]' "$R"
+check "scope names readiness as the one existing-ticket label write" 'only N1 label write to an existing ticket' "$R"
+check "readiness label means verdict at last refine" 'verdict at the last refine' "$R"
+check "readiness YouTrack skip warns once per run" 'Readiness label skipped: YouTrack has no label operation.*once per run' "$R"
+check "readiness no jc-mcp edit op warns once per run" 'Readiness label skipped: no jc-mcp edit operation.*once per run' "$R"
+check "readiness routes Rovo via version server" 'Readiness.*mcp__<VERSION_MCP>__jcm_editIssue|mcp__<VERSION_MCP>__jcm_editIssue.*readiness' "$R"
+check "readiness label names are reserved" 'reserved: never use either as a queue tag or service name' "$R"
+check "architecture names the readiness label" 'n1-ready' references/architecture.md
+
 # Docs describe the label and point at the rule.
 for f in README.md references/architecture.md; do
     check "$f points at ticket-tagging.md" 'references/ticket-tagging\.md' "$f"
