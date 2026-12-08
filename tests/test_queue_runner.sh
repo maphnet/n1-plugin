@@ -2500,6 +2500,39 @@ test_child_merged_pr() {
     rm -rf "$tmp"
 }
 
+# N1-624 SEC-1 (CWE-345). Bugs caught: another ticket's same-repo MERGED PR (named by a child-written pr_url) counted as
+# this ticket's; a PR URL already recorded merged on another ticket's Runs row counted again; an unreadable head
+# failing open; a ticket-id prefix or infix match ([T-A1], xT-A) accepted.
+test_pr_owned() {
+    local tmp q u7; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mk_bg "$tmp" po "T-A:done" "T-B:done"; q="$tmp/queue.md"; u7=https://github.com/o/r/pull/7
+    printf '| T-A | s | 0 | pr | %s | |\n| T-B | s | 0 | pr | https://github.com/o/r/pull/8 | |\n' "$u7" >> "$q"
+    ow() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_pr_owned "$q" "$1" "$2" && echo yes || echo no; }
+    hd() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_pr_head "$1"; }
+    echo u/T-A > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-head: reads headRefName" "u/T-A" "$(hd "$u7")"
+    assert_eq "pr-head: bad URL shape -> nothing" "" "$(hd https://evil.example/o/r/pull/7)"
+    assert_eq "pr-owned: head <prefix>/<ticket> -> owned" "yes" "$(ow T-A "$u7")"
+    echo T-A > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: head == ticket -> owned" "yes" "$(ow T-A "$u7")"
+    echo u/T-B > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: another ticket's head -> not owned" "no" "$(ow T-A "$u7")"
+    echo u/T-A1 > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: T-A1 is not T-A" "no" "$(ow T-A "$u7")"
+    echo u/xT-A > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: xT-A is not T-A" "no" "$(ow T-A "$u7")"
+    echo u/T-A > "$tmp/fake/gh-headref.7"; echo 3 > "$tmp/fake/gh-fail"
+    assert_eq "pr-owned: unreadable head fails closed" "no" "$(ow T-A "$u7")"
+    rm -f "$tmp/fake/gh-fail"
+    n1_queue_runs_outcome "$q" T-B merged "$u7"
+    assert_eq "pr-owned: URL merged on another ticket's row -> not owned" "no" "$(ow T-A "$u7")"
+    n1_queue_runs_outcome "$q" T-B merged https://github.com/o/r/pull/8
+    n1_queue_runs_outcome "$q" T-A merged "$u7"
+    assert_eq "pr-owned: own merged row does not block itself" "yes" "$(ow T-A "$u7")"
+    rm -f "$tmp/fake/gh-headref.7"
+    assert_eq "fake: Runs row names the ticket head" "u/T-A" "$(hd "$u7")"
+}
+
 # N1-268 AC3. Bug caught: a failed row whose PR merged after the runner stopped supervising it stays "failed" in --status.
 test_status_reconcile_merged() {
     local tmp out; tmp=$(mktemp -d)
@@ -3233,6 +3266,7 @@ test_queue_event
 test_escalation_text
 test_status_reconcile_merged
 test_child_merged_pr
+test_pr_owned
 test_status_reconcile_discovers_merged
 test_status_reconcile_discover_story_dup
 test_review_failed_rows

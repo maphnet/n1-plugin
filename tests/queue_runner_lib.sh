@@ -79,7 +79,17 @@ case "$1 $2" in
                 [ -s "$FAKE_DIR/gh-mergeable-seq" ] || exit 1
                 head -n1 "$FAKE_DIR/gh-mergeable-seq"
                 if [ "$(wc -l < "$FAKE_DIR/gh-mergeable-seq")" -gt 1 ]; then sed -i 1d "$FAKE_DIR/gh-mergeable-seq"; fi ;;
-            *headRefName*) cat "$FAKE_DIR/gh-headref.$pr" 2>/dev/null || echo story/S-1 ;;   # N1-424: head branch of a recorded final PR
+            *headRefName*) # N1-424: head branch of a recorded final PR (gh-headref.<pr#>, default story/S-1). N1-624: a ticket
+                # PR named by a fake overview.<T> pr_url or a ## Runs row of queue.md answers u/<T> (n1_queue_pr_owned passes).
+                if [ -n "$pr" ] && [ -f "$FAKE_DIR/gh-headref.$pr" ]; then cat "$FAKE_DIR/gh-headref.$pr"; exit 0; fi
+                t=""
+                if [ -n "$pr" ]; then
+                    t=$(grep -l -- "/pull/$pr\$" "$FAKE_DIR"/overview.* 2>/dev/null | head -n1); t=${t##*/overview.}; t=${t%.[0-9]*}   # overview.<T>.<poll> variants name the same ticket
+                    [ -n "$t" ] || t=$(awk -F'|' -v p="/pull/$pr" '/^## Runs/ { r = 1; next } /^## / { r = 0 }
+                        r { u = $6; gsub(/[[:space:]]/, "", u)
+                            if (length(u) > length(p) && substr(u, length(u) - length(p) + 1) == p) { t = $2; gsub(/[[:space:]]/, "", t); print t; exit } }' "$FAKE_DIR/../queue.md" 2>/dev/null)
+                fi
+                if [ -n "$t" ]; then echo "u/$t"; else echo story/S-1; fi ;;
             *headRefOid*) cat "$v" 2>/dev/null || exit 1 ;;   # N1-292: n1_queue_pr_view (TSV state, base, head)
             *) # N1-422: gh-state-seq answers one line per state read (last line repeats); absent -> gh-state
                 if [ -s "$FAKE_DIR/gh-state-seq" ]; then

@@ -488,6 +488,36 @@ n1_queue_pr_in_repo() {
     [ "$(_n1_queue_pr_repo "$1")" = "$nwo" ]
 }
 
+n1_queue_pr_head() {
+    # Usage: n1_queue_pr_head <pr-url> — N1-624: the PR's head branch name (gh headRefName). Retries like
+    # n1_queue_pr_state (3 attempts, 2s/4s backoff). Prints nothing for a non-GitHub-PR URL or on a persistent gh error.
+    [[ "$1" =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$ ]] || return 0
+    local attempt out
+    for attempt in 1 2 3; do
+        out=$(timeout 30 gh pr view --json headRefName -q .headRefName -- "$1" </dev/null 2>/dev/null) || out=""
+        [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+        [ "$attempt" -lt 3 ] && sleep $((attempt * 2))
+    done
+    return 0
+}
+
+n1_queue_pr_owned() {
+    # Usage: n1_queue_pr_owned <queue.md> <ticket> <pr-url> — N1-624 SEC-1 (CWE-345): 0 only when the PR is the ticket's
+    # own. The URL is child-writable and n1_queue_pr_in_repo binds it to the repo only, so a child could name another
+    # ticket's MERGED PR. Refused: a URL already recorded merged on another ticket's Runs row (asymmetric: the owner's
+    # record is never blocked by a copier), or a head branch that is neither <ticket> nor */<ticket>. An unreadable head
+    # fails closed. Callers check MERGED state and the repo first, so the gh read runs only for a merge candidate.
+    local head
+    awk -F'|' -v tk="$2" -v u="$3" '
+        /^## Runs/ { r = 1; next } /^## / { r = 0 }
+        r { t = $2; o = $5; p = $6
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); gsub(/^[[:space:]]+|[[:space:]]+$/, "", o); gsub(/^[[:space:]]+|[[:space:]]+$/, "", p)
+            if (t != tk && o == "merged" && p == u) bad = 1 }
+        END { exit bad }' "$1" || return 1
+    head=$(n1_queue_pr_head "$3")
+    [ -n "$head" ] && { [ "$head" = "$2" ] || [[ "$head" == */"$2" ]]; }
+}
+
 _n1_queue_pr_repo() {
     # Usage: _n1_queue_pr_repo <pr-url> — the "<owner>/<name>" part of a PR URL (prefix/suffix stripped, no validation).
     local u=${1#https://github.com/}; printf '%s\n' "${u%/pull/*}"
