@@ -765,6 +765,7 @@ run_fm() { N1_STATE_DIR="$1/state" run_bg_queue "$1"; }   # <tmp> — Codex rece
 fin_note() { fin_row "$1" "$1/repo" | cut -f4; }            # <tmp>
 fm_merges() { [ -f "$1/fake/gh-merge" ] || { echo 0; return; }; grep -c -- "pull/$2 " "$1/fake/gh-merge" || true; }   # <tmp> <pr#>
 fm_event() { jq -r 'select(.event == "final_pr_merge") | "\(.outcome)|\(.reason)"' "$1/events.jsonl"; }   # <tmp>
+fm_awaiting() { jq -r 'select(.event == "queue_done") | .reason' "$1/events.jsonl" | grep -oE '[0-9]+ awaiting'; }   # <tmp>
 has_file() { [ -e "$1" ] && echo yes || echo no; }
 # Committer identity and no signing for the chain rebase in tests (production uses the user's git config).
 GIT_TEST_ID=(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgSign GIT_CONFIG_VALUE_0=false)
