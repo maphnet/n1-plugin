@@ -185,6 +185,7 @@ fi
 kept_ok=1
 for f in "$TRI" "$TRW" skills/n1-start/steps/fix.md; do
     grep -qF 'check-ignore' "$f" || kept_ok=0
+    grep -qF 'at, under, or at a file-parent of' "$f" || kept_ok=0
     grep -qF 'must run before re-running n1-pr' "$f" && kept_ok=0
     grep -qF 'until `git reset --keep <PRE_FIX_SHA>`' "$f" && kept_ok=0
 done
