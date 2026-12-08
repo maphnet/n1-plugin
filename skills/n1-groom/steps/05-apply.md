@@ -18,7 +18,7 @@ Only after the user chose Approve. Process the rows of `table.md` in table order
        N1 groom <date>: <action> - <reason> (<evidence>)
        n1-groom:<date>
 
-   `<date>` = `<GROOM_DATE>`, `<action>` = the row's Action, `<reason>` = its Why, `<evidence>` = its Evidence (`-` when empty). The first line never starts with Refined by N1 or Briefed by N1 (pipeline intake parses those).
+   `<date>` = `<GROOM_DATE>`, `<action>` = the row's Action, `<reason>` = the `Why this action:` line of the detail block with the row's number, `<evidence>` = that block's `Evidence:` line (`-` when empty). The first line never starts with Refined by N1 or Briefed by N1 (pipeline intake parses those).
 4. **Outcome.** A failed call: print "Could not apply <KEY>: <error>", record `failed: <error>` and continue with the next row. A failed comment after a successful change: print the error and record `ok (comment failed)`. Otherwise record `ok`.
 
 Write `<N1_HOME>/groom/<GROOM_DATE>/applied.md` with the file write tool: one line per table row, `key<TAB>action<TAB>result`.

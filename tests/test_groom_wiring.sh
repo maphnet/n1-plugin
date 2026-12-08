@@ -157,7 +157,8 @@ has "rank reads default goal at run time" 'skills/n1-queue/steps/goal.md' $R
 has "rank names the Default goal bullet" 'Default goal' $R
 has "rank caps Now" 'MAX_NOW' $R
 has "rank uses overlap order" 'n1_queue_overlap_order' $R
-has "rank reason cut at 80" '80 characters' $R
+has "rank reason says why this bucket" 'why this bucket' $R
+lacks "rank reason has no 80-character cut" '80 characters' $R
 has "rank places blocker before dependent" 'listed under that blocker' $R
 has "rank keeps Story children together" 'Story children' $R
 has "rank upserts buckets" 'n1_groom_ledger_upsert' $R
@@ -165,7 +166,15 @@ for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
 
 # --- 04-approve.md
 A=$G/steps/04-approve.md
-has "approval table header" '| # | Ticket | Title | Action | Why | Evidence |' $A
+has "approval table header" '| # | Ticket | Title | Action |' $A
+lacks "approval table has no Why or Evidence column" '| Why | Evidence |' $A
+for l in 'What:' 'Why this action:' 'Fit:' 'Evidence:'; do has "detail block has $l" "$l" $A; done
+has "detail block numbered like the table" '**<n>. <KEY>**' $A
+has "carried row without summary" 'summary: not re-verified' $A
+has "every Now row states fit with a reason" 'Every Now row states' $A
+has "fit reason cap 120" 'at most 120 characters' $A
+lacks "approval Why is not cut at 80" '80 characters' $A
+has "edit keeps table row and block in step" 'same number as its table row' $A
 before "group order: Close before Now" '**Close**' '**Now (move to To Do)**' $A
 before "group order: Now before Move to Backlog" '**Now (move to To Do)**' '**Move to Backlog**' $A
 before "group order: Move to Backlog before Refine first" '**Move to Backlog**' '**Refine first**' $A
@@ -184,6 +193,8 @@ has "close rows need proof" 'not shown under Close' $A
 # --- 05-apply.md
 Y=$G/steps/05-apply.md
 has "comment first line format" 'N1 groom <date>: <action> - <reason> (<evidence>)' $Y
+has "apply reads Why from the detail block" '`Why this action:` line' $Y
+has "apply reads Evidence from the detail block" '`Evidence:` line' $Y
 has "comment marker line" 'n1-groom:<date>' $Y
 has "comment never starts with pipeline markers" 'never starts with Refined by N1 or Briefed by N1' $Y
 has "transition lookup first" 'TRANS_OP' $Y
