@@ -393,7 +393,7 @@ test_merge_poll_repo_fail_advances_timer() {
     cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
     wl_set "$tmp" "$(wl_row T-A running)"; touch "$tmp/fake/nodone.T-A"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
-    echo MERGED > "$tmp/fake/gh-state"; rm -f "$tmp/fake/gh-repo"   # no gh-repo: every repo view fails
+    echo MERGED > "$tmp/fake/gh-state"; echo 99 > "$tmp/fake/gh-repo-fail"   # every repo view fails
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
     assert_eq "merge-poll repo-fail: one lookup (3 attempts) across ticks" "3" "$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
     rm -rf "$tmp"
@@ -417,7 +417,7 @@ test_merge_poll_repo_fail_two_rows() {
     wl_set "$tmp" "$(wl_row T-A running)" "$(wl_row T-B running)"; touch "$tmp/fake/nodone.T-A" "$tmp/fake/nodone.T-B"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/8\n' > "$tmp/fake/overview.T-B"
-    echo MERGED > "$tmp/fake/gh-state"; rm -f "$tmp/fake/gh-repo"
+    echo MERGED > "$tmp/fake/gh-state"; echo 99 > "$tmp/fake/gh-repo-fail"
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
     assert_eq "merge-poll repo-fail two rows: one lookup (3 attempts)" "3" "$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
     rm -rf "$tmp"

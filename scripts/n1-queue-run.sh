@@ -566,6 +566,8 @@ chain_note() {
 # the local default branch so the next child branches from the merge (Plan Status stays pr), then launch the
 # merged row's n1-finish for a PR the Orca merged sweep found merged (chain_finish_merged, N1-478), else n1-clean (chain_clean).
 chain_merged() {
+    # N1-624 SEC-1 (CWE-345): the one choke point for a merge recorded from a child-written or sibling PR URL; fails closed.
+    n1_queue_pr_in_repo "$5" "$3" && n1_queue_pr_owned "$QUEUE" "$2" "$5" || { chain_note "$1" "$2" pr-not-owned; return 1; }
     n1_queue_runs_outcome "$QUEUE" "$2" merged
     n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$2" pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")"
     echo "[$1] $2 -> merged $5"
@@ -763,6 +765,8 @@ story_merge() {
 # /n1:n1-finish <final PR> moves every landed child to done. There is no default-branch sync and no n1-clean (children
 # keep their worktrees).
 story_merged() {
+    # N1-624 SEC-2 (CWE-345): a sibling's PR merged into the same SB must not be recorded as this ticket's merge.
+    n1_queue_pr_in_repo "$5" "$3" && n1_queue_pr_owned "$QUEUE" "$2" "$5" || { chain_note "$1" "$2" pr-not-owned; return 1; }
     local why="$6"
     [ "$RUN_MODE" = queue ] && why="$6; done at final PR"
     n1_queue_runs_outcome "$QUEUE" "$2" merged "$5"

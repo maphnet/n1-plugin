@@ -905,6 +905,18 @@ test_orca_halt_fallback_other_ticket_pr() {
     rm -rf "$tmp"
 }
 
+# N1-624 SEC-1 (chain_finish). Bug caught: with fullAuto + mergeOnFinish, chain_finish recorded merged from a child-written
+# pr_url naming another ticket's MERGED PR before the fallback guard ran.
+test_orca_chain_finish_other_ticket_pr() {
+    local tmp; tmp=$(mktemp -d)
+    halt_fixture "$tmp" o/r u/T-B
+    cfg_set "$tmp" '.autonomy.fullAuto = true | .finishWork.mergeOnFinish = true'
+    run_orca_queue "$tmp" >/dev/null
+    assert_eq "orca-chain-other-ticket: not recorded merged" "no" "$([ "$(_n1_queue_run_outcome "$tmp/queue.md" T-A)" = merged ] && echo yes || echo no)"
+    assert_eq "orca-chain-other-ticket: no merged event" "0" "$(jq -r 'select(.event=="ticket_finished" and .outcome=="merged") | .ticket' "$tmp/events.jsonl" | grep -c . || true)"
+    rm -rf "$tmp"
+}
+
 # N1-268 Q4. Bug caught: the drain deferring the inbox-unreadable halt, so a runner that cannot supervise hangs.
 test_orca_inbox_down_hard_halt() {
     local tmp; tmp=$(mktemp -d)
@@ -1603,6 +1615,7 @@ test_orca_same_launch_reason_halts
 test_orca_halt_keeps_supervising
 test_orca_halt_fallback_repo_mismatch
 test_orca_halt_fallback_other_ticket_pr
+test_orca_chain_finish_other_ticket_pr
 test_orca_inbox_down_hard_halt
 test_orca_stop_marker
 test_orca_stop_marker_forged

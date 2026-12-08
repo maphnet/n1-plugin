@@ -90,6 +90,7 @@ case "$1 $2" in
                             if (length(u) > length(p) && substr(u, length(u) - length(p) + 1) == p) { t = $2; gsub(/[[:space:]]/, "", t); print t; exit } }' "$FAKE_DIR/../queue.md" 2>/dev/null)
                 fi
                 if [ -n "$t" ]; then echo "u/$t"; else echo story/S-1; fi ;;
+            *"--json title"*) cat "$FAKE_DIR/gh-title.$pr" 2>/dev/null || true ;;   # N1-624 CR-2: PR title (default empty)
             *headRefOid*) cat "$v" 2>/dev/null || exit 1 ;;   # N1-292: n1_queue_pr_view (TSV state, base, head)
             *) # N1-422: gh-state-seq answers one line per state read (last line repeats); absent -> gh-state
                 if [ -s "$FAKE_DIR/gh-state-seq" ]; then
@@ -124,7 +125,7 @@ case "$1 $2" in
         n=$(cat "$FAKE_DIR/gh-repo-n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DIR/gh-repo-n"
         if [ -s "$FAKE_DIR/gh-repo-fail" ]; then f=$(cat "$FAKE_DIR/gh-repo-fail"); if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$FAKE_DIR/gh-repo-fail"; exit 1; fi; fi
         [ -f "$FAKE_DIR/gh-repo-fail-from2" ] && [ "$n" -ge 1 ] && exit 1
-        cat "$FAKE_DIR/gh-repo" 2>/dev/null || exit 1 ;;
+        cat "$FAKE_DIR/gh-repo" 2>/dev/null || echo o/r ;;   # N1-624: default o/r (the fake PR URLs); gh-repo-fail* still fail the read
     *) exit 1 ;;
 esac
 GHEOF

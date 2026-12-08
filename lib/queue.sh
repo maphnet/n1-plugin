@@ -505,8 +505,8 @@ n1_queue_pr_owned() {
     # Usage: n1_queue_pr_owned <queue.md> <ticket> <pr-url> — N1-624 SEC-1 (CWE-345): 0 only when the PR is the ticket's
     # own. The URL is child-writable and n1_queue_pr_in_repo binds it to the repo only, so a child could name another
     # ticket's MERGED PR. Refused: a URL already recorded merged on another ticket's Runs row (asymmetric: the owner's
-    # record is never blocked by a copier), or a head branch that is neither <ticket> nor */<ticket>. An unreadable head
-    # fails closed. Callers check MERGED state and the repo first, so the gh read runs only for a merge candidate.
+    # record is never blocked by a copier), or a PR whose head branch is neither <ticket> nor */<ticket> and whose title
+    # does not start "[<ticket>]" (CR-2). An unreadable head fails closed. Callers check MERGED state and the repo first, so the gh read runs only for a merge candidate.
     local head
     awk -F'|' -v tk="$2" -v u="$3" '
         /^## Runs/ { r = 1; next } /^## / { r = 0 }
@@ -515,7 +515,17 @@ n1_queue_pr_owned() {
             if (t != tk && o == "merged" && p == u) bad = 1 }
         END { exit bad }' "$1" || return 1
     head=$(n1_queue_pr_head "$3")
-    [ -n "$head" ] && { [ "$head" = "$2" ] || [[ "$head" == */"$2" ]]; }
+    [ -n "$head" ] || return 1
+    { [ "$head" = "$2" ] || [[ "$head" == */"$2" ]]; } && return 0
+    # N1-624 CR-2: a branch from git.branchPattern ({id}, feature/{slug}) or an Orca worker need not end in the ticket key;
+    # n1-pr titles every PR "[<ticket>] ..." (the n1_queue_child_merged_pr binding), so that title prefix is the second binding.
+    [[ "$(n1_queue_pr_title "$3")" == "[$2]"* ]]
+}
+
+n1_queue_pr_title() {
+    # Usage: n1_queue_pr_title <pr-url> — N1-624: the PR title (one gh read, no retry; empty means no binding, fail closed).
+    [[ "$1" =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$ ]] || return 0
+    timeout 30 gh pr view --json title -q .title -- "$1" </dev/null 2>/dev/null | head -n1 || true
 }
 
 _n1_queue_pr_repo() {

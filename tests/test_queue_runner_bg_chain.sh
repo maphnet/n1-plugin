@@ -460,6 +460,25 @@ test_story_merge_refusals() {
     done
 }
 
+# N1-624 SEC-2/CR-1: a story child whose pr_url names a sibling's PR already MERGED into the story branch is not recorded
+# merged (head u/T-B is not T-A); successors stay held and no Done session runs. Own PR with a key-less head and a
+# "[T-A]" title still records merged (CR-2).
+test_story_merge_sibling_pr_not_recorded() {
+    local tmp; tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
+    printf 'MERGED\tstory/S-1\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view.1"; echo u/T-B > "$tmp/fake/gh-headref.1"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-sibling: Outcome not merged" "" "$(runs_outcome "$tmp/queue.md" T-A | grep -x merged || true)"
+    assert_eq "story-sibling: row pr, pr-not-owned" "pr|finish:pr-not-owned" "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
+    assert_eq "story-sibling: no merged event" 0 "$(jq -r 'select(.event == "ticket_finished" and .outcome == "merged") | .ticket' "$tmp/events.jsonl" | grep -c . || true)"
+    assert_eq "story-sibling: no Done session" 0 "$(count_x "$tmp/fake/events" 'launch n1-sq-T-A-1-done')"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
+    printf 'MERGED\tstory/S-1\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view.1"; echo feature/510 > "$tmp/fake/gh-headref.1"; echo '[T-A] own work' > "$tmp/fake/gh-title.1"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-own-keyless: Outcome merged" merged "$(runs_outcome "$tmp/queue.md" T-A)"
+    rm -rf "$tmp"
+}
+
 # sm_ci_case <label> <checks-json> <rc> <stderr> <merges> <reason> <marker> — one CI class through the runner.
 sm_ci_case() {
     local tmp; tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
@@ -1055,6 +1074,7 @@ test_bg_chain_row_home
 test_bg_chain_story_env_scoped
 test_story_merge_green
 test_story_merge_refusals
+test_story_merge_sibling_pr_not_recorded
 test_story_merge_ci
 test_story_merge_refused_and_retarget
 test_story_done_launch_failed

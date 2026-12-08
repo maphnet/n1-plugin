@@ -2523,6 +2523,13 @@ test_pr_owned() {
     assert_eq "pr-owned: T-A1 is not T-A" "no" "$(ow T-A "$u7")"
     echo u/xT-A > "$tmp/fake/gh-headref.7"
     assert_eq "pr-owned: xT-A is not T-A" "no" "$(ow T-A "$u7")"
+    echo '[T-A] Fix it' > "$tmp/fake/gh-title.7"   # CR-2: a branch without the key (git.branchPattern {id}) is bound by the title prefix
+    assert_eq "pr-owned: foreign-shaped head, own [T-A] title -> owned" "yes" "$(ow T-A "$u7")"
+    echo '[T-B] Fix it' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: foreign-shaped head, [T-B] title -> not owned" "no" "$(ow T-A "$u7")"
+    echo 'T-A Fix it' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: title without brackets -> not owned" "no" "$(ow T-A "$u7")"
+    rm -f "$tmp/fake/gh-title.7"
     echo u/T-A > "$tmp/fake/gh-headref.7"; echo 3 > "$tmp/fake/gh-fail"
     assert_eq "pr-owned: unreadable head fails closed" "no" "$(ow T-A "$u7")"
     rm -f "$tmp/fake/gh-fail"
