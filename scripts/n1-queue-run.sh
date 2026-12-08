@@ -1532,7 +1532,8 @@ orca_settle() {
             story_env "$REPO" && [ "$(n1_queue_pr_view "$URL" | cut -f1,2)" = "MERGED"$'\t'"$SB" ] || fb=0
         fi
         if [ "$fb" = 1 ] && [ "$(_n1_queue_run_outcome "$QUEUE" "$TICKET")" != merged ] && [ "$(n1_queue_pr_state "$URL")" = MERGED ] \
-            && n1_queue_pr_in_repo "$URL" "$REPO"; then   # N1-619: the URL is child-writable (N1-609)
+            && n1_queue_pr_in_repo "$URL" "$REPO" \
+            && n1_queue_pr_owned "$QUEUE" "$TICKET" "$URL"; then   # N1-619/N1-624: the URL is child-writable (N1-609); repo and ticket bound
             n1_queue_runs_outcome "$QUEUE" "$TICKET" merged "$URL"
             n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$TICKET" pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$TICKET")"
             echo "[$NUM] $TICKET -> merged $URL"
@@ -1622,7 +1623,7 @@ orca_idle_settle() {
 }
 
 # pr_merge_poll — N1-676 D3: every MERGE_POLL_SECS, each Plan row at status pr (worker live or not) whose Runs outcome is
-# not merged and whose attested PR URL belongs to its repo and reads MERGED gets one ticket_finished outcome=merged event.
+# not merged and whose attested PR URL belongs to its repo, reads MERGED and is the ticket's own (N1-624 n1_queue_pr_owned) gets one ticket_finished outcome=merged event.
 # Event only: no Runs write, no settle, no chain (chain_merged, the owed sweep and reconcile act on their own guards and
 # skip a second event via n1_queue_merged_event). A failed read ends the pass (n1_queue_pr_state can block ~66 s); the
 # timer advances once any gh read (repo lookup included, ~96 s worst case) was attempted, so a gh outage is retried
@@ -1644,6 +1645,7 @@ pr_merge_poll() {
         ST=$(n1_queue_pr_state "$URL")
         [ -n "$ST" ] || break
         [ "$ST" = MERGED ] || continue
+        n1_queue_pr_owned "$QUEUE" "$T" "$URL" || continue   # N1-624: another ticket's PR in this repo never counts
         echo "[$NUM] $T PR merged (merge poll)"
         n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$T" pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$T")"
     done < <(n1_queue_pending_rows "$QUEUE" pr)
