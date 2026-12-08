@@ -346,10 +346,18 @@ eq "n1-641: pr-worker n1_head_record plus find in one command allowed" 0 \
     "$(polx n1:pr-worker Bash 'source ~/.n1/preamble.sh; n1_head_record abc; find "$N1_HOME/scratch" -maxdepth 1 -name '"'pr-body-*'"' -mtime +1 -delete')"
 # N1-643: escape-aware quote masking, unbalanced quotes fail closed
 for c in 'rm -f "x\";" "$N1_HOME/active-run.s.json"' 'find "$N1_HOME" -maxdepth 1 -printf "\";" -name '"'active-run.*'"' -delete' \
-    'echo "abc' "echo it's"; do
+    'echo "abc' "echo it's" \
+    'echo "$(rm -f "x\";" "$N1_HOME/active-run.s.json")"' "echo \$'\\'' ; rm -f \"x\\\";\" \"\$N1_HOME/active-run.s.json\" ; echo \\'" \
+    'rm -f "$(echo "x;")" "$N1_HOME/active-run.s.json"' 'rm -f "`echo "x;"`" "$N1_HOME/active-run.s.json"' \
+    "rm -f \$'x\\';' \"\$N1_HOME/active-run.s.json\" #'" \
+    "$(printf 'true # %s\nrm -f %sx;%s "$N1_HOME/active-run.s.json" #%s' "'" "'" "'" "'")" \
+    "$(printf 'cat <<EOF\n%s\nEOF\nrm -f %sx;%s "$N1_HOME/active-run.s.json" #%s' "'" "'" "'" "'")" \
+    'echo "${x:-"y;"}" ; rm -f "$N1_HOME/active-run.s.json" "'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-643: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
 done
-for c in 'FOO="a b" echo hi' 'echo "say \"hi\""' "echo 'it'" 'echo \"x' 'git log --format="%h %s" -n 3'; do
+for c in 'FOO="a b" echo hi' 'echo "say \"hi\""' "echo 'it'" 'echo \"x' 'git log --format="%h %s" -n 3' \
+    'git log --format="$(echo "%h %s")" -n 3' 'git status  # what'"'"'s changed' 'echo "$(ls -d "$HOME"/x* 2>/dev/null)"' \
+    "$(printf 'cat <<EOF\nit%ss\nEOF\necho ok' "'")" 'IFS=$'"'"'\t'"'"' read -r A B < <(echo x)' "echo \$'a\\'b;c'" "$(printf 'cat >> f <<%sEOF%s\nit%ss "x\nEOF' "'" "'" "'")"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-643: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
 done
 exit $FAIL
