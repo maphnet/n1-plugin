@@ -98,6 +98,36 @@ n1_codex_gate_check() {   # ID
     if [ -n "$s" ] && [ "$s" = "$(git rev-parse HEAD 2>/dev/null)" ]; then rm -f "$m"; return 0; fi
     echo "push:blocked-by-codex-gate"; return 1
 }
+# N1-522: bare gate-unavailable reset for the scope-gate wrappers (n1_review_fix_scope, codex-triage.md Scope Gate).
+# Saves git diff --binary START HEAD to memory/<ID>/codex-blocked-fix.patch (mode 600) before git reset --keep START.
+# Prints " reset=<TIP> patch=<file>"; " reset=<TIP>" when a secret path is in the range (no patch, same rule as
+# scripts/codex-push-gate.sh); or " kept=<TIP>" when an input is invalid, a probe fails, the patch is empty or
+# cannot be written, or the reset fails. The caller writes the codex-gate-blocked marker on kept=.
+n1_codex_unavail_reset() {   # ID START TIP
+    local id="${1:-}" start="${2:-}" tip="${3:-}" logp diffp p patch
+    # Copy of SECDENY in scripts/codex-push-gate.sh; tests/test_review_codex_step7.sh asserts both match.
+    local SECDENY='(^|/)\.env|credentials|\.pem$'
+    [[ $id =~ ^[A-Za-z0-9_-]+$ && $start =~ ^[0-9a-f]{40,64}$ && -n "${N1_HOME:-}" ]] || { echo " kept=$tip"; return 0; }
+    patch="$N1_HOME/memory/$id/codex-blocked-fix.patch"
+    logp=$(git -c core.quotePath=false log --no-renames --name-only --format= "$start"..HEAD 2>/dev/null) \
+        && diffp=$(git -c core.quotePath=false diff --no-renames --name-only "$start" HEAD 2>/dev/null) \
+        || { echo " kept=$tip"; return 0; }
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        if [[ $p == \"* ]] || grep -qE "$SECDENY" <<<"${p%.env.example}"; then
+            rm -f "$patch"
+            if git reset -q --keep "$start" 2>/dev/null; then echo " reset=$tip"; else echo " kept=$tip"; fi
+            return 0
+        fi
+    done <<<"$logp"$'\n'"$diffp"
+    if mkdir -p "${patch%/*}" 2>/dev/null \
+        && { (umask 077; rm -f "$patch"; git -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --binary --no-color --no-ext-diff --no-textconv "$start" HEAD > "$patch"); } 2>/dev/null \
+        && [ -s "$patch" ] && git reset -q --keep "$start" 2>/dev/null; then
+        echo " reset=$tip patch=$patch"
+    else
+        echo " kept=$tip"
+    fi
+}
 # CR-1: uncommitted tracked edits left by the Codex developer are saved (mode 600) and removed from the tree. Prints tree:* lines.
 # A failure blocks the push like kept= (marker value never equals HEAD, so it is cleared by hand).
 n1_codex_tree_restore() {   # ID

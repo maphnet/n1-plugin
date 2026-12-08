@@ -8,6 +8,7 @@
 # 5th arg trim (n1_review_fix_scope only, N1-605): with no secret path, a clean tree and no untracked file at a blocked path, START..HEAD is rewritten into one commit
 # without the blocked paths (-C <tip>), the patch holds only those paths, and the status gains " trimmed=<old tip>"; a re-run of
 # this gate must then pass, otherwise the whole-range reset above applies.
+# Bare gate-unavailable (printed above with no patch or reset): the callers reset via n1_codex_unavail_reset (lib/codex-review.sh), which saves the patch first (N1-522).
 set -uo pipefail
 START_FILE=${1:-}; ALLOWED_FILE=${2:-}; PATCH_FILE=${3:-}; CI_MODE=${4:-}; TRIM=${5:-}
 blocked() { echo "push:blocked paths=$1"; exit 0; }
@@ -28,6 +29,7 @@ SIBDENY='(^|/)((CLAUDE|AGENTS|GEMINI)[^/]*\.md|(docker-)?compose[^/]*\.ya?ml|act
 # ponytail: denylists are best-effort; if they keep growing, switch to an allowlist of safe sibling names.
 # Secret-bearing paths: always blocked, never copied into a patch. A trailing .env.example is stripped first (it is a template).
 # A name git C-quotes (leading ", for ", \ or a control char even with core.quotePath=false) cannot be matched reliably: it fails closed as secret.
+# Copied into n1_codex_unavail_reset (lib/codex-review.sh); tests/test_review_codex_step7.sh asserts both match.
 SECDENY='(^|/)\.env|credentials|\.pem$'
 secret() { [[ $1 == \"* ]] || grep -qE "$SECDENY" <<<"${1%.env.example}"; }
 # CI paths and .env.example: pass only as an exact allowed.txt path (already in the branch diff) and only with ci-exact (re-reviewed caller), never as a sibling.

@@ -212,7 +212,7 @@ n1_review_fix_scope() {
     rm -rf "$T"
     case "$OUT" in push:ok|push:none|push:blocked\ *) ;; *) OUT="push:blocked paths=gate-unavailable";; esac
     if [ "$OUT" = "push:blocked paths=gate-unavailable" ]; then
-        if [ "$TIP" = "$START" ]; then OUT="push:none"; elif git reset -q --keep "$START" 2>/dev/null; then OUT="$OUT reset=$TIP"; else OUT="$OUT kept=$TIP"; fi
+        if [ "$TIP" = "$START" ]; then OUT="push:none"; else OUT="$OUT$(n1_codex_unavail_reset "$ID" "$START" "$TIP")"; fi
     fi
     case "$OUT" in *" kept="*) n1_codex_gate_block "$ID" "$START";; esac
     echo "$OUT"
