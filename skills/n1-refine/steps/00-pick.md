@@ -24,9 +24,9 @@ P="$N1_HOME/refine/pick"; rm -rf "$P"; mkdir -p "$P/desc"; echo "pick_dir=$P"
 
 ## Step 2: Search
 
-Call `mcp__<mcp>__<search>` with JQL `project = <project> AND labels = "need-refine" AND statusCategory != Done ORDER BY key ASC` (drop `project = <project> AND ` when `project` is empty). With a non-empty `service_clause`, add ` AND <service_clause>` before `ORDER BY`. maxResults 50, plus `cloudId` when `cloud` is set. Retry twice for a transient failure, then print the error and **STOP**. Drop every result whose key does not match `^[A-Z][A-Z0-9_]*-[0-9]+$`.
+Call `mcp__<mcp>__<search>` with JQL `project = <project> AND labels = "need-refine" AND statusCategory != Done ORDER BY key ASC` (drop `project = <project> AND ` when `project` is empty). With a non-empty `service_clause`, add ` AND <service_clause>` before `ORDER BY`. maxResults 50, plus `cloudId` when `cloud` is set. Fetch every page before any filtering (follow `nextPageToken` when the result carries one, else advance `startAt`, until a page returns fewer issues than requested or no token remains; never infer the count from `total`). Retry twice for a transient failure, then print the error and **STOP**. Drop every result whose key does not match `^[A-Z][A-Z0-9_]*-[0-9]+$`.
 
-With a non-empty `service_clause`, run a second search with the same JQL, `labels = "<service_label>"` in place of the service clause, and the same maxResults. Its keys form LABEL_KEYS. Then keep a result only if its title starts with `<service_name> |` (case-insensitive, any whitespace around `|`) or its key is in LABEL_KEYS: the Service filter of `<N1_ROOT>/skills/n1-queue/steps/goal.md` § Pool, because `summary ~` matches loosely.
+With a non-empty `service_clause`, run a second search with the same JQL, `labels = "<service_label>"` in place of the service clause, and the same maxResults and paging; its failure after retries also **STOPs**. Its keys from all pages form LABEL_KEYS. Then keep a result only if its title starts with `<service_name> |` (case-insensitive, any whitespace around `|`) or its key is in LABEL_KEYS: the Service filter of `<N1_ROOT>/skills/n1-queue/steps/goal.md` § Pool, because `summary ~` matches loosely.
 
 No result left: say "No open tickets labeled need-refine. Run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]." **STOP.**
 
