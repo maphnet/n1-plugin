@@ -18,6 +18,7 @@ source "$N1_ROOT/lib/step.sh"       # also loads telemetry.sh, frontmatter.sh, s
 source "$N1_ROOT/lib/validation.sh"
 source "$N1_ROOT/lib/containers.sh"
 source "$N1_ROOT/lib/orca-queue.sh"   # N1-225: n1_orca_ask (queue children), n1_orca_reply (--answer)
+source "$N1_ROOT/lib/notify.sh"       # N1-728: handed-off run mail to the starting session
 
 N1_HOME=$(n1_home)
 

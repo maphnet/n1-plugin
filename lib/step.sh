@@ -114,6 +114,9 @@ n1_step_end() {
         esac
     fi
 
+    # 2c. N1-728: mail the starting session of a handed-off run (no-op, no subprocess, without memory/<ID>/.notify-handle)
+    type n1_notify_step >/dev/null 2>&1 && n1_notify_step "${ID:-}" "$step_name" "$outcome"
+
     # 3. Emit telemetry completed_at
     n1_bind_run_to_ticket
     [ -n "${N1_RUN_ID:-}" ] || return 0

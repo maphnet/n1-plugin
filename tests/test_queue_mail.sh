@@ -281,6 +281,14 @@ test_status_line() {
     assert_eq "status: invalid handle prints nothing" "" "$(n1_queue_mail_status "$q/queue.md")"
 }
 
+test_shared_mail_defs() {
+    has "shared defs: queue.sh sources mail-text.sh" 'mail-text.sh' "$(cat "$REPO_ROOT/lib/queue.sh")"
+    lacks "shared defs: QRENDER no longer defined in queue.sh" "_N1_QUEUE_QRENDER='" "$(cat "$REPO_ROOT/lib/queue.sh")"
+    has "shared defs: QRENDER defined in mail-text.sh" "_N1_QUEUE_QRENDER='" "$(cat "$REPO_ROOT/lib/mail-text.sh" 2>/dev/null)"
+    assert_eq "shared defs: handle check delegates" 0 "$(_n1_queue_mail_ok_handle term_1; echo $?)"
+    assert_eq "shared defs: bad handle rejected" 1 "$(_n1_queue_mail_ok_handle 'a b'; echo $?)"
+}
+
 test_record_valid
 test_record_invalid
 test_record_resume
@@ -296,6 +304,7 @@ test_record_fail_closed
 test_strip_and_cut
 test_background_send
 test_text_matches_watch
+test_shared_mail_defs
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

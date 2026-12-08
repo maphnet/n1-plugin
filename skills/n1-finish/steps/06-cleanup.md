@@ -40,6 +40,7 @@ if [ -n "$ID" ] && [ -f "$OV" ]; then
 N1_FINISH_BLOCK_9c1e
   n1_pending_clear "$OV"   # N1-277: frontmatter awaiting + ## Pending marker lines (after the append: Finish holds pr_url)
   n1_write_frontmatter "$OV" step done
+  n1_notify_end "$ID"   # N1-728: run-end wake to the session that handed this run off; drops .notify-handle
   n1_active_run_clear
   echo memory:done
 else echo memory:none; fi
