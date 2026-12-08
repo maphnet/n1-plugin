@@ -614,6 +614,7 @@ has "N1-711: pick gate prints batch, edit and versionMcp" 'edit=$(n1_config_val 
 has "N1-711: pick gate prints batchRead" "batch=\$(n1_config_val '.tracker.operations.batchRead')" "$PK"
 has "N1-711: search is need-refine and open" 'labels = "need-refine" AND statusCategory != Done' "$PK"
 has "N1-711: search capped at 50" 'maxResults 50' "$PK"
+has "N1-711: pick search pages before filtering" 'Fetch every page before any filtering' "$PK"
 has "N1-711: service clause helper" 'n1_groom_service_clause' "$PK"
 has "N1-711: title-prefix check from goal.md" 'skills/n1-queue/steps/goal.md' "$PK"
 has "N1-711: rows helper" 'n1_groom_pick_rows' "$PK"
