@@ -233,6 +233,24 @@ eq "trim: untracked file at deleted path -> no trim, kept" "push:blocked paths=b
 eq "trim: untracked file content preserved" "mine" "$(cat b.txt)"
 eq "trim: HEAD untouched with untracked clash" "$UTIP" "$(git rev-parse HEAD)"
 rm -f b.txt "$TMP/fix.patch"; git reset -q --hard "$BASE"
+# N1-671: an ignored file at a blocked path is overwritten by reset --keep, so the gate must keep the tip (trim, non-trim, secret, subdir cwd).
+echo a6 >> a.txt; git rm -q b.txt; git commit -qam delb; UTIP=$(git rev-parse HEAD)
+printf 'b.txt\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > b.txt
+eq "ignored file at deleted path, trim -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "ignored file at deleted path, no trim -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "ignored file at deleted path, subdir cwd -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(mkdir -p sub; cd sub; bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "ignored file content preserved" "mine" "$(cat b.txt)"
+eq "ignored file: HEAD untouched" "$UTIP" "$(git rev-parse HEAD)"
+rm -rf b.txt sub "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
+# Secret branch: tracked .env deleted by the tip, ignored local .env present.
+echo s > .env; git add .env; git commit -qm addenv; git rev-parse HEAD > "$TMP/s5"
+git rm -q .env; git commit -qm delenv; UTIP=$(git rev-parse HEAD)
+printf '.env\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > .env
+eq "secret: ignored .env at deleted path -> kept" "push:blocked paths=.env kept=$UTIP" "$(bash "$G" "$TMP/s5" "$TMP/allowed" "$TMP/fix.patch")"
+eq "secret trim: ignored .env at deleted path -> kept" "push:blocked paths=.env kept=$UTIP" "$(bash "$G" "$TMP/s5" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "secret: ignored .env content preserved" "mine" "$(cat .env)"
+eq "secret: HEAD untouched" "$UTIP" "$(git rev-parse HEAD)"
+rm -f .env "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
 # Dirty tracked tree: no trim, fall back to the whole-range reset (the local edit is kept by reset --keep).
 echo a8 >> a.txt; echo b8 >> b.txt; git commit -qam dirty; MTIP=$(git rev-parse HEAD); echo local >> .github/ci.yml
 eq "trim: dirty tree falls back to whole reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
