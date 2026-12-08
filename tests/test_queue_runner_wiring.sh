@@ -501,6 +501,7 @@ test_close_wiring() {
     assert_eq "close-wiring: input.md treats the id as an operand" "yes" "$(_hasF '`--stop`/`--close [<id>]`' "$s/steps/input.md")"
     assert_eq "close-wiring: step calls the helper" "yes" "$(_hasF 'n1_queue_close "$QUEUE_FILE"' "$s/steps/close.md")"
     assert_eq "close-wiring: abandon re-call" "yes" "$(_hasF 'n1_queue_close "$QUEUE_FILE" abandon' "$s/steps/close.md")"
+    assert_eq "close-wiring: no-id find is depth-limited" "yes" "$(_hasF '-mindepth 2 -maxdepth 2 -name queue.md ! -path' "$s/steps/close.md")"
     assert_eq "close-wiring: headless refused" "yes" "$(_hasF '--close needs an interactive session.' "$s/steps/close.md")"
     assert_eq "close-wiring: abandon gate has no recommendation" "yes" "$(_hasF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$s/steps/close.md")"
 }

@@ -2745,6 +2745,19 @@ EOF
     _mkq q4b run pr; _ids; _close abandon
     assert_eq "close: abandon never waives an open PR" "1|yes|15" "$rc|$(_qd)|$(_left)"
 
+    # N1-488: the shared dirs are never closable, even with a queue.md planted in them; nothing is removed.
+    _ids; for _sh in sentinels sessions; do
+        _mkq "$_sh" done failed; _close
+        assert_eq "close: shared dir $_sh refused" "1|yes|yes|15" "$rc|$(_has 'invalid queue dir')|$(_qd)|$(_left)"
+        rm -f "$h/queue/$_sh/queue.md" "$h/queue/$_sh/events.jsonl"
+    done
+    # N1-488: the no-id find (taken from close.md) skips shared dirs and nested files and picks the real latest queue.
+    _fd="$tmp/fq"; mkdir -p "$_fd/queue/real/x" "$_fd/queue/sentinels" "$_fd/queue/sessions"
+    : > "$_fd/queue/real/queue.md"; touch -d '2020-01-01' "$_fd/queue/real/queue.md"
+    : > "$_fd/queue/sentinels/queue.md"; : > "$_fd/queue/sessions/queue.md"; : > "$_fd/queue/real/x/queue.md"
+    _snip=$(grep -F 'QUEUE_FILE=$(find' "$REPO_ROOT/skills/n1-queue/steps/close.md" | sed 's/^else //; s/; fi$//')
+    assert_eq "close: no-id find selects the real queue" "$_fd/queue/real/queue.md" "$(N1_HOME="$_fd" bash -c "$_snip; echo \"\$QUEUE_FILE\"")"
+
     # SEC-1: a worker still listed for an identity's task refuses (fail closed on an unreadable list too); nothing removed.
     _mkq q6 done failed; _ids
     n1_orca_liveness() { printf 'd-1\ttask-T-3\tlive\t\n'; }; _close

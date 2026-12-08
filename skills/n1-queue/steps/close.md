@@ -16,7 +16,7 @@ source "$N1_ROOT/lib/frontmatter.sh"
 source "$N1_ROOT/lib/queue.sh"
 CLOSE_ID='<id or empty>'
 if [ -n "$CLOSE_ID" ]; then QUEUE_FILE="$N1_HOME/queue/$CLOSE_ID/queue.md"
-else QUEUE_FILE=$(find "$N1_HOME/queue" -name queue.md -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-); fi
+else QUEUE_FILE=$(find "$N1_HOME/queue" -mindepth 2 -maxdepth 2 -name queue.md ! -path "$N1_HOME/queue/sentinels/*" ! -path "$N1_HOME/queue/sessions/*" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-); fi
 echo "queue file: ${QUEUE_FILE:-none}"
 n1_queue_close "$QUEUE_FILE" 2>&1; echo "close:rc=$?"
 ```
