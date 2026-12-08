@@ -540,9 +540,188 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
     return len(pat) > 256 or any(fnmatch.fnmatch(f, pat) for f in names)
 
 
+_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
+
+
+def _lex(cmd: str, sep: str = ";"):
+    """(masked, ok). Whitespace and separators inside quoted spans masked, so `FOO="a b" n1_step_end` keeps one assignment word.
+    Length-preserving. A small quote-aware scanner that follows bash where the views could otherwise desync (N1-643): `\\x` is a
+    literal pair, `\"` does not close, `$(..)` inside double quotes is code scanned as such (its `$(` and `)` become stage
+    separators (a space for the quote touching them; `sep=" "` keeps the substitution inside its outer command's arguments, the second view), its own quoted words are masked), `${..}` inside double quotes is one masked span with nested quotes, an
+    unquoted `#` word comment and heredoc bodies are skipped. ok is False where the text cannot be trusted (fail closed): an
+    unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, a heredoc without its
+    delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
+    `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped)."""
+    n, out = len(cmd), list(cmd)
+    st = {"bad": False, "arith": False, "doc": False}
+
+    def mask(a, b):
+        for k in range(a, b):
+            if re.match(r"[\s;&|()<>`$]", out[k]):
+                out[k] = "\x01"
+
+    def sq(i):
+        j = cmd.find("'", i + 1)
+        if j < 0:
+            st["bad"] = True
+            return n
+        mask(i, j + 1)
+        return j + 1
+
+    def ansi(i):
+        k = i + 2
+        while k < n and cmd[k] != "'":
+            k += 2 if cmd[k] == "\\" else 1
+        if k >= n:
+            st["bad"] = True
+            return n
+        mask(i, k + 1)
+        return k + 1
+
+    def skipped(a, b):
+        """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny."""
+        if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", cmd[a:b])):
+            st["bad"] = True
+
+    def brace(k, subs):
+        depth = 1
+        while k < n:
+            c = cmd[k]
+            if c == "\\":
+                k += 2
+            elif c == "'" or c == "`" or cmd.startswith("$'", k):
+                st["bad"] = True  # a literal quote in bash inside "${..}": cannot be tracked as a span (CR-3)
+                return n
+            elif c == '"':
+                k = dq(k)
+            elif cmd.startswith("$(", k):
+                e = code(k + 2, True)
+                subs.append((k, e))
+                k = e
+            elif c in "{}":
+                depth += 1 if c == "{" else -1
+                k += 1
+                if depth == 0:
+                    return k
+            else:
+                k += 1
+        st["bad"] = True
+        return n
+
+    def dq(i):
+        k, subs = i + 1, []
+        while k < n and not st["bad"]:
+            c = cmd[k]
+            if c == "\\":
+                k += 2
+            elif c == '"':
+                break
+            elif c == "`":
+                st["bad"] = True
+            elif cmd.startswith("$(", k):
+                e = code(k + 2, True)
+                subs.append((k, e))
+                k = e
+            elif cmd.startswith("${", k):
+                k = brace(k + 2, subs)
+            else:
+                k += 1
+        else:
+            st["bad"] = True
+            return n
+        j, keep = k + 1, set()
+        for a, e in subs:
+            keep.update(range(a, e))
+        mask_ranges = [x for x in range(i, j) if x not in keep]
+        for x in mask_ranges:
+            if re.match(r"[\s;&|()<>`$]", out[x]):
+                out[x] = "\x01"
+        for a, e in subs:
+            out[a], out[a + 1], out[e - 1] = sep, " ", sep
+            if a == i + 1:
+                out[i] = " "
+            if e == k:
+                out[k] = " "
+        return j
+
+    def code(i, sub):
+        depth, pending = 0, []
+        while i < n and not st["bad"]:
+            c = cmd[i]
+            if c == "\\":
+                i += 2
+            elif c == "'":
+                i = sq(i)
+            elif c == '"':
+                i = dq(i)
+            elif cmd.startswith("$'", i):
+                i = ansi(i)
+            elif sub and c == "`":
+                st["bad"] = True
+            elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+                if sub:
+                    st["bad"] = True
+                e = cmd.find("\n", i)
+                e = n if e < 0 else e
+                skipped(i, e)
+                i = e
+            elif sub and re.match(r"case\b", cmd[i:i + 5]) and (i == 0 or cmd[i - 1] in " \t\n;&|("):
+                st["bad"] = True  # a `case` pattern `)` would end the substitution early (SEC-6)
+            elif sub and c in "()":
+                if c == ")" and depth == 0:
+                    return i + 1
+                depth += 1 if c == "(" else -1
+                i += 1
+            elif cmd.startswith("<<<", i):
+                i += 3
+            elif cmd.startswith("<<", i):
+                m = _HEREDOC_RE.match(cmd, i)
+                if m and not sub:
+                    if m.end() < n and cmd[m.end()] not in " \t\n;&|<>()":
+                        st["bad"] = True  # `<<E"O"F`: bash ends the body at another word than the one waited for
+                    pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
+                    st["doc"] = True
+                elif sub:
+                    st["bad"] = True
+                i = m.end() if m else i + 2
+            elif c == "\n" and pending:
+                i += 1
+                body = i
+                for dash, word in pending:
+                    while True:
+                        e = cmd.find("\n", i)
+                        line = cmd[i:n if e < 0 else e]
+                        i = n if e < 0 else e + 1
+                        if (line.lstrip("\t") if dash else line) == word:
+                            break
+                        if e < 0:
+                            st["bad"] = True
+                            return n
+                skipped(body, i)
+                pending = []
+            else:
+                st["arith"] = st["arith"] or cmd.startswith("((", i)
+                i += 1
+        if sub or pending:
+            st["bad"] = True
+        return n
+
+    try:
+        code(0, False)
+    except RecursionError:  # deep nesting: fail closed, never raise (SEC-3)
+        st["bad"] = True
+    return "".join(out), not st["bad"] and not (st["arith"] and st["doc"])
+
+
 def _mask(cmd: str) -> str:
-    """Whitespace and separators inside quotes masked, so `FOO="a b" n1_step_end` keeps one assignment word."""
-    return re.sub(r"\"[^\"]*\"|'[^']*'", lambda m: re.sub(r"[\s;&|()<>`$]", "\x01", m.group()), cmd)
+    return _lex(cmd)[0]
+
+
+def _unbalanced(cmd: str) -> bool:
+    """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
+    Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
+    arithmetic shift `<<` (read as a heredoc without a body)."""
+    return not _lex(cmd)[1]
 
 
 def _glob_word(masked: str) -> bool:
@@ -678,17 +857,27 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
 
 
 def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:
+    """Fail closed: any error while evaluating is a deny (SEC-3)."""
+    try:
+        return _worker_deny_inner(cmd, pr, sid)
+    except Exception:
+        return True
+
+
+def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     """pr-worker/tech-writer (pr) and tail-worker: run-pointer tamper (SEC-3: it would ungate a tech-writer child);
     pr also: cleanup/step-marker/--confirmed/workspace-removal/nested n1-clean|n1-release session commands."""
     cmd = cmd.replace("\\\n", " ")
     masked = _mask(cmd)
+    if _unbalanced(cmd):
+        return True
     spans: list = []
     sink = _worker_sink(masked, spans)
     if sink == 2 or _POINTER_REDIR_RE.search(re.sub(r"[\"'\\]", "", masked)):
         return True
     stripped = re.sub(r"[\"'\\]", "", cmd)
     cd_n1 = _CD_N1_RE.search(stripped) is not None  # after `cd ~/.n1/x` a relative rm/mv names the pointer dir's files
-    views = (cmd, stripped, masked)
+    views = (cmd, stripped, masked, _lex(cmd, " ")[0])
     names = _POINTER_NAMES[:1] + ((f"active-run.{sid}.json",) if sid else ())  # the real pointer name under any N1_HOME
     code = [" ; ".join(v[a:b] for a, b in spans) for v in (cmd, masked)] if sink else []  # offsets align: _mask keeps length
     code = list(map(_every_word, code + [re.sub(r"[\"'\\]", "", code[0])] if code else []))
