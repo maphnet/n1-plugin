@@ -42,7 +42,7 @@ qtext=$(jq -r '.tool_input.questions[0].question // empty' <<<"$INPUT" 2>/dev/nu
 if [ -n "$qtext" ] && [ "$(jq -r '.tool_input.questions | length' <<<"$INPUT" 2>/dev/null)" = 1 ] \
     && [ "$(jq -r '.question // empty' "$qdir/question.json" 2>/dev/null)" = "$qtext" ] \
     && source "${SCRIPT_DIR}/../lib/notify.sh" 2>/dev/null && mid=$(n1_notify_question "$id" 2>/dev/null); then
-    jq -cn --arg r "Question mailed to the starting session as Orca message $mid. Do not ask it again: end your turn now. The next input is the answer: text typed here, or an Orca mail note (then follow ${SCRIPT_DIR%/hooks}/skills/n1-start/procedures/notify-ask.md)." \
+    jq -cn --arg r "Question mailed to the starting session as Orca message $mid. Do not ask it again as a picker. Print the question, its options and the Recommended option (or the no-recommendation sentence) in this terminal, then end your turn. The next input is the answer: text typed here, or an Orca mail note (then follow ${SCRIPT_DIR%/hooks}/skills/n1-start/procedures/notify-ask.md)." \
         '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
 fi
 if [ -n "${ORCA_CLI_COMMAND:-}" ]; then

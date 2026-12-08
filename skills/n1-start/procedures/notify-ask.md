@@ -2,7 +2,7 @@
 
 Read when a question was denied with "Question mailed to the starting session as ... message <id>" (N1-728). The question is pending; the user answers it from the starting session (mail reply) or by typing in this workspace.
 
-1. End the turn without asking the question again. No frontmatter or ledger write while waiting.
+1. Print the question, its options and the Recommended option (or the no-recommendation sentence) in this terminal so the user can type an answer here; do not ask it again as a picker. End the turn. No frontmatter or ledger write while waiting.
 2. On the next input:
    - Text typed by the user (not a workspace-manager mail note): it is the answer. Run `source ~/.n1/preamble.sh; n1_notify_clear "$ID"`, then go to 3.
    - A workspace-manager mail note (it names `orchestration check`): run `source ~/.n1/preamble.sh; n1_notify_check "$ID"` and read every output line:
