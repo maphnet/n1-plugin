@@ -202,6 +202,11 @@ OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 eq "suggest N1-711: one bare refine line" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine')"
 eq "suggest N1-711: refine lines are the bare line plus one --investigate" 2 "$(printf '%s\n' "$OUT" | grep -c '^/n1:n1-refine')"
 lacks "suggest N1-711: no keyed refine command" "$OUT" "/n1:n1-refine R-1 "
+printf 'R-1\tfailed: x\nR-2\tok\n' > "$SG/lab.tsv"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md" "$SG/lab.tsv")
+eq "suggest: unlabeled REFINE keeps keyed command" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine R-1')"
+eq "suggest: labeled REFINE gets no keyed command" 0 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine R-2')"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 lacks "suggest: premise holds is not --investigate" "$OUT" "R-16 --investigate"
 has "suggest: premise doubt gets --investigate" "$OUT" "/n1:n1-refine R-15 --investigate"
 lacks "suggest: no queue command without Now tickets" "$OUT" "/n1:n1-queue"

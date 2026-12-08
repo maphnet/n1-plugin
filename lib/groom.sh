@@ -163,19 +163,21 @@ n1_groom_carry() {
     return 0
 }
 
-# n1_groom_suggest <rank.tsv> <rows.tsv> <applied.md> — prints the Suggest step's follow-up commands and launches
+# n1_groom_suggest <rank.tsv> <rows.tsv> <applied.md> [<labeled.tsv>] — prints the Suggest step's follow-up commands and launches
 # nothing. Ready = rank bucket Now or Next, fit yes (from the rows.tsv reason prefix; any class, the n1-queue --plan pre-scan
 # handles stop-list classes), and an applied.md result starting "ok" or no applied.md row. Groups, in this order (an empty group prints nothing):
 #   /n1:n1-queue <keys> --plan          ready Now tickets in rank order whose parent gets no --story command
 #   /n1:n1-queue --story <ID> --plan    per parent with >= 2 ready Now/Next children and no unfit Now/Next child
-#   /n1:n1-refine                       once, when rows.tsv has any REFINE row (premise-flagged ones included); the bare
-#                                       call lists the need-refine tickets n1-groom Apply labeled
+#   /n1:n1-refine                       once, when a REFINE row (premise-flagged ones included) is not in the optional 4th
+#                                       arg labeled.tsv with a non-ok result; the bare call lists the need-refine tickets
+#   /n1:n1-refine <KEY>                 per non-premise REFINE row whose labeled.tsv result is not ok (the picker cannot list it)
 #   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; sum=..; fitwhy=..; prefix) starts with "premise:"
 #   Run attended: /n1:n1-start <KEY>    Now tickets with fit=no; reason on the next line
 #   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped)
 # Missing files read as empty; rows whose first field is not a ticket key are skipped. Always rc 0.
 n1_groom_suggest() {
-    local rank="${1:-}" rows="${2:-}" applied="${3:-}"
+    local rank="${1:-}" rows="${2:-}" applied="${3:-}" labeled="${4:-}"
+    [ -f "$labeled" ] || labeled=/dev/null
     [ -f "$rank" ] || rank=/dev/null
     [ -f "$rows" ] || rows=/dev/null
     [ -f "$applied" ] || applied=/dev/null
@@ -194,6 +196,7 @@ n1_groom_suggest() {
             next
         }
         phase == 2 { res[$1] = $3; next }
+        phase == 4 { if ($2 !~ /^ok/) nolab[$1] = 1; next }
         phase == 3 {
             if (($2 != "Now" && $2 != "Next") || ($1 in seen)) next
             seen[$1] = 1; k = $1; p = ($5 ~ KRE) ? $5 : ""
@@ -214,12 +217,15 @@ n1_groom_suggest() {
             for (i = 1; i <= np; i++) if (po[i] in story) {
                 print "/n1:n1-queue --story " po[i] " --plan"; print "  (runs every open Sub-task of " po[i] ")"
             }
-            if (nr + ni > 0) print "/n1:n1-refine"
+            nb = 0; for (i = 1; i <= nr; i++) if (!(ref[i] in nolab)) nb++
+            for (i = 1; i <= ni; i++) if (!(inv[i] in nolab)) nb++
+            if (nb > 0) print "/n1:n1-refine"
+            for (i = 1; i <= nr; i++) if (ref[i] in nolab) print "/n1:n1-refine " ref[i]
             for (i = 1; i <= ni; i++) print "/n1:n1-refine " inv[i] " --investigate"
             if (na) { print "Run attended:"; for (i = 1; i <= na; i++) { print "/n1:n1-start " ak[i]; print "  (" ar[i] ")" } }
             if (un != "") print "Not applied (fix and re-run n1-groom):" un
         }
-    ' phase=1 "$rows" phase=2 "$applied" phase=3 "$rank"
+    ' phase=1 "$rows" phase=2 "$applied" phase=3 "$rank" phase=4 "$labeled"
     return 0
 }
 
