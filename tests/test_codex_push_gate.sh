@@ -68,7 +68,8 @@ eq "secret+CI block: patch not written" "none" "$([ -e "$TMP/fix.patch" ] && ech
 git reset -q --hard "$MTIP"; git reset -q --hard HEAD~1
 # N1-669: git C-quotes a name with ", \ or a control char ("q\"x.pem"), which defeats SECDENY; quoted names fail closed as secret.
 echo s > 'q"x.pem'; git add -A; git commit -qm quoted; QTIP=$(git rev-parse HEAD); rm -f "$TMP/fix.patch"
-eq "quoted secret path: reset, no patch token" "push:blocked paths=\"q\\\"x.pem\" reset=$QTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+# N1-671: a quoted name cannot be mapped to a file, so the guard keeps the tip instead of risking an ignored file at that path.
+eq "quoted secret path: kept, no patch token" "push:blocked paths=\"q\\\"x.pem\" kept=$QTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
 eq "quoted secret path: patch not written" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
 git reset -q --hard "$QTIP"; git reset -q --hard HEAD~1
 # N1-670: a blocked name with a space cannot add a status token; paths= is percent-encoded (space %20, % %25, = %3D).
@@ -233,6 +234,43 @@ eq "trim: untracked file at deleted path -> no trim, kept" "push:blocked paths=b
 eq "trim: untracked file content preserved" "mine" "$(cat b.txt)"
 eq "trim: HEAD untouched with untracked clash" "$UTIP" "$(git rev-parse HEAD)"
 rm -f b.txt "$TMP/fix.patch"; git reset -q --hard "$BASE"
+# N1-671: an ignored file at a blocked path is overwritten by reset --keep, so the gate must keep the tip (trim, non-trim, secret, subdir cwd).
+echo a6 >> a.txt; git rm -q b.txt; git commit -qam delb; UTIP=$(git rev-parse HEAD)
+printf 'b.txt\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > b.txt
+eq "ignored file at deleted path, trim -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "ignored file at deleted path, no trim -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "ignored file at deleted path, subdir cwd -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(mkdir -p sub; cd sub; bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "ignored file content preserved" "mine" "$(cat b.txt)"
+eq "ignored file: HEAD untouched" "$UTIP" "$(git rev-parse HEAD)"
+rm -rf b.txt sub "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
+# Secret branch: tracked .env deleted by the tip, ignored local .env present.
+echo s > .env; git add .env; git commit -qm addenv; git rev-parse HEAD > "$TMP/s5"
+git rm -q .env; git commit -qm delenv; UTIP=$(git rev-parse HEAD)
+printf '.env\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > .env
+eq "secret: ignored .env at deleted path -> kept" "push:blocked paths=.env kept=$UTIP" "$(bash "$G" "$TMP/s5" "$TMP/allowed" "$TMP/fix.patch")"
+eq "secret trim: ignored .env at deleted path -> kept" "push:blocked paths=.env kept=$UTIP" "$(bash "$G" "$TMP/s5" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "secret: ignored .env content preserved" "mine" "$(cat .env)"
+eq "secret: HEAD untouched" "$UTIP" "$(git rev-parse HEAD)"
+rm -f .env "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
+# N1-671 CX-1/SEC-2/CR-2: quoted blocked name with an ignored file at that path -> kept, content preserved, stale patch removed (CR-3).
+echo s > 'q"y.pem'; git add -A; git commit -qm qy; git rev-parse HEAD > "$TMP/s6"; git rm -q 'q"y.pem'; git commit -qm qydel; UTIP=$(git rev-parse HEAD)
+printf 'q"y.pem\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > 'q"y.pem'; echo stale > "$TMP/fix.patch"
+eq "quoted name with ignored file -> kept" "push:blocked paths=\"q\\\"y.pem\" kept=$UTIP" "$(bash "$G" "$TMP/s6" "$TMP/allowed" "$TMP/fix.patch")"
+eq "quoted name: ignored content preserved" "mine" "$(cat 'q"y.pem')"
+eq "kept guard removes stale patch" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
+rm -f 'q"y.pem'; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
+# N1-671 CX-2/SEC-3: ignored file where a directory component of the blocked path lives.
+mkdir private; echo s > private/config; git add -A; git commit -qm priv; git rev-parse HEAD > "$TMP/s7"; git rm -q -r private; git commit -qm privdel; UTIP=$(git rev-parse HEAD)
+printf 'private\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > private
+eq "ignored file at ancestor of blocked path -> kept" "push:blocked paths=private/config kept=$UTIP" "$(bash "$G" "$TMP/s7" "$TMP/allowed" "$TMP/fix.patch")"
+eq "ancestor: ignored content preserved" "mine" "$(cat private)"
+rm -f private; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
+# N1-671 SEC-3: fix replaced file d with directory d/x; ignored file inside d must survive.
+echo s > d; git add -A; git commit -qm dfile; git rev-parse HEAD > "$TMP/s8"; git rm -q d; mkdir d; echo n > d/x; git add -A; git commit -qm ddir; UTIP=$(git rev-parse HEAD)
+printf 'd/ign.log\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > d/ign.log
+eq "ignored file under blocked directory path -> kept" "push:blocked paths=d d/x kept=$UTIP" "$(bash "$G" "$TMP/s8" "$TMP/allowed" "$TMP/fix.patch")"
+eq "under-dir: ignored content preserved" "mine" "$(cat d/ign.log)"
+rm -rf d "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
 # Dirty tracked tree: no trim, fall back to the whole-range reset (the local edit is kept by reset --keep).
 echo a8 >> a.txt; echo b8 >> b.txt; git commit -qam dirty; MTIP=$(git rev-parse HEAD); echo local >> .github/ci.yml
 eq "trim: dirty tree falls back to whole reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
