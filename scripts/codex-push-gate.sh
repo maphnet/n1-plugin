@@ -43,8 +43,8 @@ BAD=$(while IFS= read -r p; do
   printf '%s\n' "$p"
 done <<<"$CHANGED")
 [ -n "$BAD" ] || { echo "push:ok"; exit 0; }
-# paths= is percent-encoded (% as %25 first, then space as %20) so a blocked name cannot add a status token (N1-670); matching above uses raw names.
-S="push:blocked paths=$(sort -u <<<"$BAD" | sed 's/%/%25/g; s/ /%20/g' | tr '\n' ' ' | sed 's/ $//')"
+# paths= is percent-encoded (% as %25 first, then space as %20 and = as %3D, so no entry can start with a token= after the join space) so a blocked name cannot add a status token (N1-670); matching above uses raw names.
+S="push:blocked paths=$(sort -u <<<"$BAD" | sed 's/%/%25/g; s/ /%20/g; s/=/%3D/g' | tr '\n' ' ' | sed 's/ $//')"
 [ -n "$PATCH_FILE" ] || { echo "$S"; exit 0; }
 tip=$(git rev-parse HEAD 2>/dev/null)
 # Secret-bearing content is never copied into the saved patch, but the commits still leave the branch (recover from reset=<tip>).
