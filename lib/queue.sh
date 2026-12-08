@@ -2188,15 +2188,19 @@ n1_queue_event() {
     # Appends one JSON line. Every line carries the same 10 keys (ts, queue, run_id, event,
     # ticket, outcome, pr, session, duration_s, reason); absent ones are "" (duration_s: null).
     # Best-effort: never fails the caller.
+    # N1-726: then mails the event to queue.md mail_handle (_n1_queue_mail); events.jsonl content is unchanged.
     local file="$1" q="$2" run="$3" ev="$4" kv; shift 4
     local -a args=()
     for kv in "$@"; do args+=(--arg "${kv%%=*}" "${kv#*=}"); done
-    jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg queue "$q" --arg run_id "$run" --arg event "$ev" \
+    local line
+    line=$(jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg queue "$q" --arg run_id "$run" --arg event "$ev" \
         ${args[@]+"${args[@]}"} \
         '$ARGS.named | {ts, queue, run_id, event,
             ticket: (.ticket // ""), outcome: (.outcome // ""), pr: (.pr // ""), session: (.session // ""),
-            duration_s: ((.duration_s // "") | (tonumber? // null)), reason: (.reason // "")}' \
-        >> "$file" 2>/dev/null || true
+            duration_s: ((.duration_s // "") | (tonumber? // null)), reason: (.reason // "")}' 2>/dev/null) || return 0
+    [ -n "$line" ] || return 0
+    printf '%s\n' "$line" >> "$file" 2>/dev/null || true
+    _n1_queue_mail "$file" "$line" || true   # N1-726: mail the launching session; best-effort, never blocks
     return 0
 }
 
@@ -2233,6 +2237,116 @@ n1_queue_mail_status() {
     else
         printf 'Mail: session %s; no send failures\n' "$h"
     fi
+}
+
+_n1_queue_mail_type() {
+    # Usage: _n1_queue_mail_type <event> <outcome> <reason> — N1-726 D1: the Orca message type for one queue event:
+    # escalation (wakes the idle session), status (passive), or nothing (no mail). The event set mirrors what
+    # n1_queue_watch prints (D5); answer_delivered is written by the main session's own --answer, so it sends nothing.
+    # An unknown ticket_finished outcome is passive, so a new outcome never wakes the session by accident.
+    # Live probe (AC1): not run yet; D1 defaults.
+    case "$1" in
+        escalated|worker_owed|stalled|halted|queue_done) echo escalation ;;
+        worker_stopped) case "$3" in 'stopped (errored)'*) echo escalation ;; esac ;;
+        ticket_finished) case "$2" in pr|failed|stopped) echo escalation ;; *) echo status ;; esac ;;
+        answered|escalation_retracted|ticket_comment|ticket_replan|slot_held|ticket_add_rejected) echo status ;;
+    esac
+    return 0
+}
+
+_n1_queue_mail_render() {
+    # Usage: _n1_queue_mail_render <queue_dir> <event> <ticket> <outcome> <pr> <session> <reason> — N1-726: the text
+    # n1_queue_watch prints for one event; fields arrive stripped and cut by _N1_QUEUE_FIELDS_JQ.
+    # ponytail: copy of the n1_queue_watch printf formats (the watch interleaves them with its hold buffer, dedupe and
+    # cursor); a format change there must be mirrored here. tests/test_queue_mail.sh test_text_matches_watch fails on drift.
+    local dir="$1" ev="$2" t="$3" out="$4" pr="$5" s="$6" reason="$7" q="${1##*/}" qbody="" hint=""
+    case "$ev" in
+        escalated)
+            case "$t" in ''|*[!A-Za-z0-9_-]*) ;; *) [ -f "$dir/.question-$t.json" ] && \
+                qbody=$(jq -r "$_N1_QUEUE_QRENDER" "$dir/.question-$t.json" 2>/dev/null) ;; esac
+            if [ "$out" = terminal ]; then
+                hint="; resume: n1-start $t"
+            elif [ "${s#orca:}" = "$s" ]; then
+                hint="${s:+; resume: $(n1_bg_cmd attach "$s")}"
+            fi
+            if [ -z "$qbody" ]; then
+                qbody=$(printf '%s' "$reason" | jq -R "fromjson? | objects | select(has(\"question\")) | ($_N1_QUEUE_QRENDER)" 2>/dev/null)
+            fi
+            if [ -n "$qbody" ]; then
+                printf 'n1-queue %s: %s needs you (answer: /n1:n1-queue --answer %s "<text>"%s):\n%s\n' \
+                    "$q" "$t" "$t" "$hint" "$qbody"
+            elif [ "$out" != terminal ] && [ "${s#orca:}" != "$s" ] && [[ "$t" =~ ^[A-Za-z0-9_-]+$ ]]; then
+                printf 'n1-queue %s: %s needs you: %s (answer: /n1:n1-queue --answer %s "<text>")\n' \
+                    "$q" "$t" "${reason:-waiting for an answer}" "$t"
+            else
+                printf 'n1-queue %s: %s needs you: %s%s\n' "$q" "$t" "${reason:-waiting for an answer}" \
+                    "${hint:+ (${hint#; })}"
+            fi ;;
+        answered) printf 'n1-queue %s: %s answered in its worktree, resuming.\n' "$q" "$t" ;;
+        escalation_retracted) printf 'n1-queue %s: %s no longer needs you (%s).\n' "$q" "$t" "${reason:-question no longer applies}" ;;
+        ticket_comment) printf 'n1-queue %s: %s has a new external ticket comment: %s\n' "$q" "$t" "$reason" ;;
+        ticket_replan) printf 'n1-queue %s: %s re-planned after an external ticket change: %s\n' "$q" "$t" "$reason" ;;
+        stalled) printf 'n1-queue %s: %s may be stalled (%s)\n' "$q" "$t" "$reason" ;;
+        worker_stopped) printf 'n1-queue %s: %s worker stopped, needs attention (%s)\n' "$q" "$t" "$reason" ;;
+        worker_owed) printf 'n1-queue %s: %s worker ended its turn after the PR without finishing; resume: n1-start %s\n' "$q" "$t" "$t" ;;
+        slot_held) printf 'n1-queue %s: %s still hold the slot after their PR; %s\n' "$q" "$t" "$reason" ;;
+        ticket_finished) printf 'n1-queue %s: %s finished: %s%s%s\n' "$q" "$t" "$out" "${pr:+ $pr}" "${reason:+ ($reason)}" ;;
+        ticket_add_rejected) printf 'n1-queue %s: add of %s was dropped (%s)\n' "$q" "$t" "$reason" ;;
+        halted) printf 'n1-queue %s: halted%s. Watch ended.\n' "$q" "${reason:+: $reason}" ;;
+        queue_done) printf 'n1-queue %s: finished%s. Watch ended.\n' "$q" "${reason:+: $reason}" ;;
+    esac
+}
+
+_n1_queue_mail_send() {
+    # Usage: _n1_queue_mail_send <queue_dir> <event> <ticket> <n1_orca args...> — one Orca send. A failure (non-zero
+    # rc, 127 = no CLI, or a receipt with ok:false; receipt shape unverified) prints one stderr line (runner.log for
+    # the runner) and appends ts, event, ticket, rc to <queue_dir>/.mail-failed, which --status shows. Always rc 0.
+    local dir="$1" ev="$2" t="$3" out rc=0; shift 3
+    out=$(n1_orca "$@") || rc=$?
+    [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
+    [ "$rc" = 0 ] && return 0
+    echo "n1-queue: mail send failed ($ev $t rc=$rc)" >&2
+    printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" "$t" "$rc" >> "$dir/.mail-failed" 2>/dev/null
+    return 0
+}
+
+_n1_queue_mail() {
+    # Usage: _n1_queue_mail <events.jsonl> <json-line> — N1-726: mail one queue event to the session recorded as
+    # queue.md mail_handle (same dir as events.jsonl). No queue.md or no valid handle: returns with no send.
+    # The send runs in the background (n1_orca blocks up to N1_ORCA_TIMEOUT s); N1_QUEUE_MAIL_SYNC=1 (tests) waits.
+    # ponytail: the runner and the sweep can race on .mail-relayed and background sends can reorder; worst case one
+    # duplicate or out-of-order mail. Serialize through a per-queue lock if that is observed.
+    local dir="${1%/*}" to ev t out pr s reason full ts type text key subj rel
+    [ -f "$dir/queue.md" ] || return 0
+    to=$(n1_read_frontmatter "$dir/queue.md" mail_handle 2>/dev/null)
+    _n1_queue_mail_ok_handle "$to" || return 0
+    IFS=$'\x1f' read -r ev t out pr s reason full ts < <(printf '%s' "$2" \
+        | jq -rR "fromjson? | objects | ($_N1_QUEUE_FIELDS_JQ) | join(\"\u001f\")" 2>/dev/null)
+    [ -n "$ev" ] || return 0
+    rel="$dir/.mail-relayed"
+    case "$ev" in
+        answered|answer_delivered|unblocked|escalation_retracted)   # a re-ask after these mails again (watch: relayed)
+            if [ -f "$rel" ]; then awk -F'\t' -v t="$t" '$1 != t' "$rel" > "$rel.$$" && mv "$rel.$$" "$rel"; fi ;;
+    esac
+    type=$(_n1_queue_mail_type "$ev" "$out" "$reason")
+    [ -n "$type" ] || return 0
+    if [ "$ev" = escalated ]; then
+        # N1-241 dedupe, as the watch: one mail per ticket+outcome+untruncated reason.
+        key="$t"$'\t'"$out"$'\t'"$full"
+        [ -f "$rel" ] && grep -qxF -- "$key" "$rel" && return 0
+        { [ -f "$rel" ] && awk -F'\t' -v t="$t" '$1 != t' "$rel"; printf '%s\n' "$key"; } > "$rel.$$" && mv "$rel.$$" "$rel"
+    fi
+    text=$(_n1_queue_mail_render "$dir" "$ev" "$t" "$out" "$pr" "$s" "$reason")
+    [ -n "$text" ] || return 0
+    subj="n1-queue ${dir##*/}: ${t:+$t }$ev"; subj="${subj:0:100}"
+    local -a a=(orchestration send --to "$to" --type "$type" --subject "$subj" --body "$text")
+    _n1_queue_mail_ok_handle "${ORCA_TERMINAL_HANDLE:-}" && a+=(--from "$ORCA_TERMINAL_HANDLE")
+    if [ "${N1_QUEUE_MAIL_SYNC:-}" = 1 ]; then
+        _n1_queue_mail_send "$dir" "$ev" "$t" "${a[@]}"
+    else
+        _n1_queue_mail_send "$dir" "$ev" "$t" "${a[@]}" </dev/null >/dev/null &
+    fi
+    return 0
 }
 
 _n1_queue_finished_logged() {
