@@ -550,7 +550,8 @@ def _lex(cmd: str, sep: str = ";"):
     separators (a space for the quote touching them; `sep=" "` keeps the substitution inside its outer command's arguments, the second view), its own quoted words are masked), `${..}` inside double quotes is one masked span with nested quotes, an
     unquoted `#` word comment and heredoc bodies are skipped. ok is False where the text cannot be trusted (fail closed): an
     unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, a heredoc without its
-    delimiter line, a heredoc in a command that also uses `((`."""
+    delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
+    `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped)."""
     n, out = len(cmd), list(cmd)
     st = {"bad": False, "arith": False, "doc": False}
 
@@ -577,19 +578,26 @@ def _lex(cmd: str, sep: str = ";"):
         mask(i, k + 1)
         return k + 1
 
-    def brace(k):
+    def skipped(a, b):
+        """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny."""
+        if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", cmd[a:b])):
+            st["bad"] = True
+
+    def brace(k, subs):
         depth = 1
         while k < n:
             c = cmd[k]
             if c == "\\":
                 k += 2
-            elif c == "'":
-                k = sq(k)
+            elif c == "'" or c == "`" or cmd.startswith("$'", k):
+                st["bad"] = True  # a literal quote in bash inside "${..}": cannot be tracked as a span (CR-3)
+                return n
             elif c == '"':
                 k = dq(k)
-            elif c == "`" or cmd.startswith("$'", k):
-                st["bad"] = True
-                return n
+            elif cmd.startswith("$(", k):
+                e = code(k + 2, True)
+                subs.append((k, e))
+                k = e
             elif c in "{}":
                 depth += 1 if c == "{" else -1
                 k += 1
@@ -615,7 +623,7 @@ def _lex(cmd: str, sep: str = ";"):
                 subs.append((k, e))
                 k = e
             elif cmd.startswith("${", k):
-                k = brace(k + 2)
+                k = brace(k + 2, subs)
             else:
                 k += 1
         else:
@@ -653,7 +661,12 @@ def _lex(cmd: str, sep: str = ";"):
             elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
                 if sub:
                     st["bad"] = True
-                i = n if cmd.find("\n", i) < 0 else cmd.find("\n", i)
+                e = cmd.find("\n", i)
+                e = n if e < 0 else e
+                skipped(i, e)
+                i = e
+            elif sub and re.match(r"case\b", cmd[i:i + 5]) and (i == 0 or cmd[i - 1] in " \t\n;&|("):
+                st["bad"] = True  # a `case` pattern `)` would end the substitution early (SEC-6)
             elif sub and c in "()":
                 if c == ")" and depth == 0:
                     return i + 1
@@ -664,6 +677,8 @@ def _lex(cmd: str, sep: str = ";"):
             elif cmd.startswith("<<", i):
                 m = _HEREDOC_RE.match(cmd, i)
                 if m and not sub:
+                    if m.end() < n and cmd[m.end()] not in " \t\n;&|<>()":
+                        st["bad"] = True  # `<<E"O"F`: bash ends the body at another word than the one waited for
                     pending.append((m.group(1) == "-", m.group(2) or m.group(3) or m.group(4)))
                     st["doc"] = True
                 elif sub:
@@ -671,6 +686,7 @@ def _lex(cmd: str, sep: str = ";"):
                 i = m.end() if m else i + 2
             elif c == "\n" and pending:
                 i += 1
+                body = i
                 for dash, word in pending:
                     while True:
                         e = cmd.find("\n", i)
@@ -681,6 +697,7 @@ def _lex(cmd: str, sep: str = ";"):
                         if e < 0:
                             st["bad"] = True
                             return n
+                skipped(body, i)
                 pending = []
             else:
                 st["arith"] = st["arith"] or cmd.startswith("((", i)
@@ -689,7 +706,10 @@ def _lex(cmd: str, sep: str = ";"):
             st["bad"] = True
         return n
 
-    code(0, False)
+    try:
+        code(0, False)
+    except RecursionError:  # deep nesting: fail closed, never raise (SEC-3)
+        st["bad"] = True
     return "".join(out), not st["bad"] and not (st["arith"] and st["doc"])
 
 
@@ -699,7 +719,8 @@ def _mask(cmd: str) -> str:
 
 def _unbalanced(cmd: str) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
-    Known false denies: a backtick or comment inside `"$(..)"`, a heredoc in a command that also uses `((`."""
+    Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
+    arithmetic shift `<<` (read as a heredoc without a body)."""
     return not _lex(cmd)[1]
 
 
@@ -836,6 +857,14 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
 
 
 def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:
+    """Fail closed: any error while evaluating is a deny (SEC-3)."""
+    try:
+        return _worker_deny_inner(cmd, pr, sid)
+    except Exception:
+        return True
+
+
+def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     """pr-worker/tech-writer (pr) and tail-worker: run-pointer tamper (SEC-3: it would ungate a tech-writer child);
     pr also: cleanup/step-marker/--confirmed/workspace-removal/nested n1-clean|n1-release session commands."""
     cmd = cmd.replace("\\\n", " ")
