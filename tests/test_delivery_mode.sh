@@ -644,6 +644,25 @@ test_wiring_before_rows() {
     top=$(sed -n '/^A=\$(n1_delivery_action)/,/^```$/p' "$step")
     assert_eq "fail-closed: entry snippet derives <n> from <SHA> and reports a failed lookup" "yes" \
         "$(grep -qF 'commits/$SHA/pulls' <<<"$top" && grep -qF '|| echo pr-lookup:failed' <<<"$top" && echo yes || echo no)"
+    local gl ql
+    gl=$(grep -n 'commits/\$SHA/pulls' "$step" | head -1 | cut -d: -f1)
+    ql=$(grep -n '"\$PM" != skip' "$step" | head -1 | cut -d: -f1)
+    assert_eq "N1-696: prMode skip guard precedes the merged-PR lookup" "yes" \
+        "$([ -n "$gl" ] && [ -n "$ql" ] && [ "$ql" -le "$gl" ] && echo yes || echo no)"
+    # run the extracted snippet with a failing gh stub
+    local sd out
+    sd=$(mktemp -d); printf '#!/bin/sh\nexit 1\n' > "$sd/gh"; chmod +x "$sd/gh"
+    for pm in skip ready; do
+        out=$(PATH="$sd:$PATH" bash -c "n1_delivery_action(){ echo execute; }; n1_delivery_skip(){ :; }
+$(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<n>\"; SHA=\"<SHA>\"; PM=\"<prMode>\"/PR=\"\"; SHA=\"abc123\"; PM=\"'$pm'\"/')" 2>&1)
+        if [ "$pm" = skip ]; then
+            assert_eq "N1-696: prMode skip prints no pr-lookup:failed" "no" "$(grep -qF pr-lookup:failed <<<"$out" && echo yes || echo no)"
+            assert_eq "N1-696: prMode skip behaves as no PR" "yes" "$(grep -qF 'pr:none' <<<"$out" && grep -qF 'skip-paths:deliver' <<<"$out" && echo yes || echo no)"
+        else
+            assert_eq "N1-696: PR-based run with a failing lookup still fails closed" "yes" "$(grep -qF pr-lookup:failed <<<"$out" && echo yes || echo no)"
+        fi
+    done
+    rm -rf "$sd"
     assert_eq "fail-closed: entry snippet prints the PR number" "yes" \
         "$(grep -qF 'echo "pr:${PR:-none}"' <<<"$top" && echo yes || echo no)"
     assert_eq "fail-closed: pr-lookup:failed runs the runbook with ROWS=unknown and stops" "yes" \

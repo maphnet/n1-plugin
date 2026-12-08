@@ -16,11 +16,11 @@ Tracker comments never target `<QK>`: `steps/07-queue-chain.md` § Queue deploy 
 ```bash
 source ~/.n1/preamble.sh
 A=$(n1_delivery_action); echo "delivery:$A"
-PR="<n>"; SHA="<SHA>"   # <n>: the merged PR number; empty after a Step 1 pending-deploy resume and on the local-merge path
+PR="<n>"; SHA="<SHA>"; PM="<prMode>"   # <n>: the merged PR number; empty after a Step 1 pending-deploy resume and on the local-merge path; <prMode>: the `prMode=` value printed at entry
 case "$PR" in *[!0-9]*) PR="" ;; esac
 case "$SHA" in *[!0-9a-f]*) SHA="" ;; esac
 if [ "$A" != none ]; then   # N1-531: repo-only check; every failure means deliver
-  if [ -z "$PR" ] && [ -n "$SHA" ]; then   # N1-695: a failed lookup is not "no PR"
+  if [ -z "$PR" ] && [ -n "$SHA" ] && [ "$PM" != skip ]; then   # N1-695: a failed lookup is not "no PR"; N1-696: prMode skip merged locally, nothing to look up
     PR=$(gh api "repos/{owner}/{repo}/commits/$SHA/pulls" --jq '[.[] | select(.merged_at)] | .[0].number' 2>/dev/null) || echo pr-lookup:failed
   fi
   case "$PR" in *[!0-9]*) PR="" ;; esac
@@ -39,8 +39,8 @@ fi
 ```
 
 - `delivery:none` means `delivery.mode` is not `"ssh"`. There is nothing to do: return to Step 4 and continue exactly as before.
-- `pr-lookup:failed` (N1-695, fail closed; takes precedence over every line below, in headless, queue and attended runs, for the runbook, execute and repo-only paths alike): the merged PR for `<SHA>` could not be looked up, so its before-deploy actions are unknown. Run Runbook branch steps 1 and 3 with `ROWS=unknown`, then report "Could not look up the merged PR for <SHA>, so its before-deploy actions are unknown. Re-run `/n1:n1-finish <ID>`." Do not deploy, do not close the ticket, `deploy_pending` stays true. Skip the rest of Step 4 and Step 5 and go to Step 6. **STOP.**
-- `pr:<n>` is the merged PR number: read `<n>` below as that value when it was unknown. `pr:none` with no failure means the lookup succeeded and found no merged PR (the local-merge path), so there are no rows to gate.
+- `pr-lookup:failed` (N1-695, fail closed; takes precedence over every line below, in headless, queue and attended runs, for the runbook, execute and repo-only paths alike): the merged PR for `<SHA>` could not be looked up (never printed when `prMode` is `skip`: a local merge skips the lookup), so its before-deploy actions are unknown. Run Runbook branch steps 1 and 3 with `ROWS=unknown`, then report "Could not look up the merged PR for <SHA>, so its before-deploy actions are unknown. Re-run `/n1:n1-finish <ID>`." Do not deploy, do not close the ticket, `deploy_pending` stays true. Skip the rest of Step 4 and Step 5 and go to Step 6. **STOP.**
+- `pr:<n>` is the merged PR number: read `<n>` below as that value when it was unknown. `pr:none` with no failure means there is no merged PR: either `prMode` is `skip` (local merge, the lookup is skipped) or the lookup succeeded and found none, so there are no rows to gate.
 - `delivery:execute` → run **Before deploy actions** below first, then the routing that follows (N1-695: Before deploy rows gate the deploy, not the merge).
 - `skip-paths:skip` → **Repo-only skip** below. It takes precedence over both branches, in runbook and execute runs alike (queue and headless runs included).
 - Otherwise (`skip-paths:deliver`): `delivery:runbook` → Runbook branch; `delivery:execute` → Execute branch.
