@@ -2851,7 +2851,7 @@ EOF
     _close
     assert_eq "close: runner started mid-close refused, queue kept" "1|yes|yes|15" "$rc|$(_has 'started running')|$(_qd)|$(_left)"
     stop_fake_runner
-    printf '#!/bin/sh\ncase "$*" in *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
 
     # Identity cleanup failure keeps the queue dir and reports no success.
     _mkq q9b done failed; _ids; _orig_rm=$(declare -f n1_orca_sentinel_rm); n1_orca_sentinel_rm() { return 1; }; _close

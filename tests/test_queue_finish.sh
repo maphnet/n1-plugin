@@ -10,10 +10,12 @@ PASS=0; FAIL=0
 eq() { if [ "$2" = "$3" ]; then echo "PASS: $1"; PASS=$((PASS + 1)); else echo "FAIL: $1 (expected='$2' actual='$3')"; FAIL=$((FAIL + 1)); fi; }
 # fake gh: "gh repo view ..." prints $T/gh/nwo (no file -> exit 1); "gh pr view ... -- <url>" prints $T/gh/state.<num>
 # (with baseRefName: "<state>\t<base>\toid", base from $T/gh/base.<num>, default queue/q1-x); no state file -> exit 1
+# N1-624: the child head read (-q .headRefName, n1_queue_pr_owned) prints $T/gh/own.<num> (no file -> empty, fail closed)
 cat > "$T/bin/gh" <<EOF
 #!/usr/bin/env bash
 if [ "\$1" = repo ]; then [ -f "$T/gh/nwo" ] || exit 1; cat "$T/gh/nwo"; exit 0; fi
 u="\${@: -1}"; n="\${u##*/}"; f="$T/gh/state.\$n"; [ -f "\$f" ] || exit 1
+if [[ "\$*" == *"-q .headRefName "* ]]; then cat "$T/gh/own.\$n" 2>/dev/null; exit 0; fi
 if [[ "\$*" == *headRefName* ]]; then h=queue/q1-x; [ -f "$T/gh/head.\$n" ] && h=\$(cat "$T/gh/head.\$n"); m=; [ -f "$T/gh/merged.\$n" ] && m=\$(cat "$T/gh/merged.\$n"); printf '%s\t%s\n' "\$h" "\$m"; exit 0; fi
 if [[ "\$*" == *mergedAt* ]]; then cat "$T/gh/merged.\$n" 2>/dev/null; exit 0; fi
 if [[ "\$*" == *baseRefName* ]]; then b=queue/q1-x; [ -f "$T/gh/base.\$n" ] && b=\$(cat "$T/gh/base.\$n"); printf '%s\t%s\toid\n' "\$(cat "\$f")" "\$b"; else cat "\$f"; fi
@@ -120,6 +122,7 @@ EOF
 echo "{\"event\":\"final_pr_opened\",\"run_id\":\"R3\",\"pr\":\"$U/30\"}" > "$E3"
 for n in 31 32 34; do echo MERGED > "$T/gh/state.$n"; done; echo OPEN > "$T/gh/state.33"
 for n in 31 33 34; do echo queue/q3-x > "$T/gh/base.$n"; done; echo main > "$T/gh/base.32"
+for n in 1 2 3 4; do echo "u/H-$n" > "$T/gh/own.3$n"; done   # N1-624: each child PR's head is its ticket's branch
 # H0: a live runner records merges itself, so the reconcile is skipped and nothing lands
 bash -c 'sleep 30; :' scripts/n1-queue-run.sh "$Q3" & P=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -qa n1-queue-run "/proc/$P/cmdline" 2>/dev/null && break; sleep 0.1; done
@@ -271,6 +274,7 @@ echo "{\"event\":\"final_pr_opened\",\"run_id\":\"R5\",\"pr\":\"$U/50\"}" > "$N1
 echo MERGED > "$T/gh/state.50"; echo queue/q5-x > "$T/gh/head.50"; echo 2026-01-01T00:00:02Z > "$T/gh/merged.50"
 echo MERGED > "$T/gh/state.51"; echo queue/q5-x > "$T/gh/base.51"; echo 2026-01-01T00:00:01Z > "$T/gh/merged.51"
 echo MERGED > "$T/gh/state.52"; echo queue/q5-x > "$T/gh/base.52"; echo 2026-01-01T00:00:03Z > "$T/gh/merged.52"
+echo u/H-1 > "$T/gh/own.51"; echo u/H-2 > "$T/gh/own.52"   # N1-624: child heads bind each PR to its ticket
 out=$(n1_queue_final_landed "$U/50")
 eq "H5: child merged before the final PR lands, after it does not" "$(printf 'queue %s\nlanded\tH-1\t%s/51\nunlanded\tH-2\tpr' "$Q5" "$U")" "$out"
 echo "Results: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
