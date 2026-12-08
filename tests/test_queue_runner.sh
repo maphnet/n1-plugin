@@ -2405,8 +2405,10 @@ test_status_reconcile_discovers_merged() {
     cat > "$tmp/bin/gh" <<'EOF2'
 #!/bin/sh
 case "$*" in
+    *"pr view"*isCrossRepository*) printf 'false\t2099-01-01T00:00:00Z\t\n' ;;
     *"repo view"*) echo o/r ;;
     *"pr list"*T-A*) printf 'https://github.com/o/r/pull/7\t2026-11-03T00:00:00Z\t2026-11-02T12:00:00Z\t[T-A] x\n' ;;
+    *headRefName*pull/7*) echo u/T-A ;;
     *pull/7*) echo MERGED ;;
 esac
 EOF2
@@ -2438,8 +2440,10 @@ test_status_reconcile_discover_story_dup() {
         cat > "$tmp/bin/gh" <<EOF2
 #!/bin/sh
 case "\$*" in
+    *"pr view"*isCrossRepository*) printf 'false\\t2099-01-01T00:00:00Z\\t\\n' ;;
     *"repo view"*) echo o/r ;;
     *"pr list"*T-A*) printf 'https://github.com/o/r/pull/7\\t2026-11-03T00:00:00Z\\t2026-11-02T12:00:00Z\\t[T-A] x\\n' ;;
+    *headRefName*pull/7*) echo u/T-A ;;
     *baseRefName*pull/7*) printf 'MERGED\\t$2\\tabc\\n' ;;
 esac
 EOF2
@@ -2500,6 +2504,63 @@ test_child_merged_pr() {
     rm -rf "$tmp"
 }
 
+# N1-624 SEC-1 (CWE-345). Bugs caught: another ticket's same-repo MERGED PR (named by a child-written pr_url) counted as
+# this ticket's; a PR URL already recorded merged on another ticket's Runs row counted again; an unreadable head
+# failing open; a ticket-id prefix or infix match ([T-A1], xT-A) accepted.
+test_pr_owned() {
+    local tmp q u7; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mk_bg "$tmp" po "T-A:done" "T-B:done"; q="$tmp/queue.md"; u7=https://github.com/o/r/pull/7
+    printf '| T-A | s | 0 | pr | %s | |\n| T-B | s | 0 | pr | https://github.com/o/r/pull/8 | |\n' "$u7" >> "$q"
+    ow() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_pr_owned "$q" "$1" "$2" && echo yes || echo no; }
+    hd() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_pr_head "$1"; }
+    echo u/T-A > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-head: reads headRefName" "u/T-A" "$(hd "$u7")"
+    assert_eq "pr-head: bad URL shape -> nothing" "" "$(hd https://evil.example/o/r/pull/7)"
+    assert_eq "pr-owned: head <prefix>/<ticket> -> owned" "yes" "$(ow T-A "$u7")"
+    echo T-A > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: head == ticket -> owned" "yes" "$(ow T-A "$u7")"
+    echo u/T-B > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: another ticket's head -> not owned" "no" "$(ow T-A "$u7")"
+    echo u/T-A1 > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: T-A1 is not T-A" "no" "$(ow T-A "$u7")"
+    echo u/xT-A > "$tmp/fake/gh-headref.7"
+    assert_eq "pr-owned: xT-A is not T-A" "no" "$(ow T-A "$u7")"
+    echo '[T-A] Fix it' > "$tmp/fake/gh-title.7"   # CR-2: a branch without the key (git.branchPattern {id}) is bound by the title prefix
+    assert_eq "pr-owned: foreign-shaped head, own [T-A] title -> owned" "yes" "$(ow T-A "$u7")"
+    echo '[T-B] Fix it' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: foreign-shaped head, [T-B] title -> not owned" "no" "$(ow T-A "$u7")"
+    echo 'T-A Fix it' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: title without brackets -> not owned" "no" "$(ow T-A "$u7")"
+    echo '[T-A1] Fix it' > "$tmp/fake/gh-title.7"   # TQ-3: a shared-prefix title is not T-A's
+    assert_eq "pr-owned: [T-A1] title -> not owned" "no" "$(ow T-A "$u7")"
+    echo u/T-B > "$tmp/fake/gh-headref.7"; echo '[T-A] renamed' > "$tmp/fake/gh-title.7"   # CR-4: sibling's PR renamed to [T-A]
+    assert_eq "pr-owned: sibling's head renamed [T-A] -> not owned" "no" "$(ow T-A "$u7")"
+    printf '| T-510 | s | 0 | pr | https://github.com/o/r/pull/9 | |\n' >> "$q"   # sibling with a numeric key, branchPattern {id}
+    echo feature/510 > "$tmp/fake/gh-headref.7"; echo '[T-A] renamed' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: head carries sibling's number, renamed [T-A] -> not owned" "no" "$(ow T-A "$u7")"
+    echo feature/777 > "$tmp/fake/gh-headref.7"
+    printf 'true\t2099-01-01T00:00:00Z\t[T-A] fork\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: fork PR with [T-A] title -> not owned" "no" "$(ow T-A "$u7")"
+    printf 'false\t2000-01-01T00:00:00Z\t[T-A] old\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: PR created before Started -> not owned" "no" "$(ow T-A "$u7")"
+    echo u/T-A > "$tmp/fake/gh-headref.7"
+    printf 'true\t2099-01-01T00:00:00Z\t[T-A] fork\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: fork PR with */T-A head -> not owned" "no" "$(ow T-A "$u7")"
+    printf 'false\t2000-01-01T00:00:00Z\tx\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: pre-run PR with */T-A head -> not owned" "no" "$(ow T-A "$u7")"
+    rm -f "$tmp/fake/gh-title.7"
+    echo u/T-A > "$tmp/fake/gh-headref.7"; echo 3 > "$tmp/fake/gh-fail"
+    assert_eq "pr-owned: unreadable head fails closed" "no" "$(ow T-A "$u7")"
+    rm -f "$tmp/fake/gh-fail"
+    n1_queue_runs_outcome "$q" T-B merged "$u7"
+    assert_eq "pr-owned: URL merged on another ticket's row -> not owned" "no" "$(ow T-A "$u7")"
+    n1_queue_runs_outcome "$q" T-B merged https://github.com/o/r/pull/8
+    n1_queue_runs_outcome "$q" T-A merged "$u7"
+    assert_eq "pr-owned: own merged row does not block itself" "yes" "$(ow T-A "$u7")"
+    rm -f "$tmp/fake/gh-headref.7"
+    assert_eq "fake: Runs row names the ticket head" "u/T-A" "$(hd "$u7")"
+}
+
 # N1-268 AC3. Bug caught: a failed row whose PR merged after the runner stopped supervising it stays "failed" in --status.
 test_status_reconcile_merged() {
     local tmp out; tmp=$(mktemp -d)
@@ -2512,7 +2573,7 @@ test_status_reconcile_merged() {
     printf -- '---\nstep: done\nqueue_run_id: R0\n---\n## Pending\npr_url: https://github.com/o/r/pull/3\n' > "$tmp/n1home/memory/T-C/overview.md"
     for n in 1 2 3; do n1_queue_row_status "$tmp/queue.md" "$n" failed subtask-timeout; done
     printf '| T-A | 2026-11-02T00:00:00Z | | failed | | orca:task-T-A/d-T-A |\n| T-B | 2026-11-02T00:00:00Z | | failed | | orca:task-T-B/d-T-B |\n| T-C | 2026-11-02T00:00:00Z | | failed | | orca:task-T-C/d-T-C |\n' >> "$tmp/queue.md"
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *pull/1*|*pull/3*) echo MERGED ;; *pull/2*) echo OPEN ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-A ;; *pull/1*|*pull/3*) echo MERGED ;; *pull/2*) echo OPEN ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
     : > "$tmp/events.jsonl"
     out=$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")
     assert_eq "reconcile: merged row reported" "reconciled: T-A merged" "$out"
@@ -2528,6 +2589,25 @@ test_status_reconcile_merged() {
     assert_eq "reconcile: idempotent" "" "$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")"
     assert_eq "reconcile: one event only" "1" "$(grep -c '"ticket_finished"' "$tmp/events.jsonl")"
     rm -rf "$tmp"
+}
+
+# N1-624 SEC-1 (CWE-345). Bug caught: --status reconcile recorded merged for another ticket's same-repo MERGED PR named
+# by a child-written pr_url (lib/queue.sh repo-only check), unblocking successors.
+test_status_reconcile_other_ticket_pr() {
+    local tmp out; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mk_bg "$tmp" oq "T-A:done"
+    mkdir -p "$tmp/n1home/memory/T-A"
+    n1_write_frontmatter "$tmp/queue.md" run_id R1
+    printf -- '---\nstep: done\nqueue_run_id: R1\n---\n## Pending\npr_url: https://github.com/o/r/pull/1\n' > "$tmp/n1home/memory/T-A/overview.md"
+    n1_queue_row_status "$tmp/queue.md" 1 failed subtask-timeout
+    printf '| T-A | 2026-11-02T00:00:00Z | | failed | | orca:task-T-A/d-T-A |\n' >> "$tmp/queue.md"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*) echo u/T-B ;; *pull/1*) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    : > "$tmp/events.jsonl"
+    out=$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")
+    assert_eq "reconcile-other-ticket: nothing reconciled" "" "$out"
+    assert_eq "reconcile-other-ticket: Runs + Plan stay failed" "failed failed" \
+        "$(_n1_queue_run_outcome "$tmp/queue.md" T-A) $(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "reconcile-other-ticket: no merged event" "0" "$(grep -c '"ticket_finished"' "$tmp/events.jsonl" || true)"
 }
 
 # N1-616: a pr row whose review FAILed at the fix cap (Reason finish:no-pin (review-failed), Runs Outcome not merged)
@@ -2560,7 +2640,7 @@ test_queue_reconcile_force() {
     local tmp q; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
     q="$tmp/queue/qf/queue.md"; mkdir -p "${q%/*}" "$tmp/bin"
     mkdir -p "$tmp/r"
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*) echo u/T-1 ;; *) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
     cat > "$q" <<EOF
 ---
 queue_id: qf
@@ -2657,7 +2737,10 @@ EOQ
     cat > "$tmp/bin/gh" <<'GH'
 #!/bin/sh
 case "$*" in
+    *"pr view"*isCrossRepository*) printf 'false\t2099-01-01T00:00:00Z\t\n' ;;
     *"repo view"*) case "$(pwd)" in */r) echo o/r ;; */t) echo o/t ;; *) exit 1 ;; esac ;;
+    *headRefName*pull/2*) echo u/T-2 ;;
+    *headRefName*pull/4*) echo u/T-4 ;;
     *baseRefName*pull/6*) printf 'MERGED\tstory/S-1\tabc\n' ;;
     *baseRefName*pull/8*) exit 1 ;;
     *baseRefName*pull/1*) printf 'MERGED\tmain\tabc\n' ;;
@@ -2683,7 +2766,7 @@ test_queue_close() {
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
     h="$tmp/h"; mkdir -p "$tmp/bin" "$h/queue/sentinels" "$h/queue/sessions" "$tmp/.n1/orca-home"
     mkdir -p "$tmp/norepo"   # N1-609: the reconcile repo check needs a checkout dir (not a git repo, so cleanup skips it)
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
     chmod +x "$tmp/bin/gh"
     _mkq() { # <id> <step> <T-3 status> — T-1's PR merged (by hand), T-2's closed, T-3's open
         q="$tmp/queue/$1/queue.md"; mkdir -p "${q%/*}"
@@ -2795,7 +2878,7 @@ EOF
     _close
     assert_eq "close: runner started mid-close refused, queue kept" "1|yes|yes|15" "$rc|$(_has 'started running')|$(_qd)|$(_left)"
     stop_fake_runner
-    printf '#!/bin/sh\ncase "$*" in *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
 
     # Identity cleanup failure keeps the queue dir and reports no success.
     _mkq q9b done failed; _ids; _orig_rm=$(declare -f n1_orca_sentinel_rm); n1_orca_sentinel_rm() { return 1; }; _close
@@ -3232,7 +3315,9 @@ test_escalated_step_fallback
 test_queue_event
 test_escalation_text
 test_status_reconcile_merged
+test_status_reconcile_other_ticket_pr
 test_child_merged_pr
+test_pr_owned
 test_status_reconcile_discovers_merged
 test_status_reconcile_discover_story_dup
 test_review_failed_rows

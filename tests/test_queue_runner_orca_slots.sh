@@ -369,6 +369,22 @@ test_merge_poll_live_worker() {
     rm -rf "$tmp"
 }
 
+# N1-624 SEC-1 (CWE-345). Bug caught: the merge poll reported merged for another ticket's MERGED PR in the same repo.
+test_merge_poll_other_ticket_pr() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 2 | .queue.subtaskTimeoutMinutes = 600'
+    wl_set "$tmp" "$(wl_row T-A running)"
+    touch "$tmp/fake/nodone.T-A"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
+    echo MERGED > "$tmp/fake/gh-state"; echo o/r > "$tmp/fake/gh-repo"; echo u/T-B > "$tmp/fake/gh-headref.7"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6 N1_QUEUE_TEST_MERGE_POLL_SECS=0 > /dev/null
+    assert_eq "merge-poll other-ticket: no merged event" "0" \
+        "$(jq -cR 'fromjson? | select(.event == "ticket_finished" and .ticket == "T-A" and .outcome == "merged")' "$tmp/events.jsonl" | wc -l | tr -d ' ')"
+    assert_eq "merge-poll other-ticket: no runner log line" "0" "$(grep -c 'T-A PR merged (merge poll)' "$tmp/output.txt" || true)"
+    rm -rf "$tmp"
+}
+
 # N1-676 review. Bug caught: a failing repo lookup (gh outage) left the merge poll timer unadvanced, so every tick
 # re-ran the ~96 s lookup for every pr row and starved the runner loop.
 test_merge_poll_repo_fail_advances_timer() {
@@ -377,7 +393,7 @@ test_merge_poll_repo_fail_advances_timer() {
     cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
     wl_set "$tmp" "$(wl_row T-A running)"; touch "$tmp/fake/nodone.T-A"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
-    echo MERGED > "$tmp/fake/gh-state"; rm -f "$tmp/fake/gh-repo"   # no gh-repo: every repo view fails
+    echo MERGED > "$tmp/fake/gh-state"; echo 99 > "$tmp/fake/gh-repo-fail"   # every repo view fails
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
     assert_eq "merge-poll repo-fail: one lookup (3 attempts) across ticks" "3" "$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
     rm -rf "$tmp"
@@ -401,7 +417,7 @@ test_merge_poll_repo_fail_two_rows() {
     wl_set "$tmp" "$(wl_row T-A running)" "$(wl_row T-B running)"; touch "$tmp/fake/nodone.T-A" "$tmp/fake/nodone.T-B"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/8\n' > "$tmp/fake/overview.T-B"
-    echo MERGED > "$tmp/fake/gh-state"; rm -f "$tmp/fake/gh-repo"
+    echo MERGED > "$tmp/fake/gh-state"; echo 99 > "$tmp/fake/gh-repo-fail"
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
     assert_eq "merge-poll repo-fail two rows: one lookup (3 attempts)" "3" "$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
     rm -rf "$tmp"
@@ -428,6 +444,7 @@ test_orca_merged_sweep_skips_midfinish_deferred
 test_orca_idle_owed_releases_slot
 test_add_orca_pickup
 test_merge_poll_live_worker
+test_merge_poll_other_ticket_pr
 test_merge_poll_repo_fail_advances_timer
 test_merge_poll_unattested_url
 test_merge_poll_repo_fail_two_rows

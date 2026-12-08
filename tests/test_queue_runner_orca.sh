@@ -27,9 +27,9 @@ test_orca_stop_worker() {
     rm -rf "$tmp"
     # N1-268 SEC-1. Bugs caught: a stale or child-forged overview.md pr_url (no queue_run_id of this run) recorded as
     # merged and the live worker's identity dropped without closing it; a merged PR whose worker is not yet settled.
-    stop_merged_fixture() {   # <tmp> <stamp 0|1> <worker row state> [Plan repo nwo, default o/r]
+    stop_merged_fixture() {   # <tmp> <stamp 0|1> <worker row state> [Plan repo nwo, default o/r] [PR head, default u/T-A]
         orca_live_fixture "$1" https://github.com/o/r/pull/1
-        printf '#!/bin/sh\ncase "$*" in *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${4:-o/r}" > "$1/bin/gh"; chmod +x "$1/bin/gh"
+        printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *headRefName*) echo %s ;; *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${5:-u/T-A}" "${4:-o/r}" > "$1/bin/gh"; chmod +x "$1/bin/gh"
         n1_write_frontmatter "$1/queue.md" run_id RID
         [ "$2" = 1 ] && n1_write_frontmatter "$1/n1home/memory/T-A/overview.md" queue_run_id RID
         wl_set "$1" "$(wl_row T-A "$3" | jq -c '.resource.terminalHandle = "term-A"')"
@@ -47,6 +47,13 @@ test_orca_stop_worker() {
         "$(orca_lib "$tmp" n1_orca_stop_worker "$tmp/queue.md" 1 T-A "$tmp/n1home" task-T-A d-T-A run-1)"
     assert_eq "stop-lib: cross-repo -> Plan + Runs stopped" "stopped stopped" "$(plan_cell "$tmp/queue.md" 1 8) $(_n1_queue_run_outcome "$tmp/queue.md" T-A)"
     assert_eq "stop-lib: cross-repo -> no merged event" "stopped" "$(jq -r 'select(.event=="ticket_finished") | .outcome' "$tmp/events.jsonl" | paste -sd,)"
+    rm -rf "$tmp"
+    # N1-624 SEC-1 (CWE-345). Bug caught: another ticket's merged PR in the same repo (child-written pr_url) recorded merged.
+    tmp=$(mktemp -d); stop_merged_fixture "$tmp" 1 succeeded o/r u/T-B
+    assert_eq "stop-lib: other ticket's merged PR -> stopped" "stopped: T-A" \
+        "$(orca_lib "$tmp" n1_orca_stop_worker "$tmp/queue.md" 1 T-A "$tmp/n1home" task-T-A d-T-A run-1)"
+    assert_eq "stop-lib: other ticket's PR -> Plan + Runs stopped" "stopped stopped" "$(plan_cell "$tmp/queue.md" 1 8) $(_n1_queue_run_outcome "$tmp/queue.md" T-A)"
+    assert_eq "stop-lib: other ticket's PR -> no merged event" "stopped" "$(jq -r 'select(.event=="ticket_finished") | .outcome' "$tmp/events.jsonl" | paste -sd,)"
     rm -rf "$tmp"
     tmp=$(mktemp -d); stop_merged_fixture "$tmp" 0 running; sent="$tmp/n1home/queue/sentinels/T-A.env"
     assert_eq "stop-lib: unattributed pr_url is not a merge" "stopped: T-A" \
@@ -849,7 +856,7 @@ test_orca_same_launch_reason_halts() {
 
 # N1-268 AC1. Bug caught (run 20261101T131600Z): halt() exited with a worker in flight; the worker merged its PR
 # unsupervised, its Runs row stayed blank and its identity sentinel stayed.
-# N1-619: halt_fixture <tmp> <repo-nwo> — the halt-supervise fixture; the stub gh answers pr view MERGED, repo view <repo-nwo>.
+# N1-619: halt_fixture <tmp> <repo-nwo> [pr-head, default u/T-A] — the halt-supervise fixture; the stub gh answers pr view MERGED, headRefName <pr-head>, repo view <repo-nwo>.
 halt_fixture() {
     local tmp="$1"
     mk_bg "$tmp" oq "T-A:done" "T-B:done" "T-C:done" "T-D:done" "T-E:done"; mk_orca "$tmp"
@@ -858,7 +865,7 @@ halt_fixture() {
     printf '{"path":"/orca/wt/T-B"},{"path":"/orca/wt/T-C"},{"path":"/orca/wt/T-D"}' > "$tmp/fake/worktrees"   # three launch strikes
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/late"
     printf 'cp "%s" "%s"; rm -f "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" "$tmp/fake/nodone.T-A" > "$tmp/fake/at.4"
-    printf '#!/bin/sh\ncase "$*" in *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "$2" > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *headRefName*) echo %s ;; *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${3:-u/T-A}" "$2" > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
 }
 
 test_orca_halt_keeps_supervising() {
@@ -883,6 +890,30 @@ test_orca_halt_fallback_repo_mismatch() {
     assert_eq "orca-fallback-repo-mismatch: not recorded merged" "no" "$([ "$(_n1_queue_run_outcome "$tmp/queue.md" T-A)" = merged ] && echo yes || echo no)"
     assert_eq "orca-fallback-repo-mismatch: no merged event" "0" "$(jq -r 'select(.event=="ticket_finished" and .outcome=="merged") | .ticket' "$tmp/events.jsonl" | grep -c . || true)"
     assert_eq "orca-fallback-repo-mismatch: row stays pr" "T-A" "$(n1_queue_pending_rows "$tmp/queue.md" pr | cut -f2 | grep -x T-A || true)"
+    rm -rf "$tmp"
+}
+
+# N1-624 SEC-1 (CWE-345). Bug caught: the worker-merge fallback recorded merged for another ticket's MERGED PR in the
+# same repository (child-written pr_url; head u/T-B), so successors were unblocked.
+test_orca_halt_fallback_other_ticket_pr() {
+    local tmp; tmp=$(mktemp -d)
+    halt_fixture "$tmp" o/r u/T-B
+    assert_eq "orca-fallback-other-ticket: final halt (exit 2)" "2" "$(run_orca_queue "$tmp")"
+    assert_eq "orca-fallback-other-ticket: not recorded merged" "no" "$([ "$(_n1_queue_run_outcome "$tmp/queue.md" T-A)" = merged ] && echo yes || echo no)"
+    assert_eq "orca-fallback-other-ticket: no merged event" "0" "$(jq -r 'select(.event=="ticket_finished" and .outcome=="merged") | .ticket' "$tmp/events.jsonl" | grep -c . || true)"
+    assert_eq "orca-fallback-other-ticket: row stays pr" "T-A" "$(n1_queue_pending_rows "$tmp/queue.md" pr | cut -f2 | grep -x T-A || true)"
+    rm -rf "$tmp"
+}
+
+# N1-624 SEC-1 (chain_finish). Bug caught: with fullAuto + mergeOnFinish, chain_finish recorded merged from a child-written
+# pr_url naming another ticket's MERGED PR before the fallback guard ran.
+test_orca_chain_finish_other_ticket_pr() {
+    local tmp; tmp=$(mktemp -d)
+    halt_fixture "$tmp" o/r u/T-B
+    cfg_set "$tmp" '.autonomy.fullAuto = true | .finishWork.mergeOnFinish = true'
+    run_orca_queue "$tmp" >/dev/null
+    assert_eq "orca-chain-other-ticket: not recorded merged" "no" "$([ "$(_n1_queue_run_outcome "$tmp/queue.md" T-A)" = merged ] && echo yes || echo no)"
+    assert_eq "orca-chain-other-ticket: no merged event" "0" "$(jq -r 'select(.event=="ticket_finished" and .outcome=="merged") | .ticket' "$tmp/events.jsonl" | grep -c . || true)"
     rm -rf "$tmp"
 }
 
@@ -1583,6 +1614,8 @@ test_orca_mixed_reasons_halt
 test_orca_same_launch_reason_halts
 test_orca_halt_keeps_supervising
 test_orca_halt_fallback_repo_mismatch
+test_orca_halt_fallback_other_ticket_pr
+test_orca_chain_finish_other_ticket_pr
 test_orca_inbox_down_hard_halt
 test_orca_stop_marker
 test_orca_stop_marker_forged

@@ -346,7 +346,7 @@ n1_orca_unsettled() {
 n1_orca_stop_worker() {
     # Usage: n1_orca_stop_worker <queue.md> <num> <ticket> <n1-home> <task> <dispatch> <orca-run> — N1-268, n1-queue
     # --stop only (after user confirmation). A PR merged for this queue run (n1_queue_attested_pr) in the Plan row's
-    # repo (N1-625: n1_queue_pr_in_repo; a mismatch or failed lookup fails closed) is recorded merged; otherwise the
+    # repo (N1-625: n1_queue_pr_in_repo) and owned by the ticket (N1-624: n1_queue_pr_owned; a mismatch or failed lookup fails closed) is recorded merged; otherwise the
     # row is recorded stopped (Plan + Runs + event). Either way the worker's own terminal is closed
     # first unless it is proven settled, then the worker is released and its identity removed. N1-333: a worker whose
     # terminal Orca reports gone (absent from a readable list, or terminal_missing) has nothing to close. An unreadable
@@ -355,7 +355,7 @@ n1_orca_stop_worker() {
     evf="$(dirname "$q")/events.jsonl"; qid=$(n1_read_frontmatter "$q" queue_id); rid=$(n1_read_frontmatter "$q" run_id)
     url=$(n1_queue_attested_pr "$q" "$t" "$h")
     repo=$(n1_queue_pending_rows "$q" 'in-progress|awaiting-human|pr|no-pr|failed|escalated' | awk -F'\t' -v n="$num" '$1 == n { print $3 }')
-    if [ "$(n1_queue_pr_state "$url")" = MERGED ] && n1_queue_pr_in_repo "$url" "$repo"; then
+    if [ "$(n1_queue_pr_state "$url")" = MERGED ] && n1_queue_pr_in_repo "$url" "$repo" && n1_queue_pr_owned "$q" "$t" "$url"; then
         n1_queue_row_status "$q" "$num" pr
         n1_queue_runs_outcome "$q" "$t" merged "$url"
         n1_queue_merged_event "$evf" "$qid" "$rid" "$t" pr="$url" session="orca:$task/$d"
