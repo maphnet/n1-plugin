@@ -27,8 +27,9 @@ ALLOWED_DIR_EXTS=$(grep -E '/[^/]+\.[^/.]+$' "$ALLOWED_FILE" | sed -E 's|^(.*)/[
 SIBDENY='(^|/)((CLAUDE|AGENTS|GEMINI)[^/]*\.md|(docker-)?compose[^/]*\.ya?ml|action\.ya?ml|(package|composer|deno)\.json|(pyproject|Cargo)\.toml|setup\.(py|cfg)|(conftest|__init__|sitecustomize|usercustomize)\.py|(tox|pytest)\.ini|[^/]*\.pth|[^/]*-lock\.(json|ya?ml)|npm-shrinkwrap\.json|[^/]*\.lock|[^/]*\.config\.[^/]+|[^/]*rc\.[^/]+|(ts|js)config[^/]*\.json)$'
 # ponytail: denylists are best-effort; if they keep growing, switch to an allowlist of safe sibling names.
 # Secret-bearing paths: always blocked, never copied into a patch. A trailing .env.example is stripped first (it is a template).
+# A name git C-quotes (leading ", for ", \ or a control char even with core.quotePath=false) cannot be matched reliably: it fails closed as secret.
 SECDENY='(^|/)\.env|credentials|\.pem$'
-secret() { grep -qE "$SECDENY" <<<"${1%.env.example}"; }
+secret() { [[ $1 == \"* ]] || grep -qE "$SECDENY" <<<"${1%.env.example}"; }
 # CI paths and .env.example: pass only as an exact allowed.txt path (already in the branch diff) and only with ci-exact (re-reviewed caller), never as a sibling.
 CIDENY='^\.github/|\.gitlab-ci|Jenkinsfile|\.circleci/|azure-pipelines|(^|/)\.env\.example$'
 CHANGED=$(printf '%s\n%s\n' "$LOGP" "$DIFFP" | sed '/^$/d' | sort -u)
