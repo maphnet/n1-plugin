@@ -2407,6 +2407,7 @@ test_status_reconcile_discovers_merged() {
 case "$*" in
     *"repo view"*) echo o/r ;;
     *"pr list"*T-A*) printf 'https://github.com/o/r/pull/7\t2026-11-03T00:00:00Z\t2026-11-02T12:00:00Z\t[T-A] x\n' ;;
+    *headRefName*pull/7*) echo u/T-A ;;
     *pull/7*) echo MERGED ;;
 esac
 EOF2
@@ -2440,6 +2441,7 @@ test_status_reconcile_discover_story_dup() {
 case "\$*" in
     *"repo view"*) echo o/r ;;
     *"pr list"*T-A*) printf 'https://github.com/o/r/pull/7\\t2026-11-03T00:00:00Z\\t2026-11-02T12:00:00Z\\t[T-A] x\\n' ;;
+    *headRefName*pull/7*) echo u/T-A ;;
     *baseRefName*pull/7*) printf 'MERGED\\t$2\\tabc\\n' ;;
 esac
 EOF2
@@ -2545,7 +2547,7 @@ test_status_reconcile_merged() {
     printf -- '---\nstep: done\nqueue_run_id: R0\n---\n## Pending\npr_url: https://github.com/o/r/pull/3\n' > "$tmp/n1home/memory/T-C/overview.md"
     for n in 1 2 3; do n1_queue_row_status "$tmp/queue.md" "$n" failed subtask-timeout; done
     printf '| T-A | 2026-11-02T00:00:00Z | | failed | | orca:task-T-A/d-T-A |\n| T-B | 2026-11-02T00:00:00Z | | failed | | orca:task-T-B/d-T-B |\n| T-C | 2026-11-02T00:00:00Z | | failed | | orca:task-T-C/d-T-C |\n' >> "$tmp/queue.md"
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *pull/1*|*pull/3*) echo MERGED ;; *pull/2*) echo OPEN ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-A ;; *pull/1*|*pull/3*) echo MERGED ;; *pull/2*) echo OPEN ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
     : > "$tmp/events.jsonl"
     out=$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")
     assert_eq "reconcile: merged row reported" "reconciled: T-A merged" "$out"
@@ -2561,6 +2563,25 @@ test_status_reconcile_merged() {
     assert_eq "reconcile: idempotent" "" "$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")"
     assert_eq "reconcile: one event only" "1" "$(grep -c '"ticket_finished"' "$tmp/events.jsonl")"
     rm -rf "$tmp"
+}
+
+# N1-624 SEC-1 (CWE-345). Bug caught: --status reconcile recorded merged for another ticket's same-repo MERGED PR named
+# by a child-written pr_url (lib/queue.sh repo-only check), unblocking successors.
+test_status_reconcile_other_ticket_pr() {
+    local tmp out; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mk_bg "$tmp" oq "T-A:done"
+    mkdir -p "$tmp/n1home/memory/T-A"
+    n1_write_frontmatter "$tmp/queue.md" run_id R1
+    printf -- '---\nstep: done\nqueue_run_id: R1\n---\n## Pending\npr_url: https://github.com/o/r/pull/1\n' > "$tmp/n1home/memory/T-A/overview.md"
+    n1_queue_row_status "$tmp/queue.md" 1 failed subtask-timeout
+    printf '| T-A | 2026-11-02T00:00:00Z | | failed | | orca:task-T-A/d-T-A |\n' >> "$tmp/queue.md"
+    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*) echo u/T-B ;; *pull/1*) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    : > "$tmp/events.jsonl"
+    out=$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")
+    assert_eq "reconcile-other-ticket: nothing reconciled" "" "$out"
+    assert_eq "reconcile-other-ticket: Runs + Plan stay failed" "failed failed" \
+        "$(_n1_queue_run_outcome "$tmp/queue.md" T-A) $(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "reconcile-other-ticket: no merged event" "0" "$(grep -c '"ticket_finished"' "$tmp/events.jsonl" || true)"
 }
 
 # N1-616: a pr row whose review FAILed at the fix cap (Reason finish:no-pin (review-failed), Runs Outcome not merged)
@@ -2593,7 +2614,7 @@ test_queue_reconcile_force() {
     local tmp q; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
     q="$tmp/queue/qf/queue.md"; mkdir -p "${q%/*}" "$tmp/bin"
     mkdir -p "$tmp/r"
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*) echo u/T-1 ;; *) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
     cat > "$q" <<EOF
 ---
 queue_id: qf
@@ -2691,6 +2712,8 @@ EOQ
 #!/bin/sh
 case "$*" in
     *"repo view"*) case "$(pwd)" in */r) echo o/r ;; */t) echo o/t ;; *) exit 1 ;; esac ;;
+    *headRefName*pull/2*) echo u/T-2 ;;
+    *headRefName*pull/4*) echo u/T-4 ;;
     *baseRefName*pull/6*) printf 'MERGED\tstory/S-1\tabc\n' ;;
     *baseRefName*pull/8*) exit 1 ;;
     *baseRefName*pull/1*) printf 'MERGED\tmain\tabc\n' ;;
@@ -2716,7 +2739,7 @@ test_queue_close() {
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
     h="$tmp/h"; mkdir -p "$tmp/bin" "$h/queue/sentinels" "$h/queue/sessions" "$tmp/.n1/orca-home"
     mkdir -p "$tmp/norepo"   # N1-609: the reconcile repo check needs a checkout dir (not a git repo, so cleanup skips it)
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
     chmod +x "$tmp/bin/gh"
     _mkq() { # <id> <step> <T-3 status> — T-1's PR merged (by hand), T-2's closed, T-3's open
         q="$tmp/queue/$1/queue.md"; mkdir -p "${q%/*}"
@@ -3265,6 +3288,7 @@ test_escalated_step_fallback
 test_queue_event
 test_escalation_text
 test_status_reconcile_merged
+test_status_reconcile_other_ticket_pr
 test_child_merged_pr
 test_pr_owned
 test_status_reconcile_discovers_merged

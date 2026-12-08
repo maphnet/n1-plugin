@@ -2879,6 +2879,8 @@ n1_queue_reconcile() {
     # its own mergedAt is known and not later (a child merged into the retained queue branch afterwards is not in it).
     # N1-638: a failed/stopped row with no attested URL takes its URL from n1_queue_child_merged_pr (start = Runs Started);
     # SEC-1/CR-1: with <expected-branch> the duplicate-claim guard runs over those resolved URLs too.
+    # N1-624 SEC-1: a merged PR counts only when n1_queue_pr_owned binds it to the ticket (head <ticket> or */<ticket>,
+    # URL not already recorded merged on another ticket's Runs row).
     local q="$1" want="${3:-}" fm="${4:-}" cm evf qid rid num ticket repo n1h model status url sb pst pbase dup="" u all=""
     local -A res=()
     if [ "${2:-}" != force ] && n1_queue_runner_alive "$(n1_read_frontmatter "$q" pid)" "$q"; then return 0; fi
@@ -2912,6 +2914,7 @@ n1_queue_reconcile() {
             [ -n "$cm" ] && [[ ! "$cm" > "$fm" ]] || continue
         fi
         n1_queue_pr_in_repo "$url" "$repo" || continue   # SEC-1: a merged PR of another repo never counts
+        n1_queue_pr_owned "$q" "$ticket" "$url" || continue   # N1-624: nor another ticket's PR in this repo
         n1_queue_runs_outcome "$q" "$ticket" merged "$url" || continue
         [ "$status" = pr ] || n1_queue_row_status "$q" "$num" pr
         n1_queue_merged_event "$evf" "$qid" "$rid" "$ticket" pr="$url"
