@@ -241,7 +241,7 @@ FX="$REPO_ROOT/skills/n1-start/steps/fix.md"
 G=$(line_of 'n1_review_fix_scope "$PRE_FIX_SHA"' "$FX"); D=$(line_of 'FIX_CHANGED=$(git diff --name-only "$PRE_FIX_SHA" HEAD)' "$FX")
 [ -n "$G" ] && [ -n "$D" ] && [ "$G" -lt "$D" ] && ok "fix.md: scope gate runs before fix.diff" || no "fix.md: scope gate runs before fix.diff"
 has "fix.md: gate only when CX findings exist" "$(cat "$FX")" "grep -q '^- \[CX-[0-9]'"
-has "fix.md: kept= stops and escalates" "$(cat "$FX")" '`kept=` or `tree:restore-failed`: STOP and escalate'
+has "fix.md: kept= stops and escalates" "$(cat "$FX")" '`kept=` (reset failed or the patch could not be saved) or `tree:restore-failed`: STOP and escalate'
 has "fix.md: trimmed= keeps the in-scope fix" "$(cat "$FX")" 'trimmed=<sha>`: only the blocked paths were removed'
 has "review-codex.md: validate failure removes the codex-step7 marker" "$(cat "$RC")" 'rm -f "$N1_HOME/memory/$ID/codex-step7" "$N1_HOME/memory/$ID/codex-step7.pending"'
 SOFT_BLOCK=$(sed -n '/^SOFT-ONLY, after the developer returns/,/^\*\*Security findings/p' "$FX")
