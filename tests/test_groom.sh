@@ -69,6 +69,10 @@ has "service: label or title, double escaped" "$L1" 'labels = "acme-x--y" OR sum
 has "service: last key kept" "$L1" 'key > "PROJ-5"'
 has "service: label-only" "$L2" 'AND labels = "acme-x--y" AND key >'
 lacks "service: label-only has no title match" "$L2" 'summary ~'
+eq "service clause: same text as the pool query" '(labels = "acme-x--y" OR summary ~ "\"Acme \\\"X\\\" \\\\ Y\"")' "$(n1_groom_service_clause)"
+has "service clause: pool line 1 embeds it" "$L1" "$(n1_groom_service_clause)"
+echo '{}' > "$CFG"
+eq "service clause: empty without tagging" "" "$(n1_groom_service_clause)"
 
 # --- ledger + carry fixture ---
 echo '{}' > "$CFG"
@@ -195,9 +199,14 @@ row R-15 REFINE "" none no "premise: feature may be gone" >> "$SG/rows.tsv"
 row R-16 REFINE "" none yes "premise holds, acceptance criteria missing" >> "$SG/rows.tsv"
 : > "$SG/rank.tsv"
 OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
-eq "suggest AC2: refine command count" 3 "$(printf '%s\n' "$OUT" | grep -c '^/n1:n1-refine ')"
-has "suggest AC2: first chunk has 10 keys" "$OUT" "/n1:n1-refine R-1 R-2 R-3 R-4 R-5 R-6 R-7 R-8 R-9 R-10"$'\n'
-has "suggest AC2: second chunk has 4 keys" "$OUT" "/n1:n1-refine R-11 R-12 R-13 R-14 R-16"$'\n'
+eq "suggest N1-711: one bare refine line" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine')"
+eq "suggest N1-711: refine lines are the bare line plus one --investigate" 2 "$(printf '%s\n' "$OUT" | grep -c '^/n1:n1-refine')"
+lacks "suggest N1-711: no keyed refine command" "$OUT" "/n1:n1-refine R-1 "
+printf 'R-1\tfailed: x\nR-2\tok\n' > "$SG/lab.tsv"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md" "$SG/lab.tsv")
+eq "suggest: unlabeled REFINE keeps keyed command" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine R-1')"
+eq "suggest: labeled REFINE gets no keyed command" 0 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine R-2')"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 lacks "suggest: premise holds is not --investigate" "$OUT" "R-16 --investigate"
 has "suggest: premise doubt gets --investigate" "$OUT" "/n1:n1-refine R-15 --investigate"
 lacks "suggest: no queue command without Now tickets" "$OUT" "/n1:n1-queue"
@@ -250,9 +259,51 @@ printf 'U-1\tNow\tr\t\t\nA-1\tNow\tr\t\t\n' > "$SG/rank.tsv"
 : > "$SG/applied.md"
 OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 has "suggest N1-710: premise detected after sum= and fitwhy=" "$OUT" "/n1:n1-refine R-1 --investigate"
-eq "suggest N1-710: plain REFINE row listed" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine R-2')"
+eq "suggest N1-710: plain REFINE row gives the bare line" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine')"
 has "suggest N1-710: fit=no with fitwhy= is Run attended" "$OUT" "Run attended:"$'\n'"/n1:n1-start U-1"
 has "suggest N1-710: empty sum= row is queued" "$OUT" "/n1:n1-queue A-1 --plan"
+# N1-711: every REFINE ticket premise-flagged still prints the bare line
+row R-9 REFINE "" none no "premise: feature may be gone" > "$SG/rows.tsv"
+: > "$SG/rank.tsv"; : > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+eq "suggest N1-711: bare line when all REFINE are premise-flagged" "/n1:n1-refine
+/n1:n1-refine R-9 --investigate" "$OUT"
+
+# --- N1-711: label set helper
+LK="$T/lk"; mkdir -p "$LK"
+{ row R-1 REFINE "" none yes; row R-2 REFINE "" none yes; row T-1 TODO Now none yes
+  row R-3 REFINE "" none yes; row R-1 REFINE "" none yes; row R-4 REFINE "" none yes; } > "$LK/rows.tsv"
+printf 'R-2\n' > "$LK/ex"; printf 'R-3\n' > "$LK/has"
+eq "label_keys: REFINE minus excluded minus labeled, dedup, rows order" "R-1
+R-4" "$(n1_groom_label_keys "$LK/rows.tsv" "$LK/ex" "$LK/has")"
+eq "label_keys: missing exclude and labeled files read as empty" "R-1
+R-2
+R-3
+R-4" "$(n1_groom_label_keys "$LK/rows.tsv" "$LK/none1" "$LK/none2")"
+OUT=$(n1_groom_label_keys "$LK/none" "$LK/none1" "$LK/none2"); rc=$?
+eq "label_keys: missing rows rc 0" 0 $rc
+eq "label_keys: missing rows print nothing" "" "$OUT"
+
+# --- N1-711: bare n1-refine rows (summary, open point)
+OLD_HOME=$N1_HOME; export N1_HOME="$T/pick"; mkdir -p "$N1_HOME/groom" "$T/pick/desc"
+printf 'P-1\tu\tREFINE\t\t\t\tabcdef1\t2026-01-02\t0\tclass=none; fit=yes; size=S; conf=high; ev=-; sum=Adds CSV export in lib/export.sh for admins; fitwhy=x; acceptance criteria missing\n' > "$N1_HOME/groom/ledger.tsv"
+printf 'P-2\tu\tREFINE\t\t\t\tabcdef1\t2026-01-02\t0\tclass=none; fit=yes; size=S; conf=high; ev=-; sum=; fitwhy=; premise: feature may be gone\n' >> "$N1_HOME/groom/ledger.tsv"
+printf 'P-1\nbad key\nP-2\nP-3\n' > "$T/pick/keys"
+printf 'see skills/x/SKILL.md:12 and config.json %s\n' "$(printf 'word%.0s ' $(seq 1 60))" > "$T/pick/desc/P-2.txt"
+OUT=$(n1_groom_pick_rows "$T/pick/keys" "$T/pick/desc"); rc=$?
+eq "pick_rows: rc 0" 0 $rc
+eq "pick_rows: one row per valid key" 3 "$(printf '%s\n' "$OUT" | grep -c .)"
+eq "pick_rows: ledger sum, path dropped, open point stripped" "P-1${TAB}Adds CSV export in for admins${TAB}acceptance criteria missing" "$(printf '%s\n' "$OUT" | sed -n 1p)"
+S2=$(printf '%s\n' "$OUT" | sed -n 2p | cut -f2)
+eq "pick_rows: summary capped at 200 characters" 200 "${#S2}"
+has "pick_rows: description fallback with paths dropped" "$S2" "see and word word"
+lacks "pick_rows: no file name in summary" "$S2" "config.json"
+eq "pick_rows: premise open point kept" "premise: feature may be gone" "$(printf '%s\n' "$OUT" | sed -n 2p | cut -f3)"
+eq "pick_rows: no ledger row, no description" "P-3${TAB}${TAB}" "$(printf '%s\n' "$OUT" | sed -n 3p)"
+OUT=$(n1_groom_pick_rows "$T/pick/none" "$T/pick/desc"); rc=$?
+eq "pick_rows: missing keys file rc 0" 0 $rc
+eq "pick_rows: missing keys file prints nothing" "" "$OUT"
+export N1_HOME="$OLD_HOME"
 
 # --- N1-700: PLAN.md and the session-start summary line ---
 PH="$T/ph"; PD="$PH/groom/2026-03-04"; mkdir -p "$PD"

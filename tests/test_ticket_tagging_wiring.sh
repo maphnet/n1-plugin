@@ -105,9 +105,14 @@ check "tail-worker files follow-ups via followup-filing" 'followup-filing\.md` �
 
 # N1-706: readiness label written by n1-refine on an existing ticket.
 check "reference has § Readiness label" '^## § Readiness label$' "$R"
-check "readiness yes adds n1-ready and removes n1-not-ready in one update" '"labels":\[\{"add":"n1-ready"\},\{"remove":"n1-not-ready"\}\]' "$R"
-check "readiness no adds n1-not-ready and removes n1-ready in one update" '"labels":\[\{"add":"n1-not-ready"\},\{"remove":"n1-ready"\}\]' "$R"
-check "scope names readiness as the one existing-ticket label write" 'only N1 label write to an existing ticket' "$R"
+check "readiness yes adds n1-ready, removes n1-not-ready and need-refine in one update" '"labels":\[\{"add":"n1-ready"\},\{"remove":"n1-not-ready"\},\{"remove":"need-refine"\}\]' "$R"
+check "readiness no adds n1-not-ready, removes n1-ready and need-refine in one update" '"labels":\[\{"add":"n1-not-ready"\},\{"remove":"n1-ready"\},\{"remove":"need-refine"\}\]' "$R"
+check "scope names readiness and need-refine as the existing-ticket label writes" 'only N1 label writes to an existing ticket' "$R"
+check "groom need-refine add literal" '"labels":\[\{"add":"need-refine"\}\]' "$R"
+check "need-refine is reserved" '`need-refine`.*reserved' "$R"
+check "architecture names need-refine" 'need-refine' references/architecture.md
+check "readiness intro names the simple-exit write" 'simple-ticket exit' "$R"
+lacks "readiness intro no longer says only after the description Write" 'only after its description Write succeeded' "$R"
 check "readiness label means verdict at last refine" 'verdict at the last refine' "$R"
 check "readiness YouTrack skip warns once per run" 'Readiness label skipped: YouTrack has no label operation.*once per run' "$R"
 check "readiness no jc-mcp edit op warns once per run" 'Readiness label skipped: no jc-mcp edit operation.*once per run' "$R"

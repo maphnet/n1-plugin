@@ -37,7 +37,28 @@ Values come from the row's `rows.tsv` reason prefix `class=..; fit=..; size=..; 
 - Fit: the `fit=` value, then ` - ` and the `fitwhy=` value when present. Every Now row states `yes` or `no` with a reason of at most 120 characters: the `fitwhy=` value; when it is empty for a row verified this session, `no reason given`; for a carried row, `not re-verified`. Other rows without `fitwhy=` show only `yes` or `no`.
 - Evidence: the `ev=` value.
 
-After the blocks print one line: `Unchanged: <n>`. No row at all: print "Nothing to change." and end the session.
+After the blocks print one line: `Unchanged: <n>`.
+
+## Label line
+
+Every REFINE-verdict ticket in `rows.tsv` gets the `need-refine` label on Apply, carried and To Do tickets included, except tickets whose table row has a Close action and tickets the user dropped with Edit. Write `<N1_HOME>/groom/<GROOM_DATE>/label-drop.txt` empty and `has-label.txt` empty with the file write tool, then run:
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/groom.sh"
+# groom:label
+D="$N1_HOME/groom/<GROOM_DATE>"
+touch "$D/table.md" "$D/label-drop.txt" "$D/has-label.txt"
+awk -F'|' 'NF >= 5 { k = $3; a = $5; gsub(/ /, "", k); sub(/^ +/, "", a); if (a ~ /^Close/) print k }' "$D/table.md" > "$D/label-exclude.txt"
+cat "$D/label-drop.txt" >> "$D/label-exclude.txt"
+n1_groom_label_keys "$D/rows.tsv" "$D/label-exclude.txt" "$D/has-label.txt" > "$D/label.txt"
+[ -s "$D/label.txt" ] && echo "Label need-refine: $(paste -sd' ' "$D/label.txt")"
+true
+```
+
+When it prints a line, check which keys already carry the label: search with `mcp__<TRACKER_MCP>__<SEARCH_OP>`, JQL `key in (<keys>) AND labels = "need-refine"`, at most `PAGE_SIZE` keys per call (plus `cloudId` when set). Write the returned keys to `has-label.txt`, one per line, with the file write tool, and run the `groom:label` fence again. A failed search: print "Warning: could not check existing need-refine labels; all are written." and keep `has-label.txt` empty (adding a present label changes nothing).
+
+Print the fence's last `Label need-refine: <keys>` line after `Unchanged: <n>`. No line: print nothing for it. No table row and no `Label need-refine` line: print "Nothing to change." and end the session.
 
 ## Headless
 
@@ -54,5 +75,5 @@ Ask the user one question, following `<N1_ROOT>/references/question-format.md`:
     3 — Cancel: works when nothing should change in the tracker now
 
 - **Approve:** go to Step 5 with `table.md`.
-- **Edit:** the reply removes rows by number (`drop 3, 7`) or changes a row's action (`5 Move to Backlog`, `5 Comment`; valid actions: `Close (done)`, `Close (obsolete)`, `Move to To Do`, `Move to Backlog`, `Comment`, `Link to <KEY>`). Apply the edits to `table.md`: `drop` removes the table row and its detail block; renumber both so every block keeps the same number as its table row. Print it again with the `Unchanged: <n>` line and ask the same question again.
+- **Edit:** the reply removes rows by number (`drop 3, 7`) or changes a row's action (`5 Move to Backlog`, `5 Comment`; valid actions: `Close (done)`, `Close (obsolete)`, `Move to To Do`, `Move to Backlog`, `Comment`, `Link to <KEY>`). Apply the edits to `table.md`: `drop` removes the table row and its detail block and appends its key to `label-drop.txt` (file write tool, one key per line); renumber both so every block keeps the same number as its table row. Then run the `groom:label` fence again (a dropped row or a row changed to a Close action leaves the Label line). Print the table again with the `Unchanged: <n>` line and the new `Label need-refine` line, and ask the same question again.
 - **Cancel:** print "Cancelled. Nothing was written to the tracker; the ledger keeps the verdict rows with applied 0." **STOP.**
