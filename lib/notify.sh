@@ -170,7 +170,7 @@ n1_notify_question() {
     # --type question (D1/D2), records the message id in .notify-pending and prints it; rc 0 only then, so the hook
     # denies the picker. rc 1 = open the picker (no handle, render or send failure, no valid message id).
     # D8 (_N1_NOTIFY_REPLY_WAKES=0): mails a wake notice (answer in the workspace) and returns 1.
-    local d to body out mid ty=question
+    local d to body out mid
     d=$(_n1_notify_dir "${1:-}") && [ -s "$d/question.json" ] || return 1
     to=$(n1_notify_handle "$1") || return 1
     body=$(jq -r "$_N1_QUEUE_QRENDER" "$d/question.json" 2>/dev/null) && [ -n "$body" ] || return 1
@@ -184,10 +184,12 @@ n1_notify_question() {
     if [ "$_N1_NOTIFY_REPLY_WAKES" = 1 ]; then
         body+=$'\n'"Answer: orca orchestration reply --id <this message id> --body \"<answer>\", or type it in the $1 workspace."
     else
-        ty=escalation; body+=$'\n'"Answer in the $1 workspace."
+        # The fallback needs no receipt: send in the background so a slow Orca CLI never delays the picker.
+        body+=$'\n'"Answer in the $1 workspace."
+        ( _n1_notify_send "$1" "$to" escalation "n1-run $1: needs you" "$1 needs you:"$'\n'"$body" >/dev/null 2>&1 & )
+        return 1
     fi
-    out=$(_n1_notify_send "$1" "$to" "$ty" "n1-run $1: needs you" "$1 needs you:"$'\n'"$body") || return 1
-    [ "$ty" = question ] || return 1
+    out=$(_n1_notify_send "$1" "$to" question "n1-run $1: needs you" "$1 needs you:"$'\n'"$body") || return 1
     mid=$(jq -r '.result.message.id // .result.messageId // .result.id // empty' <<<"$out" 2>/dev/null)
     _n1_mail_ok_handle "$mid" || { echo "n1-notify: no message id in the question receipt" >&2; return 1; }
     n1_notify_clear "$1"   # a superseded pending question counts as answered: a late reply to it is not applied
