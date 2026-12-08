@@ -78,6 +78,8 @@ ticket_comment|||status
 ticket_replan|||status
 slot_held|||status
 ticket_add_rejected|||status
+final_pr_merge|waits|waits: codex-instructions-changed|status
+final_pr_merge|merged|merged|
 answer_delivered|||
 unblocked|||
 ticket_started|||
@@ -227,12 +229,16 @@ test_text_matches_watch() {
     ev "$q" ticket_comment ticket=T-6 reason="please rename"
     ev "$q" ticket_finished ticket=T-7 outcome=pr pr=https://x/pr/7 reason="CI green"
     ev "$q" ticket_add_rejected ticket=T-8 reason="blocker-not-in-queue T-9"
+    ev "$q" final_pr_merge ticket=S-1 pr=https://x/pull/9 outcome=waits reason="waits: codex-instructions-changed"
+    ev "$q" final_pr_merge ticket=S-1 pr=https://x/pull/8 outcome=merged reason="merged"
     ev "$q" halted reason="3 failures"
     mail=$(sed '/^--END--$/d' "$ORCA_STUB_BODIES")
     seen=$(watch 10 "$q" R1 "$$" 0)
     assert_eq "parity: mail bodies equal the watch output" "$seen" "$mail"
     has "parity: question file rendered" "Recommended: pg" "$mail"
     has "parity: packed reason rendered" "  Q: Ship now?" "$mail"
+    has "parity: final PR wait mailed with the finish hint" "n1-queue par1: S-1 final PR https://x/pull/9 waits: codex-instructions-changed; review and merge it, then /n1:n1-finish 9" "$mail"
+    lacks "parity: merged final PR not mailed" "pull/8" "$mail"
 }
 
 test_record_valid() {

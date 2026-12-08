@@ -2300,6 +2300,25 @@ n1_queue_mail_status() {
     fi
 }
 
+_n1_queue_final_wait_text() {
+    # Usage: _n1_queue_final_wait_text <queue_dir> <ticket> <pr> <reason> — N1-708: the line for a final PR that waits
+    # for a human (final_pr_merge outcome waits). Shared by n1_queue_watch, the session mail and the runner notice so
+    # the three print the same text. codex-instructions-changed is never cleared by the runner, so it names the next
+    # steps: merge by hand, then n1-finish with the story id (story run: queue.md story_id equals the event ticket) or
+    # the final PR number (queue-integration run). Not an escalation: only merge-base-unverified/merged-off-default escalate.
+    local q="${1##*/}" t="$2" pr="$3" reason="$4" target=""
+    case "$reason" in *codex-instructions-changed*)
+        if [ -n "$t" ] && [ "$(n1_read_frontmatter "$1/queue.md" story_id 2>/dev/null)" = "$t" ]; then
+            target="$t"
+        else
+            target="${pr##*/}"
+        fi
+        [[ "$target" =~ ^[A-Za-z0-9_-]+$ ]] || target="" ;;
+    esac
+    printf 'n1-queue %s: %s final PR %s %s%s\n' "$q" "$t" "${pr:--}" "$reason" \
+        "${target:+; review and merge it, then /n1:n1-finish $target}"
+}
+
 _n1_queue_mail_type() {
     # Usage: _n1_queue_mail_type <event> <outcome> <reason> — N1-726 D1: the Orca message type for one queue event:
     # escalation (wakes the idle session), status (passive), or nothing (no mail). The event set mirrors what
@@ -2311,6 +2330,7 @@ _n1_queue_mail_type() {
         worker_stopped) case "$3" in 'stopped (errored)'*) echo escalation ;; esac ;;
         ticket_finished) case "$2" in pr|failed|stopped) echo escalation ;; *) echo status ;; esac ;;
         answered|escalation_retracted|ticket_comment|ticket_replan|slot_held|ticket_add_rejected) echo status ;;
+        final_pr_merge) [ "$2" != waits ] || echo status ;;   # N1-708: a waiting final PR; merged sends nothing
     esac
     return 0
 }
@@ -2353,6 +2373,7 @@ _n1_queue_mail_render() {
         slot_held) printf 'n1-queue %s: %s still hold the slot after their PR; %s\n' "$q" "$t" "$reason" ;;
         ticket_finished) printf 'n1-queue %s: %s finished: %s%s%s\n' "$q" "$t" "$out" "${pr:+ $pr}" "${reason:+ ($reason)}" ;;
         ticket_add_rejected) printf 'n1-queue %s: add of %s was dropped (%s)\n' "$q" "$t" "$reason" ;;
+        final_pr_merge) _n1_queue_final_wait_text "$dir" "$t" "$pr" "$reason" ;;
         halted) printf 'n1-queue %s: halted%s. Watch ended.\n' "$q" "${reason:+: $reason}" ;;
         queue_done) printf 'n1-queue %s: finished%s. Watch ended.\n' "$q" "${reason:+: $reason}" ;;
     esac
@@ -2569,7 +2590,7 @@ n1_queue_watch() {
     # Usage: n1_queue_watch <queue_dir> <run_id> <runner_pid> [from_line]
     # Session-side relay for one queue run. Every queue.pollSeconds, prints new escalated (full
     # mirrored question when present) / answer_delivered / answered (N1-676) / escalation_retracted (N1-422) /
-    # ticket_finished / ticket_comment / ticket_replan / stalled / worker_stopped (errored only, N1-393) / worker_owed / slot_held (N1-478) / halted / queue_done
+    # ticket_finished / ticket_comment / ticket_replan / stalled / worker_stopped (errored only, N1-393) / worker_owed / slot_held (N1-478) / final_pr_merge (outcome waits only, N1-708) / halted / queue_done
     # events in <queue_dir>/events.jsonl whose run_id is <run_id> (never queue id alone: a
     # relaunch appends to the same file).
     # Consumed-line count persists in <queue_dir>/.watch-<run_id>.<session>, so re-running the
@@ -2686,6 +2707,8 @@ n1_queue_watch() {
                         printf 'n1-queue %s: %s finished: %s%s%s\n' "$q" "$t" "$out" "${pr:+ $pr}" "${reason:+ ($reason)}" ;;
                     ticket_add_rejected)   # N1-617: an --add reported as queued was dropped by the runner
                         printf 'n1-queue %s: add of %s was dropped (%s)\n' "$q" "$t" "$reason" ;;
+                    final_pr_merge)   # N1-708: the jq filter passes outcome waits only; merged stays silent
+                        _n1_queue_final_wait_text "$dir" "$t" "$pr" "$reason" ;;
                     halted|queue_done)
                         [ "$ev" = halted ] && ev=halted || ev=finished
                         printf 'n1-queue %s: %s%s. Watch ended.\n' "$q" "$ev" "${reason:+: $reason}"
@@ -2694,7 +2717,7 @@ n1_queue_watch() {
             done < <(awk -v s="$seen" -v e="$total" 'NR > e { exit } NR > s { print NR "\t" $0 }' "$events" | jq -rR --arg run "$run" '
                 index("\t") as $i | .[:$i] as $n | .[$i + 1:]
                 | fromjson? | objects | select(.run_id == $run)
-                | select(.event == "escalated" or .event == "answer_delivered" or .event == "unblocked" or .event == "answered" or .event == "escalation_retracted" or .event == "ticket_comment" or .event == "ticket_replan" or .event == "stalled" or .event == "worker_stopped" or .event == "worker_owed" or .event == "slot_held" or .event == "ticket_finished" or .event == "halted" or .event == "queue_done" or .event == "ticket_add_rejected")
+                | select(.event == "escalated" or .event == "answer_delivered" or .event == "unblocked" or .event == "answered" or .event == "escalation_retracted" or .event == "ticket_comment" or .event == "ticket_replan" or .event == "stalled" or .event == "worker_stopped" or .event == "worker_owed" or .event == "slot_held" or .event == "ticket_finished" or .event == "halted" or .event == "queue_done" or .event == "ticket_add_rejected" or (.event == "final_pr_merge" and .outcome == "waits"))
                 | ('"$_N1_QUEUE_FIELDS_JQ"') + [$n]
                 | join("\u001f")' 2>/dev/null)
             seen="$total"; replay_to=""

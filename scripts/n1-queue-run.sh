@@ -856,6 +856,8 @@ final_merge() {
         FM_NOTE="$2"
         ev final_pr_merge ticket="$RUN_STORY_ID" pr="$url" outcome="$1" reason="$2"
         echo "final PR: $REPO $2"
+        # N1-708: the runner never clears this wait, so say what a human does next (same text as --watch and the mail).
+        case "$2" in *codex-instructions-changed*) _n1_queue_final_wait_text "$N1_QUEUE_DIR" "$RUN_STORY_ID" "$url" "$2" ;; esac
     }
     chain_authorized "$N1H" || { fm_end waits "waits: not-authorized"; return 0; }
     { [ "$draft" = 0 ] && [ "$isd" != true ]; } || { fm_end waits "waits: draft"; return 0; }
@@ -2222,7 +2224,10 @@ count_rows() { n1_queue_pending_rows "$QUEUE" "$1" | wc -l | tr -d ' '; }
 NOPR=$(count_rows no-pr)
 # N1-616: a pr row whose review FAILed at the fix cap waits for a human: count it as awaiting, not as PR.
 RF=$(n1_queue_review_failed_rows "$QUEUE" | wc -l | tr -d ' ')
-DIGEST="$(( $(count_rows pr) - RF )) PR / $([ "$NOPR" = 0 ] || printf '%s no-PR / ' "$NOPR")$(( $(count_rows 'awaiting-human|escalated') + RF )) awaiting / $(count_rows failed) failed"
+# N1-708: a final PR whose Note holds `waits: ` waits for a human; it is not a Plan row, so count_rows misses it.
+# Read through the fail-closed reader with events + run id, and count Notes, not events: a --run resume never double counts.
+FW=$(n1_queue_final_prs "$QUEUE" "$N1_QUEUE_DIR/events.jsonl" "$RUN_ID" | awk -F'\t' '$5 ~ /waits: /' | wc -l | tr -d ' ')
+DIGEST="$(( $(count_rows pr) - RF )) PR / $([ "$NOPR" = 0 ] || printf '%s no-PR / ' "$NOPR")$(( $(count_rows 'awaiting-human|escalated') + RF + FW )) awaiting / $(count_rows failed) failed"
 # N1-270: close the runner's coordinator terminal unless a row still waits on an answer (--answer replies from it,
 # and the waiting worker's next message must still land in a terminal that discards the nudge). A crash or halt
 # leaves it open on purpose.

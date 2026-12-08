@@ -698,6 +698,19 @@ test_story_no_pin_reason() {
     rm -rf "$tmp"
 }
 
+# N1-708 AC1: a story run whose final PR waits for a human (fixture config: fullAuto off, so waits: not-authorized)
+# ends with a queue_done digest of at least 1 awaiting, instead of reporting the story as done.
+test_story_final_pr_waits_digest() {
+    local tmp; tmp=$(mktemp -d)
+    final_fixture "$tmp" "T-A:working done"
+    assert_eq "story-final-waits: exit 0" 0 "$(run_bg_queue "$tmp")"
+    assert_eq "story-final-waits: final PR recorded waiting" "https://github.com/o/r/pull/9|waits: not-authorized" \
+        "$(fin_row "$tmp" "$tmp/repo" | cut -f1,4 | tr '\t' '|')"
+    assert_eq "story-final-waits: digest counts it as awaiting" "1 awaiting" "$(fm_awaiting "$tmp")"
+    assert_eq "story-final-waits: queue_done is the last event" queue_done "$(tail -1 "$tmp/events.jsonl" | jq -r .event)"
+    rm -rf "$tmp"
+}
+
 # N1-446 AC3: a green, reviewed child of a list queue with integration: queue is merged by the runner into the queue
 # branch at the pin, without fullAuto (fixture config has fullAuto and mergeOnFinish off).
 test_queue_merge_green() {
@@ -1088,6 +1101,7 @@ test_story_refusal_resume
 test_story_held_released_after_runner_merge
 test_story_dependents_of_ci_red
 test_story_no_pin_reason
+test_story_final_pr_waits_digest
 test_queue_merge_green
 test_queue_held_released_after_runner_merge
 test_queue_integration_snapshot

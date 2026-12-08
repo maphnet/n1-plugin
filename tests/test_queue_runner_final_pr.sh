@@ -243,6 +243,7 @@ test_final_pr_merged_when_authorized() {
     assert_eq "final-merge: only the final worktree list entry left" 1 "$(git -C "$tmp/repo" worktree list | wc -l | tr -d ' ')"
     assert_eq "final-merge: note" merged "$(fin_note "$tmp")"
     assert_eq "final-merge: event" "merged|merged" "$(fm_event "$tmp")"
+    assert_eq "final-merge: merged final PR adds nothing to the digest (N1-708 AC4)" "0 awaiting" "$(fm_awaiting "$tmp")"
     assert_eq "final-merge: no n1-finish for the story" 0 "$(cat "$tmp"/fake/prompt.* | grep -cF 'n1-finish S-1' || true)"
     assert_eq "final-merge: no n1-finish session for a story final PR (N1-462)" 0 "$(count_x "$tmp/fake/events" 'launch n1-sq-final-9-fin')"
     assert_eq "final-merge: one story session, the final one" "launch $s" "$(grep '^launch n1-sq-S-1-' "$tmp/fake/events")"
@@ -261,6 +262,7 @@ test_final_pr_merged_when_authorized() {
     tmp=$(mktemp -d); final_merge_fixture "$tmp" "T-A:working done"; cfg_set "$tmp" '.crossHostReview.enabled = false'
     run_fm "$tmp" >/dev/null
     assert_eq "final-merge-skip: merged, skip noted" "1,merged; codex: skipped disabled" "$(fm_merges "$tmp" 9),$(fin_note "$tmp")"
+    assert_eq "final-merge-skip: digest unchanged (N1-708 AC4)" "0 awaiting" "$(fm_awaiting "$tmp")"
     assert_eq "final-merge-skip: no review ran" no "$(has_file "$tmp/fake/codex-calls")"
     rm -rf "$tmp"
 }
@@ -313,6 +315,7 @@ test_final_pr_not_authorized() {
         assert_eq "final-noauth ($f): no merge" 0 "$(fm_merges "$tmp" 9)"
         assert_eq "final-noauth ($f): PR open, ready" "OPEN,ready" "$(cut -f1 "$tmp/fake/gh-view.9"),$(fin_row "$tmp" "$tmp/repo" | cut -f2)"
         assert_eq "final-noauth ($f): note" "waits: not-authorized" "$(fin_note "$tmp")"
+        assert_eq "final-noauth ($f): digest counts the waiting final PR (N1-708)" "1 awaiting" "$(fm_awaiting "$tmp")"
         assert_eq "final-noauth ($f): no review" no "$(has_file "$tmp/fake/codex-calls")"
         rm -rf "$tmp"
     done
@@ -421,6 +424,9 @@ test_final_pr_instruction_files() {
         assert_eq "final-instr $f: no merge, note" "0,waits: codex-instructions-changed" "$(fm_merges "$tmp" 9),$(fin_note "$tmp")"
         assert_eq "final-instr $f: Codex did not run" no "$(has_file "$tmp/fake/codex-calls")"
         assert_eq "final-instr $f: worktree removed" no "$(has_file "$tmp/final-1-review")"
+        assert_eq "final-instr $f: digest counts it as awaiting (N1-708 AC1)" "1 awaiting" "$(fm_awaiting "$tmp")"
+        assert_eq "final-instr $f: notice names the PR and next steps (N1-708 AC3)" 1 \
+            "$(grep -cF 'S-1 final PR https://github.com/o/r/pull/9 waits: codex-instructions-changed; review and merge it, then /n1:n1-finish S-1' "$tmp/output.txt" || true)"
         rm -rf "$tmp"
     done
 }
