@@ -442,6 +442,13 @@ Next (manual): /n1:n1-release (n1-release walks these)
 EOF"; do
     assert_eq "N1-641: tail-worker allowed: ${c:0:60}" 0 "$(tw_rc "$c")"
 done
+# N1-642: -execdir/-ok/-okdir run commands like -exec
+for c in 'find "$N1_HOME" -execdir rm {} \;' 'find ~/.n1 -ok rm {} \;' 'find "$N1_HOME" -okdir rm {} \;' \
+    'find "$N1_HOME/scratch" -execdir rm "$N1_HOME"/active-run.s-pr.json \;'; do
+    assert_eq "N1-642: tail-worker denies: ${c:0:60}" 2 "$(tw_rc "$c")"
+done
+assert_eq "N1-642: tail-worker allows scratch -execdir cleanup" 0 \
+    "$(tw_rc 'find "$N1_HOME/scratch" -maxdepth 1 -mtime +1 -execdir rm -rf {} +')"
 for c in "n1-release" "x; n1-release --notes" "claude -p '/n1:n1-release'" "claude --bg '/n1:n1-clean --ticket T-1'" \
     "n1_bg_launch_cmd q n1-clean '--ticket T-1' m /r '{}'" "n1_headless_cmd n1-release '' m /tmp/o" \
     'find "$N1_HOME/scratch/$D" -delete' 'find "$N1_HOME/scratch/$(echo ..)" -delete' \

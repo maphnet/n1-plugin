@@ -328,6 +328,14 @@ for c in 'find "$N1_HOME/scratch/../" -name '"'active*'"' -delete' 'find "$N1_HO
     'find ~/.n1/x/scratch/.. -delete' 'find "$N1_HOME" -mtime +1 -delete' 'find "$N1_HOME/scratch/$D" -delete'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-641: $w still denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
 done
+# N1-642: -execdir/-ok/-okdir run commands like -exec
+for c in 'find "$N1_HOME" -execdir rm {} \;' 'find ~/.n1 -ok rm {} \;' 'find "$N1_HOME" -okdir rm {} \;' \
+    'find "$N1_HOME/scratch" -execdir rm "$N1_HOME"/active-run.s-pr.json \;'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-642: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
+done
+for w in n1:pr-worker n1:tail-worker; do
+    eq "n1-642: $w allows scratch -execdir cleanup" 0 "$(polx $w Bash 'find "$N1_HOME/scratch" -maxdepth 1 -mtime +1 -execdir rm -rf {} +')"
+done
 eq "n1-641: pr-worker n1_head_record plus find in one command allowed" 0 \
     "$(polx n1:pr-worker Bash 'source ~/.n1/preamble.sh; n1_head_record abc; find "$N1_HOME/scratch" -maxdepth 1 -name '"'pr-body-*'"' -mtime +1 -delete')"
 exit $FAIL

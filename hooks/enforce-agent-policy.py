@@ -664,7 +664,7 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     if c[0] == "sed":
         return "active-run" in j and re.search(r"\s-\w*i", j) is not None
     if c[0] == "find":
-        if re.search(r"\s-(?:delete|exec)\b", j) is None:
+        if re.search(r"\s-(?:delete|exec|execdir|ok|okdir)\b", j) is None:
             return False
         if re.search(r"active|\.n1|N1_HOME", j) and not _scratch_scoped(c, j):
             return True
