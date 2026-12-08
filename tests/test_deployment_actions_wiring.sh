@@ -353,6 +353,9 @@ out=$(cd "$R" && timeout 10 bash -c "$DETECT" 2>/dev/null); rc=$?
 [ "$rc" != 124 ] && [ -z "$out" ] \
     && echo "PASS: 7b detection: device symlink is skipped" || { echo "FAIL: 7b detection: device symlink is skipped"; FAIL=1; }
 check "7b: ticket items keep their wording" "keep each item's wording" "$TWC"
+check "7b: one environment per row (N1-713)" 'One environment per row:.*a dev row and a prod row' "$TWC"
+check "7b: prod row needed before the prod deploy goes under Before release" 'prod row needed before the prod deploy goes under .### Before release.' "$TWC"
+check "reconcile points at the 7b one-environment rule" 'one environment per row, per step 7b' references/tech-writer-reconcile.md
 
 # --- n1-finish
 F2=skills/n1-finish/steps/02-merge.md
