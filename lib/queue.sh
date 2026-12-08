@@ -2261,9 +2261,9 @@ n1_queue_event() {
     return 0
 }
 
-# N1-726: Orca terminal handle check; same pattern as _n1_orca_id (lib/orca-queue.sh), which queue.sh callers
-# do not always source. Rejects newlines, so a handle can never break queue.md frontmatter.
-_n1_queue_mail_ok_handle() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$ ]]; }
+# N1-726: Orca terminal handle check (shared with lib/notify.sh through lib/mail-text.sh). Rejects newlines, so a
+# handle can never break queue.md frontmatter.
+_n1_queue_mail_ok_handle() { _n1_mail_ok_handle "$@"; }
 
 n1_queue_mail_handle_record() {
     # Usage: n1_queue_mail_handle_record <queue.md> — N1-726: record this session's Orca terminal handle as queue.md
@@ -2563,21 +2563,8 @@ _n1_queue_watch_flush() {
     H_T=(); H_M=(); H_C=(); H_TS=""; anchor=""
 }
 
-# N1-726: shared by n1_queue_watch and the session mail (_n1_queue_mail) so both print the same text.
-# _N1_QUEUE_QRENDER renders a mirrored question object (N1-55 question file, N1-60 packed reason).
-_N1_QUEUE_QRENDER='def s: tostring | gsub("[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\u061c\u00ad\u200b-\u200d\u2060-\u2064\ufeff\\x{E0000}-\\x{E007F}]"; " ") | .[:1000];
-                (.rationale // "" | s) as $r | (.recommended // "" | s) as $rec
-                | "  Q: \(.question | s)",
-                  (select($rec == "" and $r != "") | "  \($r)"),
-                  (((.alternatives | objects) // {}) as $alt | .options | arrays | .[:10] | .[] | "  - \(s)", ($alt[.]? // empty | s | select(. != "") | "      \(.)")),
-                  (select($rec != "") | "  Recommended: \($rec)\(if $r != "" then " — \($r)" else "" end)")'
-# _N1_QUEUE_FIELDS_JQ: one event object -> [event, ticket, outcome, pr, session, reason, full reason, ts], every field
-# stripped of control and format characters. N1-60 [CR-4]: a packed-question reason is already capped at write time
-# (escalate(): 2000 chars/field, <=10 options); the 300-cap is only for plain-text reasons and the other fields.
-_N1_QUEUE_FIELDS_JQ='[.event, .ticket, .outcome, .pr, .session, .reason, .ts]
-    | map(tostring | gsub("[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\u061c\u00ad\u200b-\u200d\u2060-\u2064\ufeff\\x{E0000}-\\x{E007F}]"; " ")) as $arr
-    | (($arr[5] | fromjson? | objects | has("question")) // false) as $packed
-    | ($arr[0:5] | map(.[:300])) + [if $packed then $arr[5] else $arr[5][:300] end, $arr[5], $arr[6][:40]]'
+# N1-726/N1-728: _N1_QUEUE_QRENDER, _N1_QUEUE_FIELDS_JQ and _n1_mail_ok_handle live in lib/mail-text.sh.
+source "${BASH_SOURCE[0]%/*}/mail-text.sh"
 n1_queue_watch() {
     # Usage: n1_queue_watch <queue_dir> <run_id> <runner_pid> [from_line]
     # Session-side relay for one queue run. Every queue.pollSeconds, prints new escalated (full
