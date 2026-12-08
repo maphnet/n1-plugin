@@ -63,6 +63,8 @@ L=$(n1_queue_cleanup_left "$QUEUE_DIR/events.jsonl")
 if [ -n "$L" ]; then echo "Worktrees not removed:"; sed 's/^/  - /' <<<"$L"; else echo "Worktrees not removed: none"; fi
 F=$(n1_queue_final_prs "$QUEUE_FILE")
 if [ -n "$F" ]; then echo "Final PRs (repo, PR, draft, mergeable, note):"; sed 's/^/  /' <<<"$F"; fi
+FW=$(n1_queue_final_prs "$QUEUE_FILE" "$QUEUE_DIR/events.jsonl" "$(n1_read_frontmatter "$QUEUE_FILE" run_id)" | awk -F'\t' '$5 ~ /waits: /' | wc -l | tr -d ' ')
+if [ "$FW" != 0 ]; then echo "Final PRs awaiting a human (counted as awaiting in the digest): $FW"; fi
 R=$(n1_queue_review_failed_rows "$QUEUE_FILE" | paste -sd, -)
 if [ -n "$R" ]; then echo "Awaiting human review (review FAIL at the fix cap): $R"; fi
 jq -r 'select(.event == "ticket_add_rejected") | "Add refused: \(.ticket) (\(.reason))"' "$QUEUE_DIR/events.jsonl" 2>/dev/null
@@ -70,6 +72,8 @@ n1_queue_mail_status "$QUEUE_FILE"
 ```
 
 For each row under "Worktrees not removed", resolve the reason, then run /n1:n1-clean --ticket <ticket>. The `Cleanup` column is empty until a cleanup ran.
+
+A `Final PRs awaiting a human: N` line counts final PRs whose note contains `waits: `; the runner's `queue_done` digest adds the same N to `awaiting` (N1-708). For `waits: codex-instructions-changed` tell the user to review and merge the PR, then run /n1:n1-finish <STORY_ID> (queue run: the PR number); the runner never clears this wait.
 
 A Ticket cell reading `<KEY> (added)` is a row appended mid-run by `--add` (a `ticket_added` event). An `Add refused:` line is a staged `--add` row the runner dropped (`ticket_add_rejected`).
 
