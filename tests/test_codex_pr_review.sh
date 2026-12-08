@@ -318,6 +318,32 @@ printf 'PASS: ran receipts need an ancestor head; non-ancestor and wrong-repo re
     [ "$(cat "$N1_HOME/memory/T-9/codex-gate-blocked")" = dirty-tree ]
   fi
 )
+# N1-717: secret-path edits stay out of the patch and in the tree; the restore stops naming them; normal edits are still saved.
+(
+  export N1_HOME="$TMP/n1s" ID=T-717
+  R="$TMP/sec717"; mkrepo "$R" feature/sec >/dev/null; cd "$R"
+  printf 'k=1\n' > .env; printf 'c=1\n' > 'my credentials.txt'; git add -f .env 'my credentials.txt'; gc "$R" -m secrets
+  P="$N1_HOME/memory/T-717/codex-uncommitted.patch"
+  echo SECRETEDIT >> .env; echo dirty >> example.md
+  out=$(n1_codex_tree_restore T-717) && { echo 'FAIL: restore with a secret edit succeeded'; exit 1; }
+  grep -qx 'tree:restore-failed' <<<"$out"
+  grep -qx 'tree:secret paths=.env' <<<"$out"
+  grep -q '^+dirty' "$P"
+  if grep -q SECRETEDIT "$P"; then echo 'FAIL: secret edit in patch'; exit 1; fi
+  grep -q SECRETEDIT .env; [ "$(git status --porcelain --untracked-files=no)" = ' M .env' ]
+  [ "$(cat "$N1_HOME/memory/T-717/codex-gate-blocked")" = dirty-tree ]
+  # retry with only a secret path dirty: the saved patch is preserved, path still named, percent-encoded
+  git checkout -q -- .env; echo x >> 'my credentials.txt'
+  out=$(n1_codex_tree_restore T-717) && { echo 'FAIL: only-secret restore succeeded'; exit 1; }
+  grep -qx 'tree:secret paths=my%20credentials.txt' <<<"$out"
+  if ! grep -q '^+dirty' "$P"; then echo 'FAIL: retry lost the saved patch'; exit 1; fi
+  # retry with new normal edits: the earlier copy is moved aside, not overwritten
+  echo again >> example.md
+  out=$(n1_codex_tree_restore T-717) && { echo 'FAIL: mixed retry succeeded'; exit 1; }
+  grep -q '^+again' "$P"
+  if ! grep -l '^+dirty' "$P".* >/dev/null 2>&1; then echo 'FAIL: earlier patch overwritten'; exit 1; fi
+)
+printf 'PASS: secret-path edits stay out of the uncommitted patch and stop the restore naming them\n'
 printf 'PASS: gate marker blocks pushes until HEAD is the run-start SHA; dirty edits are saved and restored away\n'
 # Branches that differ only by "/" vs "_" must not share a receipt file.
 [ "$(N1_SESSION_ID=col n1_review_receipt feature/a_b)" != "$(N1_SESSION_ID=col n1_review_receipt feature_a/b)" ] && echo "PASS: colliding branch names get distinct receipts" || { echo "FAIL: branch receipt collision"; exit 1; }
