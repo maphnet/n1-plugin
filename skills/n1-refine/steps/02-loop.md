@@ -73,7 +73,7 @@ Exit only when all hold (same thresholds as the n1-start simple path):
 - The Step 4 classification, run now without its Actions question, leaves `PROPOSED` and `CONVERT` empty.
 - This is not a re-run (`01-fetch.md` Step 2), and `INVESTIGATE` is not `true`.
 
-On exit: show each Step 1 `Unverified: <claim>` line again as `Unverified, not recorded: <claim>`, then say "Simple ticket: nothing to settle. Refine ends here and writes nothing to the ticket. Run /n1:n1-start <ID>." **STOP.** List mode: the outcome is `skipped: simple ticket`. Any condition unmet: go on to Step 3; Step 4 runs in full later.
+On exit: show each Step 1 `Unverified: <claim>` line again as `Unverified, not recorded: <claim>`. Then apply `<N1_ROOT>/references/ticket-tagging.md` § Readiness label with `<ID>` and verdict `yes`: one update adds `n1-ready` and removes `n1-not-ready` and `need-refine` (single and list mode). Its warnings never stop the run. Then say "Simple ticket: nothing to settle. Refine ends here; the ticket text is unchanged. Run /n1:n1-start <ID>." **STOP.** List mode: the outcome is `skipped: simple ticket`. Any condition unmet: go on to Step 3; Step 4 runs in full later.
 
 ## Step 3: Question Batches
 

@@ -1,6 +1,6 @@
 # Procedure: Ticket Tagging
 
-Applies to every tracker create call N1 makes: n1-ticket, n1-refine children, n1-start brain-dump creation and investigation follow-ups, n1-finish telemetry follow-ups, follow-up filing (`followup-filing.md` § File), and n1-run or ad hoc creation (`ticket-scope.md` § Create-call parameters). Creation only: an adopted ticket (n1-refine Adopt) or any existing ticket is never re-tagged or labeled with the service label. The readiness label (§ Readiness label) is the only N1 label write to an existing ticket.
+Applies to every tracker create call N1 makes: n1-ticket, n1-refine children, n1-start brain-dump creation and investigation follow-ups, n1-finish telemetry follow-ups, follow-up filing (`followup-filing.md` § File), and n1-run or ad hoc creation (`ticket-scope.md` § Create-call parameters). Creation only: an adopted ticket (n1-refine Adopt) or any existing ticket is never re-tagged or labeled with the service label. The readiness label and the `need-refine` label (both § Readiness label) are the only N1 label writes to an existing ticket.
 
 ## § Resolve
 
@@ -35,10 +35,11 @@ Run after the create call succeeds and the new key is known, before any assign, 
 
 ## § Readiness label
 
-Written by n1-refine (`skills/n1-refine/steps/03-write.md` Step 3) on the refined ticket, only after its description Write succeeded; read by n1-queue goal mode (`skills/n1-queue/steps/goal.md` § Pool) through label searches. The label is the verdict at the last refine: a re-refine replaces it, and nothing clears it when the ticket text changes later.
+Written by n1-refine (`skills/n1-refine/steps/03-write.md` Step 3) on the refined ticket after its description Write succeeded, and on the simple-ticket exit (`skills/n1-refine/steps/02-loop.md` Step 2b), which writes no description; read by n1-queue goal mode (`skills/n1-queue/steps/goal.md` § Pool) through label searches. The label is the verdict at the last refine: a re-refine replaces it, and nothing clears it when the ticket text changes later.
 
 - **Names:** `n1-ready` for `Executable without questions: yes`; `n1-not-ready` for `Executable without questions: no — N open`. Fixed, not configurable, and reserved: never use either as a queue tag or service name (labels share the queue tag namespace, § Resolve).
-- **Jira, `EDIT_OP` starts with `jcm_`:** one `mcp__<TRACKER_MCP>__<EDIT_OP>` call with `issueKey: <KEY>` and, for `yes`, `update: {"labels":[{"add":"n1-ready"},{"remove":"n1-not-ready"}]}`; for `no`, `update: {"labels":[{"add":"n1-not-ready"},{"remove":"n1-ready"}]}`. Add and remove in one `update` leave exactly one readiness label; removing an absent label is a no-op. Never pass labels under `fields`.
+- **`need-refine`:** written by n1-groom Apply (`skills/n1-groom/steps/05-apply.md` § Labels) on REFINE-verdict tickets after the user approves, with `update: {"labels":[{"add":"need-refine"}]}` and the routing and failure handling below; listed by a bare `/n1:n1-refine` (`skills/n1-refine/steps/00-pick.md`); removed by every readiness write. Fixed and reserved like the readiness names: never use `need-refine` as a queue tag or service name.
+- **Jira, `EDIT_OP` starts with `jcm_`:** one `mcp__<TRACKER_MCP>__<EDIT_OP>` call with `issueKey: <KEY>` and, for `yes`, `update: {"labels":[{"add":"n1-ready"},{"remove":"n1-not-ready"},{"remove":"need-refine"}]}`; for `no`, `update: {"labels":[{"add":"n1-not-ready"},{"remove":"n1-ready"},{"remove":"need-refine"}]}`. Add and remove in one `update` leave exactly one readiness label and clear `need-refine`; removing an absent label is a no-op. Never pass labels under `fields`.
 - **Jira, any other `EDIT_OP`, `VERSION_MCP` set** (Atlassian Rovo with a jc-mcp version server): the same `issueKey` and `update` arguments through `mcp__<VERSION_MCP>__jcm_editIssue`; this readiness write never uses the Rovo edit op, whose `update` support is unverified.
 - **Jira, any other `EDIT_OP`, `VERSION_MCP` empty:** emit `> Warning: Readiness label skipped: no jc-mcp edit operation` once per run, not per ticket, and continue.
 - **YouTrack:** no label operation. Emit `> Warning: Readiness label skipped: YouTrack has no label operation` once per run, not per ticket, and continue.

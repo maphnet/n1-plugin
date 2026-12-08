@@ -429,7 +429,9 @@ has "N1-607: doubt means ask" 'When in doubt, ask.' "$L"
 # Catches: a simple Task/Bug still walked through the loop; an exit that writes or misses the n1-start pointer;
 # a missing or non-numeric signal treated as simple (must fail closed); thresholds drifting from lib/analysis.sh.
 before "N1-607: simple exit sits before the questions" '## Step 2b: Simple-Ticket Exit' '## Step 3: Question Batches' "$L"
-has "N1-607: exit writes nothing and points to n1-start" 'Simple ticket: nothing to settle. Refine ends here and writes nothing to the ticket. Run /n1:n1-start <ID>.' "$L"
+has "N1-607: exit points to n1-start, text unchanged" 'Simple ticket: nothing to settle. Refine ends here; the ticket text is unchanged. Run /n1:n1-start <ID>.' "$L"
+line_has "N1-711: simple exit writes n1-ready and drops need-refine" '§ Readiness label' 'need-refine' "$L"
+lacks "N1-711: simple exit no longer writes nothing" 'writes nothing to the ticket' "$L"
 line_has "N1-607: exit only for Task or Bug with known empty children" '`ISSUE_TYPE` is `task` or `bug`' 'not `unknown`' "$L"
 line_has "N1-607: exit needs no A point and no contradiction" 'recorded no contradicted claim' 'no A-tier point (asked or auto-decided)' "$L"
 
@@ -621,5 +623,7 @@ has "N1-711: cancel writes nothing" 'Cancelled. Nothing was refined or written.'
 has "N1-711: two or more keys run through 00-list.md" 'skills/n1-refine/steps/00-list.md' "$PK"
 before "N1-711: question before hand-off" '## Step 5: Question' '## Step 6: Hand-off' "$PK"
 [ "$(grep -c '(Recommended)' "$PK" 2>/dev/null)" = 1 ] && echo "PASS: N1-711: exactly one Recommended option" || { echo "FAIL: N1-711: exactly one Recommended option"; FAIL=1; }
+
+line_has "N1-711: readiness write drops need-refine" '§ Readiness label' 'need-refine' skills/n1-refine/steps/03-write.md
 
 exit $FAIL
