@@ -214,7 +214,7 @@ test_orca_merged_sweep_skips_beaconing_deferred() {   # N1-478 CR-1: a fresh bea
 
 # N1-674 AC3. Bug caught: an owed pr row whose worker idled after its PR with no stop notice (VEL-3834, queue
 # list-3544d7a8: PR at 23:57, slot held until 08:52) kept its slot, because orca_merged_sweep skips live workers.
-idle_owed_run() {   # <tmp> <idle|beacon|active|nohb>: T-A pr, worker live, no worker_done; T-B pending; maxConcurrent 1
+idle_owed_run() {   # <tmp> <idle|beacon|active|nohb|ask>: T-A pr, worker live, no worker_done; T-B pending; maxConcurrent 1
     local tmp="$1"
     mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
     cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.stallMinutes = 1 | .queue.subtaskTimeoutMinutes = 600'
@@ -223,10 +223,12 @@ idle_owed_run() {   # <tmp> <idle|beacon|active|nohb>: T-A pr, worker live, no w
     mkdir -p "$tmp/n1home/memory/T-A"
     printf '%s\tpr\n' "$(( $(date +%s) - 7200 ))" > "$tmp/fake/hb.old"
     case "$2" in
-        idle|active) printf 'cp "%s" "%s/.hb-T-A"\n' "$tmp/fake/hb.old" "$tmp" >> "$tmp/fake/at.3" ;;
+        idle|active|ask) printf 'cp "%s" "%s/.hb-T-A"\n' "$tmp/fake/hb.old" "$tmp" >> "$tmp/fake/at.3" ;;
         nobeacon) printf 'cp "%s" "%s/.hb-T-A"\n' "$tmp/fake/hb.old" "$tmp" >> "$tmp/fake/at.6" ;;
         beacon) local i; for i in 3 4 5 6 7 8; do printf "printf '%%s\\tci\\n' \"\$(date +%%s)\" > '%s/.hb-T-A'\n" "$tmp" >> "$tmp/fake/at.$i"; done ;;
     esac
+    # N1-727 D4: ask: the worker asked a question after its PR (runner parked .ask-T-A); it waits idle for the answer.
+    [ "$2" != ask ] || printf 'touch "%s/.ask-T-A"\n' "$tmp" >> "$tmp/fake/at.3"
     # active: ticket memory stays fresh (worker-start wrote the overview at launch); every other case ages it.
     [ "$2" = active ] || printf "find '%s' -type f -exec touch -d '2 hours ago' {} +\n" "$tmp/n1home/memory/T-A" >> "$tmp/fake/at.3"
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
@@ -245,7 +247,7 @@ test_orca_idle_owed_releases_slot() {
     tmp=$(mktemp -d); idle_owed_run "$tmp" nobeacon
     assert_eq "idle-owed nobeacon: released after the window" "1" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
     rm -rf "$tmp"
-    for c in beacon active nohb; do
+    for c in beacon active nohb ask; do
         tmp=$(mktemp -d); idle_owed_run "$tmp" "$c"
         assert_eq "idle-owed $c: worker not released" "0" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
         assert_eq "idle-owed $c: T-B waits" "0" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"

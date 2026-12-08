@@ -1603,6 +1603,7 @@ orca_idle_settle() {
         [ -n "$T" ] && [ -n "$DISP" ] || continue
         L=$(awk -F'\t' -v d="$DISP" '$1 == d { print $3; exit }' <<< "$LIVE")
         [ "$L" = live ] || continue   # exited/done/gone workers are settled by reconcile, the merged sweep or the expiry
+        [ -f "$N1_QUEUE_DIR/.ask-$T" ] && continue   # N1-727 D4: waiting on its own ask; --answer wakes it, not a settle
         N1H=$(n1_queue_pending_rows "$QUEUE" pr | awk -F'\t' -v t="$T" '$2 == t { print $4 }' | tail -1)
         [ -n "$N1H" ] || continue
         HB=$(cut -f1 "$N1_QUEUE_DIR/.hb-$T" 2>/dev/null)
