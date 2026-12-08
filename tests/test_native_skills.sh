@@ -182,6 +182,17 @@ if grep -qF 'codex-blocked-fix.patch' "$TRI" 2>/dev/null && grep -qF 'needs out-
 else
     echo "FAIL: codex-triage lacks the blocked-fix patch path, reset/kept wording or out-of-scope dismissal"; FAIL=1
 fi
+kept_ok=1
+for f in "$TRI" "$TRW" skills/n1-start/steps/fix.md; do
+    grep -qF 'check-ignore' "$f" || kept_ok=0
+    grep -qF 'must run before re-running n1-pr' "$f" && kept_ok=0
+    grep -qF 'until `git reset --keep <PRE_FIX_SHA>`' "$f" && kept_ok=0
+done
+if [ "$kept_ok" = 1 ]; then
+    echo "PASS: kept= recovery guidance moves ignored files aside before reset --keep"
+else
+    echo "FAIL: kept= recovery guidance lacks check-ignore or keeps a bare reset --keep"; FAIL=1
+fi
 for pat in 'Scope override' 'do not run git' 'UNVERIFIED' 'authoritative'; do
     if grep -qF -- "$pat" "$TRW" 2>/dev/null; then
         echo "PASS: codex-triage validator has '$pat'"
