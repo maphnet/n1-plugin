@@ -361,6 +361,7 @@ check "finish Step 2 walks before-deploy items" "PHASE=before" "$F2"
 check "finish Step 2 queue/headless writes the runbook" "§ Runbook" "$F2"
 check "finish Step 2 aborted walk blocks the merge" "Merge blocked" "$F2"
 check "finish Step 2 defers Before release items" "### Before release. items are deferred" "$F2"
+check "finish Step 2 defers prod-only Before deploy items (N1-713)" "Before deploy. items that name prod and no dev environment" "$F2"
 check "finish Step 2 non-ssh headless STOP kept (N1-695)" "delivery:none. → § Runbook with .ID=<ID>. and an empty .SHA." "$F2"
 check "finish Step 2 ssh headless merges past before rows (N1-695)" "delivery:runbook. and the entry.s .finishWork.deployWatch.workflowName. empty → the merge deploys nothing" "$F2"
 check "finish Step 2 ssh exemption off when a CI deploy workflow is named (SEC-2)" "delivery:runbook. with .finishWork.deployWatch.workflowName. set .* → treat it as .delivery:none" "$F2"
@@ -371,7 +372,10 @@ check "finish Step 4 walks after-deploy items" "PHASE=after" "$F4A"
 check "finish Step 4 asks when no deploy was watched" "§ Unwatched Deploy" "$F4A"
 check "finish Step 4 clears deploy_pending" "deploy_pending false" "$F4A"
 check "finish Step 4 records deferred items for the Step 6 Report" "Deferred to release:. line" "$F4A"
-check "finish Step 6 Report carries the deferred-to-release line" "^Deferred to release \(n1-release walks these before the tag push\): <items> \(PR #<n>\)" skills/n1-finish/steps/06-cleanup.md
+check "finish Step 6 Report carries the deferred-to-release line" "^Deferred to release \(n1-release walks these\): <items> \(PR #<n>\)" skills/n1-finish/steps/06-cleanup.md
+if grep -qE '^Deferred to release.*before the tag push' skills/n1-finish/steps/06-cleanup.md; then
+    echo "FAIL: finish Step 6 Deferred line still says before the tag push"; FAIL=1
+else echo "PASS: finish Step 6 Deferred line drops before the tag push"; fi
 before "finish: after-deploy follows the delivery gate" "03b-ssh-deploy.md" "deployment-actions.md" "$F4"
 
 # --- n1-release
