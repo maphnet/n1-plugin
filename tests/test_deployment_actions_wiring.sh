@@ -242,13 +242,14 @@ cat > "$T/body-prod.md" <<'EOF'
 - [ ] Manual: verify product page
 - [ ] `echo next release`
 - [ ] Manual: verify release tag build
+- [ ] Manual: roll out to PRODUCTION
 - [x] Manual: prod already done
 EOF
 export GH_BODY="$T/body-prod.md"
 
 out=$(run6 defer)
 check "parse defer prod: unticked counts only rows that stay" "^unticked:8$" <(printf '%s\n' "$out")
-check "parse defer prod: counts deferred prod rows" "^deferred:4$" <(printf '%s\n' "$out")
+check "parse defer prod: counts deferred prod rows" "^deferred:5$" <(printf '%s\n' "$out")
 check "parse defer prod: lists the After deploy prod row" '^deferred #7 Manual: prod dry run on X$' <(printf '%s\n' "$out")
 check "parse defer prod: lists the Before deploy prod row" '^deferred #7 Manual: apply prod config$' <(printf '%s\n' "$out")
 [ "$(sed -n 1p "$TSV6.deferred" 2>/dev/null)" = "$(printf '7\tbefore\tbefore\tManual: apply prod config')" ] \
@@ -259,6 +260,8 @@ check "parse defer prod: lists the Before deploy prod row" '^deferred #7 Manual:
     && echo "PASS: parse defer prod: next release phrase deferred" || { echo "FAIL: parse defer prod: .deferred row 3"; FAIL=1; }
 [ "$(sed -n 4p "$TSV6.deferred" 2>/dev/null)" = "$(printf '7\tafter\tafter\tManual: verify release tag build')" ] \
     && echo "PASS: parse defer prod: release tag phrase deferred" || { echo "FAIL: parse defer prod: .deferred row 4"; FAIL=1; }
+[ "$(sed -n 5p "$TSV6.deferred" 2>/dev/null)" = "$(printf '7\tafter\tafter\tManual: roll out to PRODUCTION')" ] \
+    && echo "PASS: parse defer prod: uppercase PRODUCTION deferred" || { echo "FAIL: parse defer prod: .deferred row 5"; FAIL=1; }
 if grep -qE 'prod dry run|apply prod config|next release|release tag' "$TSV6" 2>/dev/null; then
     echo "FAIL: parse defer prod: prod-only row leaked into OUT"; FAIL=1
 else echo "PASS: parse defer prod: OUT holds no prod-only row"; fi
@@ -271,7 +274,7 @@ grep -qxF -- "$(printf '7\tbefore\tbefore\t%s' '`echo before`')" "$TSV6" 2>/dev/
     && echo "PASS: parse defer prod: no-env Before deploy row kept" || { echo "FAIL: parse defer prod: echo before not in OUT"; FAIL=1; }
 
 out=$(run6 include)
-check "parse include prod: every unticked row collected" "^unticked:12$" <(printf '%s\n' "$out")
+check "parse include prod: every unticked row collected" "^unticked:13$" <(printf '%s\n' "$out")
 check "parse include prod: nothing deferred" "^deferred:0$" <(printf '%s\n' "$out")
 [ "$(sed -n 2p "$TSV6" 2>/dev/null)" = "$(printf '7\tbefore\tbefore\tManual: apply prod config')" ] \
     && echo "PASS: parse include prod: Before deploy prod row stays before" || { echo "FAIL: parse include prod: row 2"; FAIL=1; }
@@ -355,6 +358,7 @@ out=$(cd "$R" && timeout 10 bash -c "$DETECT" 2>/dev/null); rc=$?
 check "7b: ticket items keep their wording" "keep each item's wording" "$TWC"
 check "7b: one environment per row (N1-713)" 'One environment per row:.*a dev row and a prod row' "$TWC"
 check "7b: prod row needed before the prod deploy goes under Before release" 'prod row needed before the prod deploy goes under .### Before release.' "$TWC"
+check "7b Format sentence: prod-only Before/After deploy rows walked by n1-release (N1-713)" 'prod-only Before deploy and After deploy rows are walked by n1-release too' "$TWC"
 check "reconcile points at the 7b one-environment rule" 'one environment per row, per step 7b' references/tech-writer-reconcile.md
 
 # --- n1-finish
