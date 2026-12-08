@@ -27,9 +27,9 @@ test_orca_stop_worker() {
     rm -rf "$tmp"
     # N1-268 SEC-1. Bugs caught: a stale or child-forged overview.md pr_url (no queue_run_id of this run) recorded as
     # merged and the live worker's identity dropped without closing it; a merged PR whose worker is not yet settled.
-    stop_merged_fixture() {   # <tmp> <stamp 0|1> <worker row state>
+    stop_merged_fixture() {   # <tmp> <stamp 0|1> <worker row state> [Plan repo nwo, default o/r]
         orca_live_fixture "$1" https://github.com/o/r/pull/1
-        printf '#!/bin/sh\ncase "$*" in *"pr view"*) echo MERGED ;; esac\n' > "$1/bin/gh"; chmod +x "$1/bin/gh"
+        printf '#!/bin/sh\ncase "$*" in *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${4:-o/r}" > "$1/bin/gh"; chmod +x "$1/bin/gh"
         n1_write_frontmatter "$1/queue.md" run_id RID
         [ "$2" = 1 ] && n1_write_frontmatter "$1/n1home/memory/T-A/overview.md" queue_run_id RID
         wl_set "$1" "$(wl_row T-A "$3" | jq -c '.resource.terminalHandle = "term-A"')"
@@ -40,6 +40,13 @@ test_orca_stop_worker() {
     assert_eq "stop-lib: settled merged worker not closed" "0" "$(grep -c '^terminal close' "$tmp/fake/orca-calls" || true)"
     assert_eq "stop-lib: merged row pr / Runs merged" "pr merged" "$(plan_cell "$tmp/queue.md" 1 8) $(_n1_queue_run_outcome "$tmp/queue.md" T-A)"
     assert_eq "stop-lib: merged identity removed" "no" "$([ -e "$sent" ] && echo yes || echo no)"
+    rm -rf "$tmp"
+    # N1-625. Bug caught: a merged PR in another repo (child-written pr_url) recorded merged for this Plan row.
+    tmp=$(mktemp -d); stop_merged_fixture "$tmp" 1 succeeded x/y
+    assert_eq "stop-lib: cross-repo merged PR -> stopped" "stopped: T-A" \
+        "$(orca_lib "$tmp" n1_orca_stop_worker "$tmp/queue.md" 1 T-A "$tmp/n1home" task-T-A d-T-A run-1)"
+    assert_eq "stop-lib: cross-repo -> Plan + Runs stopped" "stopped stopped" "$(plan_cell "$tmp/queue.md" 1 8) $(_n1_queue_run_outcome "$tmp/queue.md" T-A)"
+    assert_eq "stop-lib: cross-repo -> no merged event" "stopped" "$(jq -r 'select(.event=="ticket_finished") | .outcome' "$tmp/events.jsonl" | paste -sd,)"
     rm -rf "$tmp"
     tmp=$(mktemp -d); stop_merged_fixture "$tmp" 0 running; sent="$tmp/n1home/queue/sentinels/T-A.env"
     assert_eq "stop-lib: unattributed pr_url is not a merge" "stopped: T-A" \
