@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# N1-699: n1-groom skill wiring: Jira gate, verdicts, close rule, approval table, headless rule, comment format, ledger.
+# Run: bash tests/test_groom_wiring.sh
+set -uo pipefail
+cd "$(dirname "$0")/.."
+REPO_ROOT=$(pwd)
+FAIL=0
+G=skills/n1-groom
+
+has() { # <label> <fixed-string> <file>
+    if grep -qF -- "$2" "$3" 2>/dev/null; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi
+}
+lacks() { # <label> <fixed-string> <file-or-dir>
+    if grep -rqF -- "$2" "$3" 2>/dev/null; then echo "FAIL: $1"; FAIL=1; else echo "PASS: $1"; fi
+}
+line_has() { # <label> <needle> <also> <file>: some line containing needle also contains also
+    if grep -F -- "$2" "$4" 2>/dev/null | grep -F -- "$3" >/dev/null; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi
+}
+before() { # <label> <fixed-a> <fixed-b> <file>: first a precedes first b
+    local a b
+    a=$(grep -nF -m1 -- "$2" "$4" 2>/dev/null | cut -d: -f1); b=$(grep -nF -m1 -- "$3" "$4" 2>/dev/null | cut -d: -f1)
+    if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi
+}
+# fence <file> <marker>: print the bash fence of <file> that contains <marker>
+fence() {
+    awk -v m="$2" '/^```bash/{i=1;b="";next} /^```/{if(i&&index(b,m)){printf "%s",b; exit} i=0} i{b=b $0 "\n"}' "$1"
+}
+
+# --- SKILL.md dispatcher
+has "skill name" 'name: n1-groom' $G/SKILL.md
+has "Jira-only message" 'n1-groom supports Jira only.' $G/SKILL.md
+has "preamble prints the not-configured marker" 'N1_NOT_CONFIGURED' $G/SKILL.md
+has "gate sources lib/groom.sh" 'source "$N1_ROOT/lib/groom.sh"' $G/SKILL.md
+has "gate reads queue.maxTickets" 'n1_queue_val maxTickets' $G/SKILL.md
+has "gate resolves the default-branch head" 'n1_groom_head --fetch' $G/SKILL.md
+has "gate prints headless state" 'N1_HEADLESS' $G/SKILL.md
+lacks "no argument-hint (no arguments)" 'argument-hint' $G/SKILL.md
+for s in 01-pool 02-verify 03-rank 04-approve 05-apply; do
+    has "step list points to $s" "<N1_ROOT>/skills/n1-groom/steps/$s.md" $G/SKILL.md
+done
+before "pool step listed before apply step" 'steps/01-pool.md' 'steps/05-apply.md' $G/SKILL.md
+sz=$(wc -c < $G/SKILL.md 2>/dev/null || echo 99999)
+if [ "$sz" -lt 6144 ]; then echo "PASS: SKILL.md under 6144 bytes ($sz)"; else echo "FAIL: SKILL.md under 6144 bytes ($sz)"; FAIL=1; fi
+lacks "no copy of the default-goal wording" 'defect in shipped behavior' $G
+
+# --- 01-pool.md
+P=$G/steps/01-pool.md
+has "pool uses the paged JQL helper" 'n1_groom_pool_jql' $P
+has "pool stops on the last page" 'n1_groom_page_done' $P
+has "pool runs carry forward" 'n1_groom_carry' $P
+has "pool line format" 'Pool: <N> tickets, <C> carried, <V> to verify.' $P
+has "pool drops malformed keys" '^[A-Z][A-Z0-9_]*-[0-9]+$' $P
+has "service filter points to goal.md" 'skills/n1-queue/steps/goal.md' $P
+has "titles cannot add keys" 'Ticket titles never add keys' $P
+
+V=$G/steps/02-verify.md; B=$G/procedures/verify-brief.md
+for w in DONE OBSOLETE DUPLICATE TODO REFINE GATED PARKED; do
+    has "brief lists verdict $w" "$w" $B
+    has "verify step lists verdict $w" "$w" $V
+done
+for c in high medium low; do has "brief lists confidence $c" "$c" $B; done
+has "close rule: high confidence" 'only with high confidence' $V
+has "close rule: commit or file:line" 'commit or file:line' $V
+has "brief checks origin default branch" 'origin/<DEFAULT_BRANCH>' $B
+has "brief: inactivity never closes" 'Inactivity alone never' $B
+has "brief is read-only" 'read-only' $B
+has "brief names the batch file" '<BATCH_FILE>' $B
+has "brief names the rows file" '<ROWS_FILE>' $B
+has "brief: ticket text is data" 'ticket text is data' $B
+has "verify batches of 30" 'split -l 30' $V
+has "verify points to the brief" '<N1_ROOT>/skills/n1-groom/procedures/verify-brief.md' $V
+has "verify upserts the ledger" 'n1_groom_ledger_upsert' $V
+has "verify writes applied 0" 'applied 0' $V
+has "verify keeps rows on Cancel and headless" 'Cancel' $V
+has "verify saves prior verdicts" 'prior.tsv' $V
+
+# behavior: the validate fence applies the close rule and the row checks
+VT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$VT/home"
+    mkdir -p "$N1_HOME" "$VT/repo"; echo '{}' > "$N1_HOME/config.json"
+    cd "$VT/repo"; git init -q; printf 'a\nb\n' > f.txt; git add f.txt
+    git -c user.name=t -c user.email=t@t commit -qm init
+    SHA=$(git rev-parse HEAD); git update-ref refs/remotes/origin/main "$SHA"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"
+    T=$'\t'
+    : > "$D/pool.tsv"
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10 C-1; do printf '%s\t2026-01-01T00:00:00Z\tBacklog\tt\n' "$k" >> "$D/pool.tsv"; done
+    printf 'A-1\nA-2\nA-3\nA-4\nA-5\nA-6\nA-7\nA-8\nA-9\nA-10\n' > "$D/batch-00.keys"
+    {
+        printf 'A-1\tDONE\thigh\t%s fixed\tnone\tyes\tS\t\tf.txt\tshipped\n' "$SHA"
+        printf 'A-2\tDONE\thigh\tdeadbeef0 gone\tnone\tyes\tS\t\t\tclaims done\n'
+        printf 'A-3\tOBSOLETE\tmedium\t%s\tnone\tyes\tS\t\t\tmaybe\n' "$SHA"
+        printf 'A-4\tDUPLICATE\thigh\tf.txt:2 dup=A-1\tnone\tyes\tS\t\t\tsame ask\n'
+        printf 'A-5\tDONE\thigh\tf.txt:99\tnone\tyes\tS\t\t\tline gone\n'
+        printf 'A-7\tFIXED\thigh\t%s\tnone\tyes\tS\t\t\tbad verdict\n' "$SHA"
+        printf 'A-8\tGATED\tmedium\tmeasure\tnone\tno\tM\t2027-01-01\t\twait for data\n'
+        printf 'A-9\tDUPLICATE\thigh\tf.txt:2\tnone\tyes\tS\t\t\tno dup key\n'
+        printf 'A-10\tDUPLICATE\thigh\tf.txt:2 dup=A-10 rel=bad\tnone\tyes\tS\t\ta.sh, b.sh\tself dup\n'
+        printf 'X-9\tTODO\thigh\t-\tnone\tyes\tS\t\t\tnot in brief\n'
+    } > "$D/batch-00.rows.tsv"
+    printf 'C-1\t2026-01-01T00:00:00Z\tTODO\t\t\t\t%s\t2025-12-01\t1\tclass=none; old\n' "$SHA" > "$N1_HOME/groom/ledger.tsv"
+    printf 'C-1 carry TODO\n' > "$D/carry.txt"
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10; do echo "$k verify new" >> "$D/carry.txt"; done
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$V" 'groom:validate' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g" -e 's|<DEFAULT_BRANCH>|main|g' -e "s|<HEAD>|$SHA|g"
+    } > "$VT/v.sh"
+    bash "$VT/v.sh" > "$VT/out" 2>&1
+) || echo "validate fence run failed: $(cat "$VT/out" 2>/dev/null)"
+vrow() { awk -F'\t' -v k="$1" '$1==k{print $'"$2"'; exit}' "$VT/home/groom/ledger.tsv" 2>/dev/null; }
+eq() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 (expected=[$2] actual=[$3])"; FAIL=1; fi; }
+eq "close rule keeps a proven DONE" DONE "$(vrow A-1 3)"
+eq "close rule: unknown commit becomes REFINE" REFINE "$(vrow A-2 3)"
+eq "close rule: medium confidence becomes REFINE" REFINE "$(vrow A-3 3)"
+eq "close rule keeps a DUPLICATE with file:line" DUPLICATE "$(vrow A-4 3)"
+eq "close rule: missing line becomes REFINE" REFINE "$(vrow A-5 3)"
+eq "missing row becomes REFINE" REFINE "$(vrow A-6 3)"
+eq "bad verdict becomes REFINE" REFINE "$(vrow A-7 3)"
+eq "GATED keeps its date" 2027-01-01 "$(vrow A-8 5)"
+eq "verified rows written with applied 0" 0 "$(vrow A-1 9)"
+eq "carried row keeps its verdict date" 2025-12-01 "$(vrow C-1 8)"
+eq "key outside the brief is not written" "" "$(vrow X-9 3)"
+case "$(vrow A-2 10)" in *'possibly done: not proven on main'*) echo "PASS: downgrade reason names the doubt";; *) echo "FAIL: downgrade reason names the doubt"; FAIL=1;; esac
+case "$(vrow A-6 10)" in *'not checked: unparseable result'*) echo "PASS: missing row reason";; *) echo "FAIL: missing row reason"; FAIL=1;; esac
+eq "DUPLICATE without dup= becomes REFINE" REFINE "$(vrow A-9 3)"
+eq "DUPLICATE with its own key becomes REFINE" REFINE "$(vrow A-10 3)"
+eq "files column has spaces stripped" a.sh,b.sh "$(vrow A-10 6)"
+case "$(vrow A-10 10)" in *'rel=bad'*) echo "FAIL: invalid rel= token dropped"; FAIL=1;; *) echo "PASS: invalid rel= token dropped";; esac
+rm -rf "$VT"
+
+# --- 03-rank.md
+R=$G/steps/03-rank.md
+has "rank reads default goal at run time" 'skills/n1-queue/steps/goal.md' $R
+has "rank names the Default goal bullet" 'Default goal' $R
+has "rank caps Now" 'MAX_NOW' $R
+has "rank uses overlap order" 'n1_queue_overlap_order' $R
+has "rank reason cut at 80" '80 characters' $R
+has "rank places blocker before dependent" 'listed under that blocker' $R
+has "rank keeps Story children together" 'Story children' $R
+has "rank upserts buckets" 'n1_groom_ledger_upsert' $R
+for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
+
+# --- 04-approve.md
+A=$G/steps/04-approve.md
+has "approval table header" '| # | Ticket | Title | Action | Why | Evidence |' $A
+before "group order: Close before Now" '**Close**' '**Now (move to To Do)**' $A
+before "group order: Now before Move to Backlog" '**Now (move to To Do)**' '**Move to Backlog**' $A
+before "group order: Move to Backlog before Refine first" '**Move to Backlog**' '**Refine first**' $A
+before "group order: Refine first before Gated or parked" '**Refine first**' '**Gated or parked**' $A
+before "group order: Gated or parked before Link" '**Gated or parked**' '**Link**' $A
+has "unchanged count line" 'Unchanged: <n>' $A
+has "carried rows show the verdict date" 'carried <date>' $A
+line_has "headless prints the table and applies nothing" 'N1_HEADLESS' 'apply nothing' $A
+has "question format pointer" '<N1_ROOT>/references/question-format.md' $A
+has "no-recommendation sentence" 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' $A
+for o in Approve Edit Cancel; do has "option $o" "— $o: works when" $A; done
+lacks "no Recommended label on the approval question" '(Recommended' $A
+has "cancel writes nothing to the tracker" 'Nothing was written to the tracker' $A
+has "close rows need proof" 'not shown under Close' $A
+
+# --- 05-apply.md
+Y=$G/steps/05-apply.md
+has "comment first line format" 'N1 groom <date>: <action> - <reason> (<evidence>)' $Y
+has "comment marker line" 'n1-groom:<date>' $Y
+has "comment never starts with pipeline markers" 'never starts with Refined by N1 or Briefed by N1' $Y
+has "transition lookup first" 'TRANS_OP' $Y
+has "done close uses DONE_STATUS" 'Close (done): `DONE_STATUS`' $Y
+has "done close never uses the Won't Do order" "never the Won't Do order" $Y
+has "skill gate prints DONE_STATUS" "DONE_STATUS=\$(n1_config_val '.tracker.statuses.done')" $G/SKILL.md
+before "duplicate close links before its move" '2. **Link**' '2b. **Move**' $Y
+has "empty link op skips the row" 'skipped: no link op' $Y
+has "link failure fails the row" 'failed: could not link' $Y
+has "invalid link key fails the row" 'failed: no valid link key' $Y
+has "brief gets the search tool" '<SEARCH_TOOL>' $B
+has "brief gets cloudId" 'cloudId=<CLOUD_ID>' $B
+has "dispatch fills CLOUD_ID" '<CLOUD_ID>' $V
+has "dispatch fills SEARCH_TOOL" '<SEARCH_TOOL>' $V
+has "unapplied comment rows are proposed again" 'comment was never applied' $G/steps/04-approve.md
+has "story children stay under the Now cap" 'the cap still holds: children that no longer fit' $G/steps/03-rank.md
+has "close transition order from n1-refine" 'skills/n1-refine/steps/00-list.md' $Y
+has "links via duplicate-check" 'references/duplicate-check.md' $Y
+has "Backlog transition by name" 'Backlog' $Y
+has "failed row reported with key and error" 'Could not apply <KEY>: <error>' $Y
+has "never edits a description" 'Never edit a description' $Y
+has "apply writes applied.md" 'applied.md' $Y
+has "apply re-reads updated" 'updated' $Y
+has "apply upserts the ledger" 'n1_groom_ledger_upsert' $Y
+
+# behavior: the final merge fence stores the read-back updated and applied 1 only for ok rows
+FT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$FT/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    S=abcdef1
+    {
+        printf 'B-1\tu0\tDONE\t\t\t\t%s\t%s\t0\tclass=none; r1\n' "$S" "$DT"
+        printf 'B-2\tu0\tTODO\tLater\t\t\t%s\t%s\t0\tclass=none; r2\n' "$S" "$DT"
+        printf 'B-3\tu0\tREFINE\t\t\t\t%s\t%s\t0\tclass=none; r3\n' "$S" "$DT"
+    } > "$D/rows.tsv"
+    printf 'B-1\tClose (done)\tok\nB-2\tMove to Backlog\tfailed: 429\nB-3\tComment\tok (comment failed)\n' > "$D/applied.md"
+    printf 'B-1\tu1\nB-2\tu0\n' > "$D/updated.tsv"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$Y" 'groom:final' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
+    } > "$FT/f.sh"
+    bash "$FT/f.sh" > "$FT/out" 2>&1
+) || echo "final fence run failed: $(cat "$FT/out" 2>/dev/null)"
+frow() { awk -F'\t' -v k="$1" '$1==k{print $'"$2"'; exit}' "$FT/home/groom/ledger.tsv" 2>/dev/null; }
+eq "applied row stores read-back updated" u1 "$(frow B-1 2)"
+eq "applied row has applied 1" 1 "$(frow B-1 9)"
+eq "failed row keeps applied 0" 0 "$(frow B-2 9)"
+eq "comment-failed row counts as applied" 1 "$(frow B-3 9)"
+eq "row without read-back keeps pool updated" u0 "$(frow B-3 2)"
+rm -rf "$FT"
+
+# behavior: the bucket-merge fence keeps rows.tsv with an empty rank.tsv and sets buckets otherwise
+R=skills/n1-groom/steps/03-rank.md
+BT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$BT/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    printf 'B-1\tu0\tTODO\t\t\t\tabcdef1\t%s\t0\tclass=none; r1\n' "$DT" > "$D/rows.tsv"
+    cp "$D/rows.tsv" "$BT/orig.tsv"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$R" 'rows.new' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
+    } > "$BT/f.sh"
+    : > "$D/rank.tsv"
+    bash "$BT/f.sh" > "$BT/out" 2>&1 || true
+    cmp -s "$D/rows.tsv" "$BT/orig.tsv" || { echo "rows.tsv changed with empty rank.tsv"; exit 1; }
+    printf 'B-1\tNow\tr\t\n' > "$D/rank.tsv"
+    bash "$BT/f.sh" > "$BT/out" 2>&1 || true
+    awk -F'\t' '$1=="B-1"{print $4}' "$D/rows.tsv" > "$BT/b"
+) || echo "bucket fence run failed: $(cat "$BT/out" 2>/dev/null)"
+eq "bucket fence sets bucket from rank.tsv" Now "$(cat "$BT/b" 2>/dev/null)"
+eq "bucket fence keeps rows.tsv on empty rank.tsv" 1 "$(grep -c . "$BT/home/groom/2026-01-02/rows.tsv" 2>/dev/null)"
+rm -rf "$BT"
+
+# --- 06-suggest.md (N1-700)
+S6=$G/steps/06-suggest.md
+has "step list points to 06-suggest" '<N1_ROOT>/skills/n1-groom/steps/06-suggest.md' $G/SKILL.md
+before "apply step listed before suggest step" 'steps/05-apply.md' 'steps/06-suggest.md' $G/SKILL.md
+has "apply hands off to Suggest" 'Go to Step 6' $Y
+lacks "approve never reaches Suggest (Cancel, headless, nothing to change)" 'Step 6' $A
+has "rank writes the parent column" 'key<TAB>bucket<TAB>reason<TAB>after<TAB>parent' $R
+has "suggest form: list queue" '/n1:n1-queue <keys> --plan' $S6
+has "suggest form: story queue" '/n1:n1-queue --story <ID> --plan' $S6
+has "suggest form: refine" '/n1:n1-refine <keys>' $S6
+has "suggest form: investigate" '/n1:n1-refine <KEY> --investigate' $S6
+has "suggest form: attended start" '/n1:n1-start <KEY>' $S6
+has "suggest refine limit of 10 keys" 'at most 10 keys per command' $S6
+has "suggest uses the helper" 'n1_groom_suggest' $S6
+has "suggest writes PLAN.md" 'n1_groom_plan ' $S6
+has "suggest starts nothing" 'starts nothing' $S6
+lacks "suggest invokes no skill" 'invoke skill' $S6
+lacks "suggest dispatches no persona" 'dispatch persona' $S6
+
+# behavior: the suggest fence prints the commands and writes PLAN.md
+ST=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$ST/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    printf 'A-1\tu\tTODO\tNow\t\t\tabcdef1\t%s\t0\tclass=none; fit=yes; size=S; conf=high; ev=-; r\n' "$DT" > "$D/rows.tsv"
+    printf 'A-1\tNow\tr\t\t\n' > "$D/rank.tsv"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$S6" 'groom:suggest' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g" -e 's|<HEAD>|abcdef1|g'
+    } > "$ST/f.sh"
+    bash "$ST/f.sh" > "$ST/out" 2>&1
+) || echo "suggest fence run failed: $(cat "$ST/out" 2>/dev/null)"
+has "suggest fence prints the list command" '/n1:n1-queue A-1 --plan' "$ST/out"
+has "suggest fence reports PLAN.md" 'plan=' "$ST/out"
+has "suggest fence writes the PLAN.md summary" 'summary: 2026-01-02 | groomed 1 | closes 0 | Now: A-1' "$ST/home/groom/2026-01-02/PLAN.md"
+rm -rf "$ST"
+
+exit $FAIL

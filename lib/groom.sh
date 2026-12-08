@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# N1-698/N1-700: deterministic helpers for the n1-groom skill (pool, ledger, carry forward, Suggest commands, PLAN.md).
+# No tracker calls: the skill runs the queries and feeds rows back.
+# Requires lib/config.sh (n1_config_val, n1_tag_label, _n1_nopr_base). Sourced explicitly by the skill after the preamble.
+# Ledger: ${N1_HOME}/groom/ledger.tsv, columns: key updated verdict bucket gated_until files sha date applied reason.
+
+N1_GROOM_PAGE_SIZE=50
+_N1_GROOM_COLS="key updated verdict bucket gated_until files sha date applied reason"
+_N1_GROOM_KEY_RE='^[A-Z][A-Z0-9_]*-[0-9]+$'
+
+n1_groom_page_size() { printf '%s\n' "$N1_GROOM_PAGE_SIZE"; }
+
+# n1_groom_page_done <count> — rc 0 when the page was the last one (fewer rows than the page size).
+n1_groom_page_done() { [ "${1:-0}" -lt "$N1_GROOM_PAGE_SIZE" ] 2>/dev/null; }
+
+# n1_groom_pool_jql <project_key> [last_key] — line 1: main query; line 2 (service only): label-only query.
+# rc 2 and no output on an invalid project or last key.
+n1_groom_pool_jql() {
+    local proj="${1:-}" last="${2:-}" todo status label name sj tail_ clause
+    [[ "$proj" =~ ^[A-Z][A-Z0-9_]*$ ]] || return 2
+    [ -z "$last" ] || [[ "$last" =~ $_N1_GROOM_KEY_RE ]] || return 2
+    todo=$(n1_config_val '.tracker.statuses.todo' | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')
+    if [ -n "$todo" ]; then status="(statusCategory = \"To Do\" OR status = \"$todo\")"
+    else status='statusCategory = "To Do"'; fi
+    tail_=""
+    [ -z "$last" ] || tail_=" AND key > \"$last\""
+    tail_="$tail_ ORDER BY key ASC"
+    label=$(n1_tag_label)
+    if [ -z "$label" ]; then
+        printf 'project = %s AND %s%s\n' "$proj" "$status" "$tail_"
+        return 0
+    fi
+    name=$(n1_config_val '.ticketTagging.service' | tr -d '\000-\037')
+    sj=$(printf '%s' "$name" | sed 's/[\\"]/\\&/g' | sed 's/[\\"]/\\&/g')
+    clause="(labels = \"$label\" OR summary ~ \"\\\"$sj\\\"\")"
+    printf 'project = %s AND %s AND %s%s\n' "$proj" "$status" "$clause" "$tail_"
+    printf 'project = %s AND %s AND labels = "%s"%s\n' "$proj" "$status" "$label" "$tail_"
+}
+
+n1_groom_ledger_path() { printf '%s/groom/ledger.tsv\n' "${N1_HOME:-$(n1_home)}"; }
+
+# n1_groom_ledger_upsert <rows_file> — rows: tab-separated, 10 columns, reason last. A line that does not start a row
+# (key-shaped first field, >= 9 columns) continues the previous row's reason. Tabs/newlines/CR in the reason become spaces;
+# control bytes in columns 1-9 become spaces. rc 2 and nothing written on a bad applied value, a sha that is not 7-64
+# lowercase hex, a gated_until that is not YYYY-MM-DD, a key-shaped short row (2-8 columns), no valid row, or an
+# unreadable rows file.
+n1_groom_ledger_upsert() {
+    local rows="${1:-}" ledger dir tmp norm today
+    [ -f "$rows" ] || return 2
+    ledger=$(n1_groom_ledger_path); dir=$(dirname "$ledger")
+    mkdir -p "$dir" || return 2
+    today=$(date -u +%F)
+    norm=$(mktemp "$dir/.norm.XXXXXX") || return 2
+    tmp=$(mktemp "$dir/.ledger.XXXXXX") || { rm -f "$norm"; return 2; }
+    if ! awk -F'\t' -v OFS='\t' -v today="$today" '
+        function flush(   i, r) {
+            if (!have) return
+            gsub(/[ ]+$/, "", reason)
+            print k[1], k[2], k[3], k[4], k[5], k[6], k[7], (k[8] == "" ? today : k[8]), k[9], reason
+            n++; have = 0
+        }
+        { gsub(/\r/, " ") }
+        $1 ~ /^[A-Z][A-Z0-9_]*-[0-9]+$/ && NF >= 2 && NF < 9 { bad = 1; exit }
+        $1 ~ /^[A-Z][A-Z0-9_]*-[0-9]+$/ && NF >= 9 {
+            for (i = 1; i <= 9; i++) gsub(/[\001-\037]/, " ", $i)
+            if ($9 != "0" && $9 != "1") { bad = 1; exit }
+            if ($7 != "" && $7 !~ /^[0-9a-f]+$/ || length($7) > 64 || ($7 != "" && length($7) < 7)) { bad = 1; exit }
+            if ($5 != "" && $5 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { bad = 1; exit }
+            flush(); have = 1
+            for (i = 1; i <= 9; i++) k[i] = $i
+            reason = ""
+            for (i = 10; i <= NF; i++) reason = reason (i > 10 ? " " : "") $i
+            next
+        }
+        have { gsub(/\t/, " "); reason = reason " " $0 }
+        END { if (!bad) flush(); if (bad || n == 0) exit 2 }
+    ' "$rows" > "$norm"; then
+        rm -f "$norm" "$tmp"; return 2
+    fi
+    if ! awk -F'\t' -v OFS='\t' '
+        NR == FNR { if (!($1 in new)) order[++m] = $1; new[$1] = $0; next }
+        { if ($1 in new) { print new[$1]; done[$1] = 1 } else print }
+        END { for (i = 1; i <= m; i++) if (!(order[i] in done)) print new[order[i]] }
+    ' "$norm" "$( [ -f "$ledger" ] && printf '%s' "$ledger" || printf /dev/null )" > "$tmp"; then
+        rm -f "$norm" "$tmp"; return 2
+    fi
+    rm -f "$norm"
+    mv "$tmp" "$ledger"
+}
+
+# n1_groom_ledger_read <key> [column] — full row or one field by column name; rc 1 when absent.
+n1_groom_ledger_read() {
+    local key="${1:-}" col="${2:-}" ledger idx=0 c i=0
+    ledger=$(n1_groom_ledger_path)
+    [ -f "$ledger" ] || return 1
+    if [ -n "$col" ]; then
+        for c in $_N1_GROOM_COLS; do i=$((i+1)); [ "$c" = "$col" ] && idx=$i; done
+        [ "$idx" -gt 0 ] || return 2
+    fi
+    awk -F'\t' -v k="$key" -v idx="$idx" '
+        $1 == k { print (idx ? $idx : $0); found = 1; exit }
+        END { exit found ? 0 : 1 }
+    ' "$ledger"
+}
+
+# n1_groom_head [--fetch] — default-branch SHA (empty when unresolvable).
+n1_groom_head() {
+    local out
+    out=$(_n1_nopr_base "$@")
+    printf '%s\n' "${out#*$'\t'}"
+}
+
+# n1_groom_carry <pool_file> <head_sha> — pool_file: key<TAB>updated. Prints "<key> carry <verdict>" or
+# "<key> verify <cause>" (new, ticket-updated, files-changed, gated-due); verify-new lines first. Always rc 0.
+n1_groom_carry() {
+    local pool="${1:-}" head="${2:-}" ledger today key upd cause f
+    local -A L_UPD L_VER L_GATE L_FILES L_SHA DIFF DIFFOK
+    local -a first=() rest=() files
+    local SEP=$'\x1f'
+    ledger=$(n1_groom_ledger_path); today=$(date -u +%F)
+    if [ -f "$ledger" ]; then
+        while IFS="$SEP" read -r key u v _b g fl s _d _a _r; do
+            L_UPD[$key]=$u; L_VER[$key]=$v; L_GATE[$key]=$g; L_FILES[$key]=$fl; L_SHA[$key]=$s
+        done < <(awk -F'\t' -v OFS="$SEP" '{ for (i = NF + 1; i <= 10; i++) $i = ""; $1 = $1; print }' "$ledger")
+    fi
+    [ -f "$pool" ] || return 0
+    while IFS=$'\t' read -r key upd _; do
+        [[ "$key" =~ $_N1_GROOM_KEY_RE ]] || continue
+        if [ -z "${L_UPD[$key]+x}" ]; then first+=("$key verify new"); continue; fi
+        cause=""
+        if [ "${L_UPD[$key]}" != "$upd" ]; then cause=ticket-updated
+        elif [ -n "${L_FILES[$key]}" ] && [ "${L_SHA[$key]}" != "$head" ]; then
+            if ! [[ "${L_SHA[$key]}" =~ ^[0-9a-f]{7,64}$ && "$head" =~ ^[0-9a-f]{7,64}$ ]]; then cause=files-changed
+            else
+                if [ -z "${DIFFOK[${L_SHA[$key]}]+x}" ]; then
+                    if DIFF[${L_SHA[$key]}]=$(git -c core.quotePath=false diff --no-renames --name-only --end-of-options "${L_SHA[$key]}" "$head" -- 2>/dev/null); then
+                        DIFFOK[${L_SHA[$key]}]=1
+                    else DIFFOK[${L_SHA[$key]}]=0; fi
+                fi
+                if [ "${DIFFOK[${L_SHA[$key]}]}" = 0 ]; then cause=files-changed
+                else
+                    IFS=, read -ra files <<< "${L_FILES[$key]}"
+                    for f in "${files[@]}"; do
+                        if [ -n "$f" ] && printf '%s\n' "${DIFF[${L_SHA[$key]}]}" | grep -Fxq -- "$f"; then cause=files-changed; break; fi
+                    done
+                fi
+            fi
+        fi
+        if [ -z "$cause" ] && [ -n "${L_GATE[$key]}" ] && { ! [[ "${L_GATE[$key]}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! [[ "${L_GATE[$key]}" > "$today" ]]; }; then cause=gated-due; fi
+        if [ -n "$cause" ]; then rest+=("$key verify $cause"); else rest+=("$key carry ${L_VER[$key]}"); fi
+    done < "$pool"
+    [ "${#first[@]}" -eq 0 ] || printf '%s\n' "${first[@]}"
+    [ "${#rest[@]}" -eq 0 ] || printf '%s\n' "${rest[@]}"
+    return 0
+}
+
+# n1_groom_suggest <rank.tsv> <rows.tsv> <applied.md> — prints the Suggest step's follow-up commands and launches
+# nothing. Ready = rank bucket Now or Next, class none, fit yes (from the rows.tsv reason prefix), and an applied.md
+# result starting "ok" or no applied.md row. Groups, in this order (an empty group prints nothing):
+#   /n1:n1-queue <keys> --plan          ready Now tickets in rank order whose parent gets no --story command
+#   /n1:n1-queue --story <ID> --plan    per parent with >= 2 ready Now/Next children and no attended Now/Next child
+#   /n1:n1-refine <keys>                REFINE rows in rows.tsv order, at most 10 keys per command
+#   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; prefix) starts with "premise:"
+#   Run attended: /n1:n1-start <KEY>    Now tickets with class other than none or fit=no; reason on the next line
+#   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped)
+# Missing files read as empty; rows whose first field is not a ticket key are skipped. Always rc 0.
+n1_groom_suggest() {
+    local rank="${1:-}" rows="${2:-}" applied="${3:-}"
+    [ -f "$rank" ] || rank=/dev/null
+    [ -f "$rows" ] || rows=/dev/null
+    [ -f "$applied" ] || applied=/dev/null
+    awk -F'\t' -v KRE="$_N1_GROOM_KEY_RE" '
+        { sub(/\r$/, "") }
+        $1 !~ KRE { next }
+        phase == 1 {
+            r = $10; c = "none"; f = "yes"
+            if (match(r, /class=[a-z-]+/)) c = substr(r, RSTART + 6, RLENGTH - 6)
+            if (match(r, /fit=[a-z]+/)) f = substr(r, RSTART + 4, RLENGTH - 4)
+            cls[$1] = c; fit[$1] = f
+            if ($3 == "REFINE" && !($1 in isref)) {
+                isref[$1] = 1
+                while (match(r, /^[a-z_]+=[^;]*; ?/)) r = substr(r, RLENGTH + 1)
+                if (tolower(r) ~ /^premise:/) inv[++ni] = $1; else ref[++nr] = $1
+            }
+            next
+        }
+        phase == 2 { res[$1] = $3; next }
+        phase == 3 {
+            if (($2 != "Now" && $2 != "Next") || ($1 in seen)) next
+            seen[$1] = 1; k = $1; p = ($5 ~ KRE) ? $5 : ""
+            if ((k in res) && res[k] !~ /^ok/) { un = un " " k; if (p != "") bad[p] = 1; next }
+            c = (k in cls) ? cls[k] : "none"; f = (k in fit) ? fit[k] : "yes"
+            if (c != "none" || f == "no") {
+                if (p != "") bad[p] = 1
+                if ($2 == "Now") { ak[++na] = k; ar[na] = (c != "none") ? "class=" c : "not fit for unattended run" }
+                next
+            }
+            if (p != "") { if (!(p in cnt)) po[++np] = p; cnt[p]++ }
+            if ($2 == "Now") { nk[++nn] = k; npar[nn] = p }
+        }
+        END {
+            for (i = 1; i <= np; i++) if (cnt[po[i]] >= 2 && !(po[i] in bad)) story[po[i]] = 1
+            l = ""; for (i = 1; i <= nn; i++) if (!(npar[i] in story)) l = l " " nk[i]
+            if (l != "") print "/n1:n1-queue" l " --plan"
+            for (i = 1; i <= np; i++) if (po[i] in story) {
+                print "/n1:n1-queue --story " po[i] " --plan"; print "  (runs every open Sub-task of " po[i] ")"
+            }
+            for (i = 1; i <= nr; i += 10) {
+                l = ""; for (j = i; j < i + 10 && j <= nr; j++) l = l " " ref[j]; print "/n1:n1-refine" l
+            }
+            for (i = 1; i <= ni; i++) print "/n1:n1-refine " inv[i] " --investigate"
+            if (na) { print "Run attended:"; for (i = 1; i <= na; i++) { print "/n1:n1-start " ak[i]; print "  (" ar[i] ")" } }
+            if (un != "") print "Not applied (fix and re-run n1-groom):" un
+        }
+    ' phase=1 "$rows" phase=2 "$applied" phase=3 "$rank"
+    return 0
+}
+
+# n1_groom_plan <run_dir> <head_sha> — writes <run_dir>/PLAN.md from rows.tsv, rank.tsv, table.md, applied.md and
+# suggest.txt (missing files read as empty). Line 1 is the summary the session-start hook prints:
+# "summary: <date> | groomed <N> | closes <N> | Now: <K1, K2>" (Now: none when empty; date = run_dir basename).
+# rc 2 when run_dir is missing or the write fails.
+n1_groom_plan() {
+    local d="${1:-}" head date groomed closes now tmp
+    [ -d "$d" ] || return 2
+    head=$(printf '%s' "${2:-}" | tr -d '\000-\037')
+    date=$(basename "$d")
+    groomed=$(awk -F'\t' -v re="$_N1_GROOM_KEY_RE" '$1 ~ re { n++ } END { print n + 0 }' "$d/rows.tsv" 2>/dev/null)
+    closes=$(awk -F'\t' '$2 ~ /^Close/ && $3 ~ /^ok/ { n++ } END { print n + 0 }' "$d/applied.md" 2>/dev/null)
+    now=$(awk -F'\t' -v re="$_N1_GROOM_KEY_RE" '$1 ~ re && $2 == "Now" { printf "%s%s", (n++ ? ", " : ""), $1 }' "$d/rank.tsv" 2>/dev/null)
+    tmp=$(mktemp "$d/.plan.XXXXXX") || return 2
+    {
+        printf 'summary: %s | groomed %s | closes %s | Now: %s\n\n' "$date" "${groomed:-0}" "${closes:-0}" "${now:-none}"
+        printf '# n1-groom %s\n\n## Verdicts\n\n' "$date"
+        awk -F'\t' -v re="$_N1_GROOM_KEY_RE" '$1 ~ re && $3 != "" { if (!($3 in c)) o[++n] = $3; c[$3]++ }
+            END { for (i = 1; i <= n; i++) printf "- %s: %d\n", o[i], c[o[i]] }' "$d/rows.tsv" 2>/dev/null
+        printf '\n## Approved table\n\n'
+        cat "$d/table.md" 2>/dev/null
+        printf '\n## Applied log\n\n%s/applied.md: ok %s, failed %s, skipped %s\n' "$d" \
+            "$(cut -f3 "$d/applied.md" 2>/dev/null | grep -c '^ok')" \
+            "$(cut -f3 "$d/applied.md" 2>/dev/null | grep -c '^failed')" \
+            "$(cut -f3 "$d/applied.md" 2>/dev/null | grep -c '^skipped')"
+        printf '\n## Commands\n\n```text\n'
+        if [ -s "$d/suggest.txt" ]; then cat "$d/suggest.txt"; else echo "No follow-up commands."; fi
+        printf '```\n\n## Default branch\n\n%s\n' "${head:-unknown}"
+    } > "$tmp" && mv "$tmp" "$d/PLAN.md" || { rm -f "$tmp"; return 2; }
+}
+
+# n1_groom_plan_line [n1_home] — the text after "summary: " in the latest <n1_home>/groom/<YYYY-MM-DD>/PLAN.md
+# (default n1_home: $N1_HOME), control characters stripped, cut at 300 characters; prints nothing when there is
+# none. Always rc 0.
+n1_groom_plan_line() {
+    local home="${1:-${N1_HOME:-}}" f latest="" line
+    [ -n "$home" ] || return 0
+    for f in "$home"/groom/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/PLAN.md; do [ -f "$f" ] && latest=$f; done
+    [ -n "$latest" ] || return 0
+    line=$(grep -m1 '^summary: ' "$latest" 2>/dev/null | tr -d '\000-\037\177')
+    line=${line#summary: }
+    [ -z "$line" ] || printf '%s\n' "${line:0:300}"
+    return 0
+}
