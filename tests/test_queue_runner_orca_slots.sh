@@ -234,7 +234,7 @@ test_orca_merged_sweep_settles_finished_deferred() {
 # N1-725 CR-1. Bug caught: 03b writes ## Finish Delivery lines mid-finish; without step: done the sweep must still wait out the window.
 test_orca_merged_sweep_skips_midfinish_deferred() {
     local tmp; tmp=$(mktemp -d)
-    merged_sweep_run "$tmp" exited midfinish
+    merged_sweep_run "$tmp" unverifiable midfinish
     assert_eq "merged-sweep midfinish: not settled by the sweep" "no" \
         "$(grep -qF 'PR merged while its worker is owed: settling' "$tmp/output.txt" && echo yes || echo no)"
     assert_eq "merged-sweep midfinish: no mfin launch" "0" "$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-mfin')"
@@ -424,6 +424,7 @@ test_orca_merged_sweep_marker_state
 test_orca_merged_sweep_skips_active_deferred
 test_orca_merged_sweep_skips_beaconing_deferred
 test_orca_merged_sweep_settles_finished_deferred
+test_orca_merged_sweep_skips_midfinish_deferred
 test_orca_idle_owed_releases_slot
 test_add_orca_pickup
 test_merge_poll_live_worker
