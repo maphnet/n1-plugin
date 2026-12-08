@@ -336,6 +336,30 @@ test_owed_and_slot_held_relayed() {
     has "N1-478: slot_held relayed" "n1-queue q-ow: T-1 T-2 still hold the slot after their PR; 1 pending row(s) waiting" "$out"
 }
 
+# N1-708 AC2/AC3/AC4. Bug caught: a story final PR held as waits:<reason> gave the watching session no line, and the
+# codex-instructions-changed wait (never cleared by the runner) did not say what to do next.
+test_final_pr_waits_relayed() {
+    local q out; q=$(newq q-fw)
+    printf -- '---\nstory_id: S-1\n---\n' > "$q/queue.md"
+    ev "$q" R1 final_pr_merge ticket=S-1 pr=https://github.com/o/r/pull/9 outcome=waits reason="waits: codex-instructions-changed"
+    ev "$q" R1 final_pr_merge ticket=S-1 pr=https://github.com/o/r/pull/8 outcome=waits reason="waits: not-authorized"
+    ev "$q" R1 final_pr_merge ticket=S-1 pr=https://github.com/o/r/pull/7 outcome=merged reason="merged"
+    ev "$q" R1 queue_done reason="0 PR / 2 awaiting / 0 failed"
+    out=$(watch 10 "$q" R1 "$$" 0)
+    has "N1-708: codex-instructions-changed names PR, reason and next steps" \
+        "n1-queue q-fw: S-1 final PR https://github.com/o/r/pull/9 waits: codex-instructions-changed; review and merge it, then /n1:n1-finish S-1" "$out"
+    has "N1-708: other wait relayed with PR and reason" "n1-queue q-fw: S-1 final PR https://github.com/o/r/pull/8 waits: not-authorized" "$out"
+    lacks "N1-708: other wait has no finish hint" "pull/8 waits: not-authorized; review" "$out"
+    lacks "N1-708: merged final PR stays silent" "pull/7" "$out"
+    # queue-integration run: the event ticket is the queue id, not story_id, so the hint names the PR number
+    q=$(newq q-fwq)
+    ev "$q" R1 final_pr_merge ticket=q-fwq-20261208T000000Z pr=https://github.com/o/r/pull/9 outcome=waits reason="waits: codex-instructions-changed"
+    ev "$q" R1 queue_done reason=done
+    out=$(watch 10 "$q" R1 "$$" 0)
+    has "N1-708: queue run hint uses the PR number" \
+        "final PR https://github.com/o/r/pull/9 waits: codex-instructions-changed; review and merge it, then /n1:n1-finish 9" "$out"
+}
+
 # N1-676 AC1/AC5: answered prints at once, resets the escalation dedupe, and flushes a held batch first.
 test_answered_relayed() {
     local q out; q=$(newq q-ans)
@@ -440,6 +464,7 @@ test_rejects_bad_input_and_sanitizes
 test_worker_stopped_errored_relayed
 test_escalation_retracted_relayed
 test_owed_and_slot_held_relayed
+test_final_pr_waits_relayed
 test_answered_relayed
 test_batch_flush_on_immediate_line
 test_batch_flush_at_queue_end_and_other_outcomes_immediate
