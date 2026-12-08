@@ -38,7 +38,7 @@ for n in $PRS; do
   if ! BODY=$(gh pr view "$n" --json body --jq .body 2>/dev/null); then echo "fetch-failed:#$n"; continue; fi
   printf '%s\n' "$BODY" | tr -d '\r' | awk -v pr="$n" -v rel="$RELEASE_ROWS" -v def="$OUT.deferred" '
     function isprod(s,   t) {
-      t = tolower(s); gsub(/(non|pre)-prod(uction)?/, " ", t)
+      t = tolower(s); gsub(/(non|pre)-prod(uction)?/, " ", t); gsub(/\/dev\/[a-z0-9_]+/, " ", t)
       if (t ~ /(^|[^a-z0-9_])(dev|development)([^a-z0-9_]|$)/) return 0
       return (t ~ /(^|[^a-z0-9_])(prod|production|next release|release tag)([^a-z0-9_]|$)/) }
     /^## / { in_da = ($0 ~ /^## Deployment Actions[[:space:]]*$/); phase = ""; next }
