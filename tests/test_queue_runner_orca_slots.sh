@@ -162,9 +162,11 @@ merged_sweep_run() {   # <tmp> <worker-list liveness verdict>: T-A pr (GitHub UR
     # $3 = idle (ticket memory old) or active (a resumed worker keeps writing it, so it is fresh)
     mkdir -p "$tmp/n1home/memory/T-A"; echo x >> "$tmp/n1home/memory/T-A/notes.md"
     # (aged on tick 3: worker-start writes the overview at launch)
-    [ "${3:-}" = active ] || [ "${3:-}" = finished ] || printf "find '%s' -type f -exec touch -d '2 hours ago' {} +\n" "$tmp/n1home/memory/T-A" >> "$tmp/fake/at.3"
+    [ "${3:-}" = active ] || [ "${3:-}" = finished ] || [ "${3:-}" = midfinish ] || printf "find '%s' -type f -exec touch -d '2 hours ago' {} +\n" "$tmp/n1home/memory/T-A" >> "$tmp/fake/at.3"
     # beacon: memory aged, only a fresh progress beacon (re-written by the at.* hooks) shows activity
-    [ "${3:-}" != finished ] || printf '## Finish\n' >> "$tmp/fake/overview.T-A"   # N1-725: finish ran outside the runner
+    # N1-725: finished = finish ran outside the runner (Step 6 wrote ## Finish and step: done); midfinish = 03b Delivery lines only
+    [ "${3:-}" != finished ] || printf -- '---\nstep: done\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n## Finish\n' > "$tmp/fake/overview.T-A"
+    [ "${3:-}" != midfinish ] || printf '## Finish\n- **Delivery:** x\n' >> "$tmp/fake/overview.T-A"
     [ "${3:-}" != beacon ] || for i in 3 4 5 6 7 8; do printf "printf '%%s\\tci\\n' \"\$(date +%%s)\" > '%s/.hb-T-A'\n" "$tmp" >> "$tmp/fake/at.$i"; done
     [ -z "${4:-}" ] || printf 'old-run\n%s\n' "$4" > "$tmp/.chained-T-A"
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > "$tmp/rc"   # runner exit code
@@ -217,6 +219,7 @@ test_orca_merged_sweep_skips_beaconing_deferred() {   # N1-478 CR-1: a fresh bea
 # activity window, so the runner never exited. Fresh memory + ## Finish must settle it as merged, without a second finish.
 test_orca_merged_sweep_settles_finished_deferred() {
     local tmp; tmp=$(mktemp -d)
+    # unverifiable liveness keeps the owed row off the expiry path; row T-B stays pending so the runner cannot exit early (TQ-1)
     merged_sweep_run "$tmp" unverifiable finished
     assert_eq "merged-sweep finished: recorded merged" "merged" \
         "$(jq -r 'select(.event == "ticket_finished" and .ticket == "T-A") | .outcome' "$tmp/events.jsonl" | tail -1)"
@@ -225,6 +228,16 @@ test_orca_merged_sweep_settles_finished_deferred() {
     assert_eq "merged-sweep finished: settled by the sweep" "yes" \
         "$(grep -qF 'PR merged while its worker is owed: settling' "$tmp/output.txt" && echo yes || echo no)"
     assert_eq "merged-sweep finished: runner exited 0" "0" "$(cat "$tmp/rc")"
+    rm -rf "$tmp"
+}
+
+# N1-725 CR-1. Bug caught: 03b writes ## Finish Delivery lines mid-finish; without step: done the sweep must still wait out the window.
+test_orca_merged_sweep_skips_midfinish_deferred() {
+    local tmp; tmp=$(mktemp -d)
+    merged_sweep_run "$tmp" exited midfinish
+    assert_eq "merged-sweep midfinish: not settled by the sweep" "no" \
+        "$(grep -qF 'PR merged while its worker is owed: settling' "$tmp/output.txt" && echo yes || echo no)"
+    assert_eq "merged-sweep midfinish: no mfin launch" "0" "$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-mfin')"
     rm -rf "$tmp"
 }
 
