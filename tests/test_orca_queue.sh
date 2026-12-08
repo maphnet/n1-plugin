@@ -43,6 +43,7 @@ case "$1 $2" in
   "orchestration ask")
       case "${FAKE_ASK:-answer}" in
         answer) ok '{"answer":"Use B"}' ;;
+        asked) ok '{"messageId":"m-7"}' ;;
         pending) ok '{"messageId":"m-7","status":"timeout"}' ;;
         *) err "runtime down" ;;
       esac ;;
@@ -508,10 +509,15 @@ reset; n1_orca_ask "$T/q5.json" >/dev/null
 eq "ask: only unmatched keys -> no Alternatives text" 0 "$(grep -c 'Alternatives:' "$FAKE/calls")"
 reset; n1_orca_ask "$QF" >/dev/null
 eq "ask: no Alternatives text without the field" 0 "$(grep -c 'Alternatives:' "$FAKE/calls")"
-eq "ask: timeout -> pending id" "pending:m-7" "$(FAKE_ASK=pending n1_orca_ask "$QF")"
+# N1-727 D1: a new question returns at once with its message id; the worker ends its turn and Orca wakes it.
+eq "ask: new question returns asked:<id> (N1-727)" "asked:m-7" "$(FAKE_ASK=asked n1_orca_ask "$QF")"
+reset; FAKE_ASK=asked n1_orca_ask "$QF" >/dev/null
+eq "ask: new question passes no wait cap (N1-727)" 0 "$(grep -cE -- '--timeout-ms|--wait' "$FAKE/calls")"
 reset; FAKE_ASK=pending n1_orca_ask "$QF" m-7 >/dev/null
-has "ask: resume by message id" "--resume m-7" "$(calls)"
+has "ask: resume by message id (session-loss fallback)" "--resume m-7" "$(calls)"
+eq "ask: resume still unanswered -> asked id" "asked:m-7" "$(FAKE_ASK=pending n1_orca_ask "$QF" m-7)"
 eq "ask: CLI error -> failed" failed "$(FAKE_ASK=error n1_orca_ask "$QF")"
+eq "ask: helper has no pending output (N1-727)" 0 "$(declare -f n1_orca_ask | grep -c 'pending:')"
 has "skill: ask-mode Orca branch" 'n1_orca_ask "<QUESTION_FILE>"' "$(cat "$REPO_ROOT/skills/n1-start/procedures/autonomy-headless-ask.md")"
 has "preamble: loads orca-queue.sh" 'lib/orca-queue.sh' "$(cat "$REPO_ROOT/lib/preamble.sh")"
 

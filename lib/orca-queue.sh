@@ -502,26 +502,28 @@ n1_orca_beacon() {
 }
 
 n1_orca_ask() {
-    # Usage: n1_orca_ask <question-file> [message-id] — Orca queue child (N1_ORCA_RUN set): put the ask-mode
-    # QUESTION_FILE to the coordinator and wait up to 9 minutes (under the 10-minute command cap).
-    # Prints answer:<text> | pending:<message-id> (unanswered so far: call again with that id) | failed.
+    # Usage: n1_orca_ask <question-file> [message-id] — Orca queue child (N1_ORCA_RUN set): send the ask-mode
+    # QUESTION_FILE to the coordinator without waiting (N1-727: the worker ends its turn; Orca wakes it with the reply).
+    # Prints answer:<text> (the receipt already carries an answer) | asked:<message-id> | failed.
+    # [message-id] is the session-loss fallback only: `ask --resume` blocks up to 9 minutes (under the 10-minute
+    # command cap) and prints the same forms (asked:<id> = still unanswered). The normal path never calls it.
     local out ans id a
     if [ -n "${2:-}" ]; then
-        a=(orchestration ask --resume "$2")
+        out=$(N1_ORCA_TIMEOUT=570 n1_orca orchestration ask --resume "$2" --timeout-ms 540000)
     else
         [ -f "$1" ] || { echo failed; return 1; }
         # The option list keeps the recommended-option rule: one (Recommended) option with its rationale, or the
         # verbatim "No recommendation" sentence; optional alternatives notes (N1-216) follow in the question text.
         a=(orchestration ask --question "$(jq -r '"\(.ticket) \(.step): \(.question)" + (if (.recommended // "") != "" then " Recommended: \(.recommended). \(.rationale // "")" else " No recommendation. The options are equivalent given the available evidence; select based on team preference." end) + ((if (.alternatives | type) == "object" then ((.options | arrays) // []) as $o | [.alternatives | to_entries[] | select(.key as $k | any($o[]; . == $k))] | .[:10] else [] end) as $alt | if ($alt | length) > 0 then " Alternatives: " + ($alt | map("\(.key): \(.value)") | join("; ")) else "" end)' "$1" 2>/dev/null)"
            --options "$(jq -r '.recommended as $r | ((.options // []) | map(if . == $r then . + " (Recommended)" else . end) + ["Stop this ticket"]) | map(gsub(","; ";")) | join(",")' "$1" 2>/dev/null)")
+        out=$(n1_orca "${a[@]}")
     fi
-    out=$(N1_ORCA_TIMEOUT=570 n1_orca "${a[@]}" --timeout-ms 540000)
     ans=$(jq -r '.result.answer // .result.reply.body // .result.body // empty' <<<"$out" 2>/dev/null)
     if [ -n "$ans" ]; then printf 'answer:%s\n' "$ans"; return 0; fi
     id=$(jq -r '.result.messageId // .result.message.id // .error.data.messageId // empty' <<<"$out" 2>/dev/null)
     id="${id:-${2:-}}"
     if _n1_orca_id "$id" && jq -e '.ok == true or ((.error.code // "") | test("timeout"; "i"))' <<<"$out" >/dev/null 2>&1; then
-        printf 'pending:%s\n' "$id"; return 0
+        printf 'asked:%s\n' "$id"; return 0
     fi
     echo failed
     return 1
