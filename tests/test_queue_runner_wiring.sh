@@ -597,6 +597,14 @@ test_answer_wiring() {
     assert_eq "answer-wiring: question schema documents optional alternatives (N1-216)" "yes" "$(grep -qF '"alternatives": {"<option label>": "works when <condition>"}' "$h" && grep -qF 'references/question-format.md' "$h" && echo yes || echo no)"
     assert_eq "answer-wiring: per-ticket answer file cleared before write" "yes" "$(grep -qF 'AF="$N1_HOME/queue/.answer-<ticket>.txt"; rm -f "$AF"' "$r" && echo yes || echo no)"
     assert_eq "answer-wiring: answer written via file-write mechanism" "yes" "$(grep -qF 'file-write mechanism' "$r" && echo yes || echo no)"
+    assert_eq "answer-wiring: Orca ask returns asked:<id> (N1-727)" "yes" "$(grep -qF 'asked:<id>' "$h" && echo yes || echo no)"
+    assert_eq "answer-wiring: resume line ask_wait written (N1-727 D5)" "yes" "$(grep -qF 'ask_wait "<id> <QUESTION_FILE>"' "$h" && echo yes || echo no)"
+    assert_eq "answer-wiring: ask_wait cleared on any answer (N1-727 D7)" "yes" "$(grep -qF 'ask_wait ""' "$h" && echo yes || echo no)"
+    assert_eq "answer-wiring: wake without the reply ends the turn again (N1-727 D6)" "yes" "$(grep -qF 'handle the other mail and end the turn again' "$h" && echo yes || echo no)"
+    assert_eq "answer-wiring: no pending re-call loop or wait cap (N1-727)" "no" "$(grep -qE 'pending:|600000' "$h" && echo yes || echo no)"
+    assert_eq "answer-wiring: resume with a stale ask_wait clears it as the first write at any step (CR-1)" "yes" "$(_hasF 'first write the latest completed step before `pr` as `step` (`ask_wait` still guards that write); then `n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" ask_wait ""` before any other write' "$REPO_ROOT/skills/n1-start/procedures/resume.md")"
+    assert_eq "answer-wiring: --retry resume follows the asked flow (N1-727 D2)" "yes" "$(grep -qF 'asked:<id>' "$REPO_ROOT/skills/n1-start/procedures/resume.md" && echo yes || echo no)"
+    assert_eq "answer-wiring: architecture documents the restart check (N1-727 D2)" "yes" "$(grep -qF 'Orca restart check' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
 }
 
 # NP-203: queue children apply plan-time pre-decisions; release gate never consults them.
