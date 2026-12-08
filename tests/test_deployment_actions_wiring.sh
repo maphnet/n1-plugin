@@ -364,6 +364,44 @@ check "7b: prod row needed before the prod deploy goes under Before release" 'pr
 check "7b Format sentence: prod-only Before/After deploy rows walked by n1-release (N1-713)" 'prod-only Before deploy and After deploy rows are walked by n1-release too' "$TWC"
 check "reconcile points at the 7b one-environment rule" 'one environment per row, per step 7b' references/tech-writer-reconcile.md
 
+# --- N1-716: step 7b writes no Manual row for a new variable with a safe literal default
+SAFE=$(tw_snippet "**Safe defaults**" | sed 's|<base>|main|g')
+[ -n "$SAFE" ] && echo "PASS: 7b has a safe-defaults block" || { echo "FAIL: 7b has a safe-defaults block"; FAIL=1; }
+safe_run() { # <name> <file> <content>...: repo with base commit, then one feature commit adding the files; prints snippet output
+    local R="$T/safe-$1"; mkdir -p "$R/.github/workflows"; fixture "$R"
+    printf 'base\n' > "$R/README.md"; git -C "$R" add -A
+    git -C "$R" -c user.name=t -c user.email=t@t commit -qm base
+    git -C "$R" checkout -qb f
+    shift; printf '%s\n' "$@" > "$R/.github/workflows/deploy.yml"
+    git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm c
+    (cd "$R" && bash -c "$SAFE" 2>/dev/null)
+}
+empty_check() { [ -n "$SAFE" ] && [ -z "$2" ] && echo "PASS: $1" || { echo "FAIL: $1 (got: $2)"; FAIL=1; }; }
+check "7b safe default: quoted default is listed (AC1)" "^LOG_LEVEL 'low'$" <(safe_run lvl 'x: ${{ vars.LOG_LEVEL || '"'low'"' }}')
+empty_check "7b safe default: required variable without default is not listed (AC2)" "$(safe_run req 'x: ${{ vars.REQUIRED_V }}')"
+empty_check "7b safe default: empty defaults are not listed (AC3)" "$(safe_run emp "x: \${{ vars.EMPTY_D || '' }}" 'e = os.environ.get("E", "")')"
+empty_check "7b safe default: secrets and credential-like names are not listed (AC4)" "$(safe_run sec "x: \${{ secrets.DB_PW || 'x' }}" "y: \${{ vars.API_TOKEN || 'x' }}")"
+empty_check "7b safe default: connection-string names and userinfo defaults are not listed" "$(safe_run conn "x: process.env.DB_URL || 'postgres://u:p@h/d'" "y: process.env.SENTRY_DSN || 'x'" "z: process.env.MONGO_URI || 'x'" "w: process.env.TLS_PRIVATE_PEM || 'x'")"
+empty_check "7b safe default: expressions continuing past the literal are not listed" "$(safe_run expr 'a = os.getenv("MODE", "safe" if en else None)' 'b = os.getenv("NUM", 1e3)' 'c: process.env.X_V || "a" + y')"
+empty_check "7b safe default: defaulted and bare read of one name is not listed" "$(safe_run mix "x: \${{ vars.MIX_V || 'a' }}" 'y: ${{ vars.MIX_V }}')"
+empty_check "7b safe default: two defaults for one name are not listed" "$(safe_run two "x: \${{ vars.TWO_V || 'a' }}" "y: \${{ vars.TWO_V || 'b' }}")"
+# a name already present at the base is not new
+R="$T/safe-old"; mkdir -p "$R"; fixture "$R"
+printf 'OLD_V\n' > "$R/README.md"; git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm base
+git -C "$R" checkout -qb f; printf "x: \${{ vars.OLD_V || 'a' }}\n" > "$R/d.yml"; git -C "$R" add -A; git -C "$R" -c user.name=t -c user.email=t@t commit -qm c
+empty_check "7b safe default: name already in base is not listed" "$(cd "$R" && bash -c "$SAFE" 2>/dev/null)"
+out=$(safe_run syn 'a: ${{ process.env.PORT_N ?? 8080 }}' 'b: process.env.MODE || "fast"' "c = os.getenv('RETRY', 3)" 'd = os.environ.get("WORKERS", "4")' 'e = environ.get("Z", None)')
+for want in "^PORT_N 8080$" '^MODE "fast"$' "^RETRY 3$" '^WORKERS "4"$'; do
+    check "7b safe default: syntax listed ($want)" "$want" <(printf '%s\n' "$out")
+done
+[ "$(printf '%s\n' "$out" | grep -c .)" = "4" ] \
+    && echo "PASS: 7b safe default: None default is not listed" || { echo "FAIL: 7b safe default: expected 4 lines, got: $out"; FAIL=1; }
+check "7b safe defaults: summary goes to ## Changes with the default" 'Deploy config:\*\* NAME \(default DEFAULT\)' "$TWC"
+check "7b safe defaults: no Manual row for listed names" 'Write no .Manual:. row for NAME' "$TWC"
+check "7b safe defaults: secrets are never listed" 'secrets and credential-like names are never listed' "$TWC"
+check "7b still writes the repository variable row" 'Manual: set repository variable X' "$TWC"
+check "7b still writes the secret row" 'Manual: set secret X' "$TWC"
+
 # --- n1-finish
 F2=skills/n1-finish/steps/02-merge.md
 check "finish Step 2 parses deployment actions" "deployment-actions\.md. § Parse" "$F2"
