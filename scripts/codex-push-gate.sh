@@ -2,7 +2,7 @@
 # Fail-closed pre-push scope gate for Codex fix commits (N1-405). Prints one status line, exits 0; never pushes.
 # Usage: bash scripts/codex-push-gate.sh START_FILE ALLOWED_FILE [PATCH_FILE [ci-exact|"" [trim]]]
 # CI paths and .env.example pass as exact allowed.txt paths only with 4th arg ci-exact, set by callers that re-review the fix (n1_review_fix_scope); otherwise they are blocked.
-# push:none = no change since START; push:ok = every changed path is allowed (safe to push); push:blocked paths=<...>.
+# push:none = no change since START; push:ok = every changed path is allowed (safe to push); push:blocked paths=<space-separated, percent-encoded list>.
 # With PATCH_FILE, a blocked fix is saved there (git diff --binary START HEAD, mode 600; not saved when a SECDENY path matched) and the
 # branch is reset --keep to START: the status line gains " reset=<old tip>" plus " patch=<PATCH_FILE>" when saved, or " kept=<tip>" if not safe.
 # 5th arg trim (n1_review_fix_scope only, N1-605): with no secret path, a clean tree and no untracked file at a blocked path, START..HEAD is rewritten into one commit
@@ -43,7 +43,8 @@ BAD=$(while IFS= read -r p; do
   printf '%s\n' "$p"
 done <<<"$CHANGED")
 [ -n "$BAD" ] || { echo "push:ok"; exit 0; }
-S="push:blocked paths=$(sort -u <<<"$BAD" | tr '\n' ' ' | sed 's/ $//')"
+# paths= is percent-encoded (% as %25 first, then space as %20 and = as %3D, so no entry can start with a token= after the join space) so a blocked name cannot add a status token (N1-670); matching above uses raw names.
+S="push:blocked paths=$(sort -u <<<"$BAD" | sed 's/%/%25/g; s/ /%20/g; s/=/%3D/g' | tr '\n' ' ' | sed 's/ $//')"
 [ -n "$PATCH_FILE" ] || { echo "$S"; exit 0; }
 tip=$(git rev-parse HEAD 2>/dev/null)
 # Secret-bearing content is never copied into the saved patch, but the commits still leave the branch (recover from reset=<tip>).

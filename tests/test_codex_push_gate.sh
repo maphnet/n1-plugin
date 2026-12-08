@@ -71,6 +71,29 @@ echo s > 'q"x.pem'; git add -A; git commit -qm quoted; QTIP=$(git rev-parse HEAD
 eq "quoted secret path: reset, no patch token" "push:blocked paths=\"q\\\"x.pem\" reset=$QTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
 eq "quoted secret path: patch not written" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
 git reset -q --hard "$QTIP"; git reset -q --hard HEAD~1
+# N1-670: a blocked name with a space cannot add a status token; paths= is percent-encoded (space %20, % %25, = %3D).
+mkdir -p 'x patch=/tmp'; echo s > 'x patch=/tmp/p'; echo s > 'y reset=abc'; echo s > 'z kept=abc'; git add -A; git commit -qm spaced; SPTIP=$(git rev-parse HEAD); rm -f "$TMP/fix.patch"
+SPP='paths=x%20patch%3D/tmp/p y%20reset%3Dabc z%20kept%3Dabc'
+eq "spaced blocked names encoded" "push:blocked $SPP" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+SPOUT=$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")
+eq "spaced blocked names: real tokens kept" "push:blocked $SPP reset=$SPTIP patch=$TMP/fix.patch" "$SPOUT"
+eq "spaced blocked names: one patch= token" "1" "$(grep -o ' patch=' <<<"$SPOUT" | wc -l | tr -d ' ')"
+eq "spaced blocked names: one reset= token" "1" "$(grep -o ' reset=' <<<"$SPOUT" | wc -l | tr -d ' ')"
+eq "spaced blocked names: no kept= token" "0" "$(grep -o ' kept=' <<<"$SPOUT" | wc -l | tr -d ' ')"
+git reset -q --hard "$SPTIP"; git reset -q --hard HEAD~1; rm -f "$TMP/fix.patch"
+# N1-670: space-free names that start with a token ("kept=abc") sit after the join separator; "=" is encoded so they cannot forge a token.
+echo s > a2.txt; echo s > 'kept=abc'; echo s > 'reset=abc'; git add -A; git commit -qm bare; BRTIP=$(git rev-parse HEAD); rm -f "$TMP/fix.patch"
+BROUT=$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")
+eq "bare token-named blocked files encoded" "push:blocked paths=a2.txt kept%3Dabc reset%3Dabc reset=$BRTIP patch=$TMP/fix.patch" "$BROUT"
+eq "bare token names: one reset= token" "1" "$(grep -o ' reset=' <<<"$BROUT" | wc -l | tr -d ' ')"
+eq "bare token names: no kept= token" "0" "$(grep -o ' kept=' <<<"$BROUT" | wc -l | tr -d ' ')"
+git reset -q --hard "$BRTIP"; git reset -q --hard HEAD~1; rm -f "$TMP/fix.patch"
+echo s > 'a%20b.txt'; git add -A; git commit -qm pct
+eq "percent in blocked name encoded first" "push:blocked paths=a%2520b.txt" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+git reset -q --hard HEAD~1
+echo s > 'a b.txt'; echo s > c.txt; git add -A; git commit -qm two
+eq "spaced and plain blocked names keep separator" "push:blocked paths=a%20b.txt c.txt" "$(bash "$G" "$TMP/start" "$TMP/allowed")"
+git reset -q --hard HEAD~1
 git mv b.txt c.txt; git commit -qm rename; printf 'a.txt\nc.txt\n' > "$TMP/allowed-c"
 eq "rename source not hidden" "push:blocked paths=b.txt" "$(bash "$G" "$TMP/start" "$TMP/allowed-c")"
 git reset -q --hard HEAD~2
