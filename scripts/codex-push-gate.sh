@@ -48,13 +48,19 @@ S="push:blocked paths=$(sort -u <<<"$BAD" | sed 's/%/%25/g; s/ /%20/g; s/=/%3D/g
 [ -n "$PATCH_FILE" ] || { echo "$S"; exit 0; }
 tip=$(git rev-parse HEAD 2>/dev/null)
 # N1-671: reset --keep (and the trim restore) overwrites an untracked file at a blocked path, ignored files included, so the tip is kept instead.
-# Paths are repo-relative and cwd may be a subdirectory, so test them under the repo root; no root fails closed; a git-quoted name is secret (N1-669), so the secret reset below handles it.
+# Paths are repo-relative and cwd may be a subdirectory, so test them under the repo root; no root fails closed.
+# A git-quoted name cannot be mapped to a filesystem path, so it fails closed too. A path is unsafe when an untracked entry (ignored included) is at it, under it
+# (the fix replaced a file with a directory), or at one of its ancestors (a file or symlink where a directory component lives).
 R=$(git rev-parse --show-toplevel 2>/dev/null)
-untracked_at_bad() { local p; [ -n "$R" ] || return 0; while IFS= read -r p; do
-  [[ $p == \"* ]] && continue
+untracked_at_bad() { local p a; [ -n "$R" ] || return 0; while IFS= read -r p; do
+  [[ $p == \"* ]] && return 0
   { [ -e "$R/$p" ] || [ -L "$R/$p" ]; } && ! git -C "$R" --literal-pathspecs ls-files --error-unmatch -- "$p" >/dev/null 2>&1 && return 0
+  [ -n "$(git -C "$R" --literal-pathspecs ls-files --others -- "$p" 2>/dev/null | head -c1)" ] && return 0
+  a=$p; while [[ $a == */* ]]; do a=${a%/*}
+    { [ -L "$R/$a" ] || [ -f "$R/$a" ]; } && ! git -C "$R" --literal-pathspecs ls-files --error-unmatch -- "$a" >/dev/null 2>&1 && return 0
+  done
 done <<<"$BAD"; return 1; }
-untracked_at_bad && { echo "$S kept=$tip"; exit 0; }
+untracked_at_bad && { rm -f "$PATCH_FILE"; echo "$S kept=$tip"; exit 0; }
 # Secret-bearing content is never copied into the saved patch, but the commits still leave the branch (recover from reset=<tip>).
 if [ -n "$(while IFS= read -r p; do secret "$p" && echo x; done <<<"$BAD")" ]; then
   rm -f "$PATCH_FILE"
