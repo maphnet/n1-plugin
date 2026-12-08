@@ -113,6 +113,12 @@ _n1_codex_untracked_at() {
     done
     return 1
 }
+# Secret-bearing path rule (N1-717 shares it with n1_codex_tree_restore). Copy of SECDENY in scripts/codex-push-gate.sh; tests/test_review_codex_step7.sh asserts both match.
+# A name git C-quotes (leading ") cannot be matched reliably and fails closed as secret.
+_n1_codex_secret_path() {
+    local SECDENY='(^|/)\.env|credentials|\.pem$'
+    [[ $1 == \"* ]] || grep -qE "$SECDENY" <<<"${1%.env.example}"
+}
 # N1-522: bare gate-unavailable reset for the scope-gate wrappers (n1_review_fix_scope, codex-triage.md Scope Gate).
 # Saves git diff --binary START HEAD to memory/<ID>/codex-blocked-fix.patch (mode 600) before git reset --keep START.
 # Prints " reset=<TIP> patch=<file>"; " reset=<TIP>" when a secret path is in the range (no patch, same rule as
@@ -120,8 +126,6 @@ _n1_codex_untracked_at() {
 # cannot be written, or the reset fails. The caller writes the codex-gate-blocked marker on kept=.
 n1_codex_unavail_reset() {   # ID START TIP
     local id="${1:-}" start="${2:-}" tip="${3:-}" logp diffp p patch
-    # Copy of SECDENY in scripts/codex-push-gate.sh; tests/test_review_codex_step7.sh asserts both match.
-    local SECDENY='(^|/)\.env|credentials|\.pem$'
     [[ $id =~ ^[A-Za-z0-9_-]+$ && $start =~ ^[0-9a-f]{40,64}$ && -n "${N1_HOME:-}" ]] || { echo " kept=$tip"; return 0; }
     patch="$N1_HOME/memory/$id/codex-blocked-fix.patch"
     logp=$(git -c core.quotePath=false log --no-renames --name-only --format= "$start"..HEAD 2>/dev/null) \
@@ -131,7 +135,7 @@ n1_codex_unavail_reset() {   # ID START TIP
     _n1_codex_untracked_at <<<"$logp"$'\n'"$diffp" && { rm -f "$patch"; echo " kept=$tip"; return 0; }
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        if [[ $p == \"* ]] || grep -qE "$SECDENY" <<<"${p%.env.example}"; then
+        if _n1_codex_secret_path "$p"; then
             rm -f "$patch"
             if git reset -q --keep "$start" 2>/dev/null; then echo " reset=$tip"; else echo " kept=$tip"; fi
             return 0
@@ -146,17 +150,29 @@ n1_codex_unavail_reset() {   # ID START TIP
     fi
 }
 # CR-1: uncommitted tracked edits left by the Codex developer are saved (mode 600) and removed from the tree. Prints tree:* lines.
+# N1-717: secret paths (_n1_codex_secret_path) never enter the patch and are never restored: they stay in the tree, so the tree is
+# still dirty and the failure branch below fires, printing `tree:secret paths=<percent-encoded>` on its own line.
 # A failure blocks the push like kept= (marker value never equals HEAD, so it is cleared by hand).
 n1_codex_tree_restore() {   # ID
-    local patch="$N1_HOME/memory/$1/codex-uncommitted.patch"
+    local patch="$N1_HOME/memory/$1/codex-uncommitted.patch" p ok=() sec=() okfile=1
     [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] && return 0
     echo "tree:dirty"
-    if mkdir -p "$N1_HOME/memory/$1" && { (umask 077; rm -f "$patch"; git diff --binary --no-color --no-ext-diff --no-textconv HEAD > "$patch") 2>/dev/null; } \
-        && [ -s "$patch" ] && git restore --staged --worktree -- . 2>/dev/null \
-        && [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        if _n1_codex_secret_path "$p"; then sec+=("$p"); else ok+=("$p"); fi
+    done < <(git -c core.quotePath=false diff --no-renames --name-only HEAD 2>/dev/null)
+    if [ "${#ok[@]}" -gt 0 ]; then
+        okfile=0
+        mkdir -p "$N1_HOME/memory/$1" && { (umask 077; rm -f "$patch"; git --literal-pathspecs diff --binary --no-color --no-ext-diff --no-textconv HEAD -- "${ok[@]}" > "$patch") 2>/dev/null; } \
+            && [ -s "$patch" ] && git --literal-pathspecs restore --staged --worktree -- "${ok[@]}" 2>/dev/null && okfile=1
+    else
+        rm -f "$patch"   # only secret paths (or none readable): no patch, no stale one
+    fi
+    if [ "$okfile" = 1 ] && [ "${#ok[@]}" -gt 0 ] && [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
         echo "tree:restored patch=$patch"
     else
         echo "tree:restore-failed"
+        [ "${#sec[@]}" -eq 0 ] || echo "tree:secret paths=$(printf '%s\n' "${sec[@]}" | sed 's/%/%25/g; s/ /%20/g; s/=/%3D/g' | tr '\n' ' ' | sed 's/ $//')"
         n1_codex_gate_block "$1" "dirty-tree"
         return 1
     fi
