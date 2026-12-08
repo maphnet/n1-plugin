@@ -115,4 +115,4 @@ Edit or Drop items: apply it, then ask this question again until Confirm all or 
 
 ## Step 5: Readiness Verdict
 
-N = A-tier points the user parked. N = 0: `Executable without questions: yes`. Otherwise `Executable without questions: no — N open`, followed by the parked points. Carry the verdict, the Step 2-4 results, and `PROPOSED` and `CONVERT` as left by Step 4 into `03-write.md`: a lone `CONVERT` is no longer confirmed by a question.
+N = A-tier points the user parked. N = 0: `Executable without questions: yes`. Otherwise `Executable without questions: no — N open`, followed by the parked points. `03-write.md` persists the verdict on the ticket as the label `n1-ready` (`yes`) or `n1-not-ready` (`no — N open`) after a successful description Write (`<N1_ROOT>/references/ticket-tagging.md` § Readiness label). Carry the verdict, the Step 2-4 results, and `PROPOSED` and `CONVERT` as left by Step 4 into `03-write.md`: a lone `CONVERT` is no longer confirmed by a question.

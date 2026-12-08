@@ -589,4 +589,16 @@ has "N1-652: shared question emits under first tagged key" 'under its first tagg
 has "N1-652: queue offer site" 'n1_emit_refine_question <first REFINED ID> queue-offer "" false true <answer> true <N>' "$Q"
 has "N1-652: n1-telemetry Section 7 runs the analyzer" 'scripts/telemetry_analyzer.py" refine' skills/n1-telemetry/steps/02-analyze.md
 
+# --- N1-706: readiness verdict persisted as a Jira label after the description Write
+# Catches: label written on the Comment path or after a failed Write; label step placed before the Write; loop not naming the labels.
+W=skills/n1-refine/steps/03-write.md
+has "N1-706: write applies the readiness label rule" '<N1_ROOT>/references/ticket-tagging.md` § Readiness label' "$W"
+before "N1-706: readiness label follows the description Write call" 'one `mcp__<TRACKER_MCP>__<EDIT_OP>` call carrying only the description' '§ Readiness label' "$W"
+before "N1-706: readiness label precedes the Comment path" '§ Readiness label' '**Comment:**' "$W"
+has "N1-706: Comment path and failed Write write no label" 'The Comment path and a failed Write apply no readiness label.' "$W"
+line_has "N1-706: label uses the Step 5 verdict" '§ Readiness label' 'Step 5 verdict' "$W"
+L=skills/n1-refine/steps/02-loop.md
+line_has "N1-706: loop names both readiness labels" '`n1-ready`' '`n1-not-ready`' "$L"
+line_has "N1-706: loop points at the reference section" 'Executable without questions: yes' '§ Readiness label' "$L"
+
 exit $FAIL
