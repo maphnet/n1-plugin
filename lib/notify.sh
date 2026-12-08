@@ -82,7 +82,7 @@ n1_notify_step() {
     ty=status; body="$1: finished $2 ($3)"
     case "$3" in
         failed|error|escalated|blocked) ty=escalation; body="$1: $2 $3, needs attention in its workspace" ;;
-        *) case "$2" in
+        success) case "$2" in
                pr) ty=escalation; pr=$(n1_read_frontmatter "$d/overview.md" pr_url 2>/dev/null)
                    body="$1: PR created${pr:+ $pr}" ;;
                ci) ty=escalation; body="$1: CI $3; the run is done until n1-finish" ;;
@@ -112,11 +112,11 @@ n1_notify_handoff_mail() {
     # recorded handle (this session's own terminal). Prints mail:yes only when the handle file is valid, the send
     # succeeded and replies wake the run (not D8); otherwise mail:no and the starter streams n1_run_watch as before.
     local d h n
-    d=$(_n1_notify_dir "${1:-}") && [ -f "$d/.notify-handle" ] && [ "${N1_HEADLESS:-}" != 1 ] || { echo mail:no; return 0; }
+    [ "$_N1_NOTIFY_REPLY_WAKES" = 1 ] && [ "${N1_HEADLESS:-}" != 1 ] && [ -z "${N1_QUEUE_RUN_ID:-}" ] \
+        && d=$(_n1_notify_dir "${1:-}") && [ -f "$d/.notify-handle" ] || { echo mail:no; return 0; }
     h=$(head -1 "$d/.notify-handle" 2>/dev/null); _n1_mail_ok_handle "$h" || { echo mail:no; return 0; }
     n=$(_n1_notify_clean "${2:-}" 100)
-    if _n1_notify_send "$1" "$h" status "n1-run $1: handed off" "$1 runs in workspace $n; it mails this session." >/dev/null \
-        && [ "$_N1_NOTIFY_REPLY_WAKES" = 1 ]; then
+    if _n1_notify_send "$1" "$h" status "n1-run $1: handed off" "$1 runs in workspace $n; it mails this session." >/dev/null; then
         echo mail:yes
     else
         echo mail:no

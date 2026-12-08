@@ -82,6 +82,11 @@ test_step_mail_points() {
     reset; n1_notify_step T-1 pr success
     has "step: PR created wakes" "<--type><escalation>" "$(cat "$LOG")"
     has "step: PR mail names the PR" "PR created https://github.com/o/r/pull/7" "$(cat "$BODIES")"
+    reset; n1_notify_step T-1 pr skipped
+    has "step: pr skipped is passive" "<--type><status>" "$(cat "$LOG")"
+    lacks "step: pr skipped is not PR created" "PR created" "$(cat "$BODIES")"
+    reset; n1_notify_step T-1 ci skipped
+    has "step: ci skipped is passive" "<--type><status>" "$(cat "$LOG")"
     reset; n1_notify_step T-1 ci success
     has "step: CI end (run end) wakes" "<--type><escalation>" "$(cat "$LOG")"
     reset; n1_notify_step T-1 review escalated
@@ -116,6 +121,9 @@ test_handoff_mail() {
     reset; assert_eq "handoff mail: send failure -> no" mail:no "$(_N1_NOTIFY_REPLY_WAKES=1 STUB_RC=1 ORCA_TERMINAL_HANDLE=term_start n1_notify_handoff_mail T-1 ws-1)"
     reset; assert_eq "handoff mail: default (probe FAIL) -> no" mail:no "$(ORCA_TERMINAL_HANDLE=term_start n1_notify_handoff_mail T-1 ws-1)"
     reset; assert_eq "handoff mail: D8 -> no" mail:no "$(_N1_NOTIFY_REPLY_WAKES=0 ORCA_TERMINAL_HANDLE=term_start n1_notify_handoff_mail T-1 ws-1)"
+    assert_eq "handoff mail: D8 -> no send" 0 "$(calls)"
+    reset; assert_eq "handoff mail: queue run -> no" mail:no "$(_N1_NOTIFY_REPLY_WAKES=1 N1_QUEUE_RUN_ID=q1 n1_notify_handoff_mail T-1 ws-1)"
+    assert_eq "handoff mail: queue run -> no send" 0 "$(calls)"
     reset; assert_eq "handoff mail: headless -> no" mail:no "$(N1_HEADLESS=1 n1_notify_handoff_mail T-1 ws-1)"
     rm -f "$D/.notify-handle"
     reset; assert_eq "handoff mail: no handle -> no" mail:no "$(n1_notify_handoff_mail T-1 ws-1)"
