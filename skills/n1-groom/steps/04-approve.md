@@ -34,7 +34,7 @@ Evidence: <evidence>
 Values come from the row's `rows.tsv` reason prefix `class=..; fit=..; size=..; conf=..; ev=..; sum=..; fitwhy=..;` (values hold no `;`). Newlines in block text become spaces. No text is cut.
 - What: the `sum=` value. No `sum=` or an empty one (a carried row from an older session, a 10-column verifier row): `summary: not re-verified`.
 - Why this action: the Rank reason (`rank.tsv`) for Now rows; otherwise the verifier reason, the text left after dropping every leading `key=value; ` pair (the rule `n1_groom_suggest` uses). A Refine row's Why names the decision or missing information it waits on. A dependent's Why starts `after <BLOCKER>:`; a carried ticket's Why starts `carried <date>` (its ledger `date` column).
-- Fit: the `fit=` value, then ` - ` and the `fitwhy=` value when present. Every Now row states `yes` or `no` with a reason of at most 120 characters: the `fitwhy=` value; when it is empty for a row verified this session, the reason from its batch table; for a carried row, `not re-verified`. Other rows without `fitwhy=` show only `yes` or `no`.
+- Fit: the `fit=` value, then ` - ` and the `fitwhy=` value when present. Every Now row states `yes` or `no` with a reason of at most 120 characters: the `fitwhy=` value; when it is empty for a row verified this session, `no reason given`; for a carried row, `not re-verified`. Other rows without `fitwhy=` show only `yes` or `no`.
 - Evidence: the `ev=` value.
 
 After the blocks print one line: `Unchanged: <n>`. No row at all: print "Nothing to change." and end the session.

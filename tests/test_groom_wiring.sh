@@ -172,6 +172,7 @@ for l in 'What:' 'Why this action:' 'Fit:' 'Evidence:'; do has "detail block has
 has "detail block numbered like the table" '**<n>. <KEY>**' $A
 has "carried row without summary" 'summary: not re-verified' $A
 has "every Now row states fit with a reason" 'Every Now row states' $A
+has "empty fit reason on a Now row prints a literal" '`no reason given`' $A
 has "fit reason cap 120" 'at most 120 characters' $A
 lacks "approval Why is not cut at 80" '80 characters' $A
 has "edit keeps table row and block in step" 'same number as its table row' $A
