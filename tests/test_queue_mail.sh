@@ -156,6 +156,33 @@ test_escalation_dedupe() {
     assert_eq "dedupe: answer_delivered resets, re-ask mails" 3 "$(calls)"
 }
 
+test_failed_escalation_retries() {
+    local q; q=$(newq rt1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" escalated ticket=T-1 reason="same q" 2>/dev/null
+    unset ORCA_STUB_RC
+    ev "$q" escalated ticket=T-1 reason="same q"
+    assert_eq "retry: failed escalation is mailed again" 2 "$(calls)"
+    ev "$q" escalated ticket=T-1 reason="same q"
+    assert_eq "retry: delivered escalation stays deduped" 2 "$(calls)"
+}
+
+test_record_fail_closed() {
+    local q out rc; q=$(newq rc1 term_main)
+    mkdir "$q/.mail-relayed"; touch "$q/.mail-relayed/x"; chmod -w "$q/.mail-relayed" "$q"
+    out=$(ORCA_TERMINAL_HANDLE=term_main n1_queue_mail_handle_record "$q/queue.md" 2>"$HOME_DIR/err"); rc=$?
+    chmod +w "$q" "$q/.mail-relayed"
+    assert_eq "record: failed dedupe reset returns 1" 1 "$rc"
+    assert_eq "record: failed dedupe reset prints mail:no" mail:no "$out"
+    has "record: failed dedupe reset reports on stderr" "cannot reset" "$(cat "$HOME_DIR/err")"
+    rm -rf "$q/.mail-relayed"
+    chmod -w "$q/queue.md" "$q"
+    out=$(ORCA_TERMINAL_HANDLE= n1_queue_mail_handle_record "$q/queue.md" 2>"$HOME_DIR/err"); rc=$?
+    chmod +w "$q" "$q/queue.md"
+    assert_eq "record: failed clear returns 1" 1 "$rc"
+    has "record: failed clear reports on stderr" "cannot clear mail_handle" "$(cat "$HOME_DIR/err")"
+}
+
 test_strip_and_cut() {
     reset_stub
     local q long body; q=$(newq sc1 term_main)
@@ -264,6 +291,8 @@ test_no_handle_no_mail
 test_silent_events
 test_send_failure
 test_escalation_dedupe
+test_failed_escalation_retries
+test_record_fail_closed
 test_strip_and_cut
 test_background_send
 test_text_matches_watch

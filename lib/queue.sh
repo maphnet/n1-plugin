@@ -2214,12 +2214,16 @@ n1_queue_mail_handle_record() {
     # non-Orca session clears a stale handle. Resets the escalation dedupe (<queue-dir>/.mail-relayed): a relaunched
     # runner re-escalates still-open questions, as a restarted watch re-prints them. Prints mail:yes or mail:no.
     local q="$1" h="${ORCA_TERMINAL_HANDLE:-}"
-    rm -f "${q%/*}/.mail-relayed"
+    if ! rm -f "${q%/*}/.mail-relayed"; then
+        echo "n1-queue: cannot reset ${q%/*}/.mail-relayed" >&2; echo mail:no; return 1
+    fi
     if _n1_queue_mail_ok_handle "$h" && [ -n "${ORCA_CLI_COMMAND:-}" ] && [ -x "$ORCA_CLI_COMMAND" ] \
         && n1_write_frontmatter "$q" mail_handle "$h"; then
         echo mail:yes; return 0
     fi
-    n1_write_frontmatter "$q" mail_handle "" 2>/dev/null || true
+    if ! n1_write_frontmatter "$q" mail_handle "" 2>/dev/null; then
+        echo "n1-queue: cannot clear mail_handle in $q" >&2; echo mail:no; return 1
+    fi
     echo mail:no
 }
 
@@ -2306,6 +2310,11 @@ _n1_queue_mail_send() {
     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
     [ "$rc" = 0 ] && return 0
     echo "n1-queue: mail send failed ($ev $t rc=$rc)" >&2
+    # A failed escalation must retry: drop its dedupe key (best-effort; a leftover key only suppresses one retry).
+    if [ "$ev" = escalated ] && [ -f "$dir/.mail-relayed" ]; then
+        awk -F'\t' -v t="$t" '$1 != t' "$dir/.mail-relayed" > "$dir/.mail-relayed.$$" \
+            && mv "$dir/.mail-relayed.$$" "$dir/.mail-relayed" || rm -f "$dir/.mail-relayed.$$"
+    fi
     printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" "$t" "$rc" >> "$dir/.mail-failed" 2>/dev/null
     return 0
 }
