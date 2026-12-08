@@ -338,7 +338,7 @@ git -C "$TT/repo" init -q
 git -C "$TT/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
 B0=$(git -C "$TT/repo" rev-parse HEAD)
 echo a > "$TT/repo/a.txt"; git -C "$TT/repo" add a.txt; git -C "$TT/repo" -c user.name=t -c user.email=t@t commit -q -m a
-git -C "$TT/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m b
+echo b > "$TT/repo/b.txt"; git -C "$TT/repo" add b.txt; git -C "$TT/repo" -c user.name=t -c user.email=t@t commit -q -m b
 S0=$(git -C "$TT/repo" rev-parse HEAD~1); S1=$(git -C "$TT/repo" rev-parse HEAD)
 MK="$TT/home/memory/T-1/codex-gate-blocked"
 rungate() { # <start> [base] [id]
@@ -362,8 +362,9 @@ if grep -q '^push:blocked paths=gate-unavailable kept=' <<<"$out" && [ ! -e "$TT
 rm -f "$MK"; out=$(rungate "$S0" "$B0" "../x")
 if grep -q '^push:blocked paths=gate-unavailable kept=' <<<"$out" && [ ! -e "$TT/home/x" ]; then echo "PASS: scope gate rejects an invalid ID"; else echo "FAIL: invalid ID accepted: $out"; FAIL=1; fi
 rm -f "$TT/gate.log" "$MK"; out=$(GATE_OUT='push:blocked paths=gate-unavailable' rungate "$S0")
-if grep -qx "push:blocked paths=gate-unavailable reset=$S1" <<<"$out" && [ "$(git -C "$TT/repo" rev-parse HEAD)" = "$S0" ] && ! grep -q head-recorded <<<"$out" && [ ! -e "$MK" ]; then
-    echo "PASS: gate-unavailable after fix commits resets to the run-start head (fail closed)"
+UP="$TT/home/memory/T-1/codex-blocked-fix.patch"
+if grep -qx "push:blocked paths=gate-unavailable reset=$S1 patch=$UP" <<<"$out" && [ -s "$UP" ] && [ "$(git -C "$TT/repo" rev-parse HEAD)" = "$S0" ] && ! grep -q head-recorded <<<"$out" && [ ! -e "$MK" ]; then
+    echo "PASS: gate-unavailable after fix commits saves the patch, then resets to the run-start head (N1-522)"
 else echo "FAIL: gate-unavailable handling: $out"; FAIL=1; fi
 out=$(GATE_OUT='push:blocked paths=gate-unavailable' rungate "$S0")
 if [ "$out" = "push:none" ]; then echo "PASS: bare gate-unavailable with no new commit is push:none (CR-2)"; else echo "FAIL: bare gate-unavailable: $out"; FAIL=1; fi
