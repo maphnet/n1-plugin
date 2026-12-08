@@ -667,6 +667,7 @@ check "walk N1-714: offer only when no auto-check ran" "only when every conditio
 check "walk N1-714: free text check after auto-check" "already checked: <reason>" "$P"
 check "walk N1-714: SEC-2 edited PR body blocks the auto-check" "no one else ever edited the PR body" "$P"
 check "walk N1-714: SEC-2 editor lookup uses graphql editor login" "userContentEdits\(first:100\)\{pageInfo\{hasNextPage\} nodes\{editor\{login\}\}\}" "$P"
+check "walk N1-714: editor jq emits nothing for an empty edit history" "\(\.nodes\[\] \| \.editor\.login // \\\"null\\\"\)" "$P"
 check "walk N1-714: SEC-4 tick masks last editor, so whole history is checked" "§ Tick edits the body as the current user and would mask an earlier edit" "$P"
 check "walk N1-714: SEC-4 hasNextPage and null editor fail closed" "prints .false. on the first line and then only" "$P"
 check "walk N1-714: SEC-2 failed editor lookup means offer only" "a .null. editor, another login or a failed lookup means no auto-check, and the user-picked offer below is the only path" "$P"
