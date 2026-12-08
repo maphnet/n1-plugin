@@ -152,6 +152,7 @@ n1_codex_unavail_reset() {   # ID START TIP
 # CR-1: uncommitted tracked edits left by the Codex developer are saved (mode 600) and removed from the tree. Prints tree:* lines.
 # N1-717: secret paths (_n1_codex_secret_path) never enter the patch and are never restored: they stay in the tree, so the tree is
 # still dirty and the failure branch below fires, printing `tree:secret paths=<percent-encoded>` on its own line.
+# A patch saved by an earlier call is never deleted or overwritten: a retry keeps it, and new edits move it to codex-uncommitted.patch.XXXXXX first.
 # A failure blocks the push like kept= (marker value never equals HEAD, so it is cleared by hand).
 n1_codex_tree_restore() {   # ID
     local patch="$N1_HOME/memory/$1/codex-uncommitted.patch" p ok=() sec=() okfile=1
@@ -163,11 +164,10 @@ n1_codex_tree_restore() {   # ID
     done < <(git -c core.quotePath=false diff --no-renames --name-only HEAD 2>/dev/null)
     if [ "${#ok[@]}" -gt 0 ]; then
         okfile=0
-        mkdir -p "$N1_HOME/memory/$1" && { (umask 077; rm -f "$patch"; git --literal-pathspecs diff --binary --no-color --no-ext-diff --no-textconv HEAD -- "${ok[@]}" > "$patch") 2>/dev/null; } \
+        mkdir -p "$N1_HOME/memory/$1" && { [ ! -s "$patch" ] || mv "$patch" "$(mktemp "$patch.XXXXXX")"; } 2>/dev/null \
+            && { (umask 077; rm -f "$patch"; git --literal-pathspecs diff --binary --no-color --no-ext-diff --no-textconv HEAD -- "${ok[@]}" > "$patch") 2>/dev/null; } \
             && [ -s "$patch" ] && git --literal-pathspecs restore --staged --worktree -- "${ok[@]}" 2>/dev/null && okfile=1
-    else
-        rm -f "$patch"   # only secret paths (or none readable): no patch, no stale one
-    fi
+    fi   # no normal paths: an earlier saved patch is kept (a retry must not lose it, N1-717)
     if [ "$okfile" = 1 ] && [ "${#ok[@]}" -gt 0 ] && [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
         echo "tree:restored patch=$patch"
     else

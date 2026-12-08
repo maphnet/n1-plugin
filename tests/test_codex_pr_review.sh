@@ -332,11 +332,16 @@ printf 'PASS: ran receipts need an ancestor head; non-ancestor and wrong-repo re
   if grep -q SECRETEDIT "$P"; then echo 'FAIL: secret edit in patch'; exit 1; fi
   grep -q SECRETEDIT .env; [ "$(git status --porcelain --untracked-files=no)" = ' M .env' ]
   [ "$(cat "$N1_HOME/memory/T-717/codex-gate-blocked")" = dirty-tree ]
-  # only a secret path dirty: no patch (a stale one is removed), path still named, percent-encoded
-  git checkout -q -- .env; echo x >> 'my credentials.txt'; echo stale > "$P"
+  # retry with only a secret path dirty: the saved patch is preserved, path still named, percent-encoded
+  git checkout -q -- .env; echo x >> 'my credentials.txt'
   out=$(n1_codex_tree_restore T-717) && { echo 'FAIL: only-secret restore succeeded'; exit 1; }
   grep -qx 'tree:secret paths=my%20credentials.txt' <<<"$out"
-  [ ! -e "$P" ]
+  if ! grep -q '^+dirty' "$P"; then echo 'FAIL: retry lost the saved patch'; exit 1; fi
+  # retry with new normal edits: the earlier copy is moved aside, not overwritten
+  echo again >> example.md
+  out=$(n1_codex_tree_restore T-717) && { echo 'FAIL: mixed retry succeeded'; exit 1; }
+  grep -q '^+again' "$P"
+  if ! grep -l '^+dirty' "$P".* >/dev/null 2>&1; then echo 'FAIL: earlier patch overwritten'; exit 1; fi
 )
 printf 'PASS: secret-path edits stay out of the uncommitted patch and stop the restore naming them\n'
 printf 'PASS: gate marker blocks pushes until HEAD is the run-start SHA; dirty edits are saved and restored away\n'
