@@ -202,7 +202,7 @@ lacks "suggest: premise holds is not --investigate" "$OUT" "R-16 --investigate"
 has "suggest: premise doubt gets --investigate" "$OUT" "/n1:n1-refine R-15 --investigate"
 lacks "suggest: no queue command without Now tickets" "$OUT" "/n1:n1-queue"
 
-# AC3: stop-list class stays ready, fit=no, Story with an unfit child, single ready child, failed apply
+# AC3: stop-list class stays ready, fit=no, Story with a stop-list child, single ready child, failed apply
 { row X-1 TODO Now security yes; row A-1 TODO Now none yes; row U-1 TODO Now none no
   row S4-1 TODO Now none yes; row S4-2 TODO Now architecture yes; row O-1 TODO Now none yes
   row F-1 TODO Now none yes; row M-1 TODO Now none yes; row N-1 TODO Next none yes; } > "$SG/rows.tsv"
@@ -221,6 +221,14 @@ eq "suggest AC3: stop-list fit=yes ticket is in the queue command" 1 "$(printf '
 lacks "suggest: Run attended has no stop-list ticket" "$OUT" "n1-start X-1"
 has "suggest: Story with a stop-list fit=yes child gets --story" "$OUT" "--story S-4 --plan"
 lacks "suggest: Story with one ready child gets no --story" "$OUT" "--story S-3"
+
+# unfit child (stop-list class, fit=no) blocks its parent's --story and is listed under Run attended
+{ row S6-1 TODO Now none yes; row S6-2 TODO Now security yes; row S6-3 TODO Now security no; } > "$SG/rows.tsv"
+printf 'S6-1\tNow\tr\t\tS-6\nS6-2\tNow\tr\t\tS-6\nS6-3\tNow\tr\t\tS-6\n' > "$SG/rank.tsv"
+: > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+lacks "suggest: unfit child blocks parent --story" "$OUT" "--story S-6"
+has "suggest: unfit stop-list child under Run attended" "$OUT" "Run attended:"$'\n'"/n1:n1-start S6-3"
 
 # failed child disqualifies its parent's --story even with two ready siblings
 { row P-1 TODO Now none yes; row P-2 TODO Now none yes; row P-3 TODO Now none yes; } > "$SG/rows.tsv"
