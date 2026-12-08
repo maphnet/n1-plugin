@@ -4,8 +4,8 @@
 # CI paths and .env.example pass as exact allowed.txt paths only with 4th arg ci-exact, set by callers that re-review the fix (n1_review_fix_scope); otherwise they are blocked.
 # push:none = no change since START; push:ok = every changed path is allowed (safe to push); push:blocked paths=<space-separated, percent-encoded list>.
 # With PATCH_FILE, a blocked fix is saved there (git diff --binary START HEAD, mode 600; not saved when a SECDENY path matched) and the
-# branch is reset --keep to START: the status line gains " reset=<old tip>" plus " patch=<PATCH_FILE>" when saved, or " kept=<tip>" if not safe, including when any file (ignored or not), directory or symlink sits untracked at a blocked path (reset --keep would overwrite ignored files).
-# 5th arg trim (n1_review_fix_scope only, N1-605): with no secret path, a clean tree and no untracked file at a blocked path, START..HEAD is rewritten into one commit
+# branch is reset --keep to START: the status line gains " reset=<old tip>" plus " patch=<PATCH_FILE>" when saved, or " kept=<tip>" if not safe, including when any file (ignored or not), directory or symlink sits untracked at any changed path, allowed or blocked (reset --keep would overwrite ignored files; N1-671, N1-718).
+# 5th arg trim (n1_review_fix_scope only, N1-605): with no secret path, a clean tree and no untracked file at a changed path, START..HEAD is rewritten into one commit
 # without the blocked paths (-C <tip>), the patch holds only those paths, and the status gains " trimmed=<old tip>"; a re-run of
 # this gate must then pass, otherwise the whole-range reset above applies.
 # Bare gate-unavailable (printed above with no patch or reset): the callers reset via n1_codex_unavail_reset (lib/codex-review.sh), which saves the patch first (N1-522).
@@ -49,20 +49,22 @@ done <<<"$CHANGED")
 S="push:blocked paths=$(sort -u <<<"$BAD" | sed 's/%/%25/g; s/ /%20/g; s/=/%3D/g' | tr '\n' ' ' | sed 's/ $//')"
 [ -n "$PATCH_FILE" ] || { echo "$S"; exit 0; }
 tip=$(git rev-parse HEAD 2>/dev/null)
-# N1-671: reset --keep (and the trim restore) overwrites an untracked file at a blocked path, ignored files included, so the tip is kept instead.
+# N1-671/N1-718: reset --keep (and the trim restore) overwrites an untracked file at any changed path, ignored files included, so the tip is kept instead.
+# Every changed path is probed, not only blocked ones: the whole-range reset rewrites allowed paths too (same set as _n1_codex_untracked_at, N1-522).
 # Paths are repo-relative and cwd may be a subdirectory, so test them under the repo root; no root fails closed.
 # A git-quoted name cannot be mapped to a filesystem path, so it fails closed too. A path is unsafe when an untracked entry (ignored included) is at it, under it
 # (the fix replaced a file with a directory), or at one of its ancestors (a file or symlink where a directory component lives).
 R=$(git rev-parse --show-toplevel 2>/dev/null)
-untracked_at_bad() { local p a; [ -n "$R" ] || return 0; while IFS= read -r p; do
+untracked_at_changed() { local p a; [ -n "$R" ] || return 0; while IFS= read -r p; do
+  [ -n "$p" ] || continue
   [[ $p == \"* ]] && return 0
   { [ -e "$R/$p" ] || [ -L "$R/$p" ]; } && ! git -C "$R" --literal-pathspecs ls-files --error-unmatch -- "$p" >/dev/null 2>&1 && return 0
   [ -n "$(git -C "$R" --literal-pathspecs ls-files --others -- "$p" 2>/dev/null | head -c1)" ] && return 0
   a=$p; while [[ $a == */* ]]; do a=${a%/*}
     { [ -L "$R/$a" ] || [ -f "$R/$a" ]; } && ! git -C "$R" --literal-pathspecs ls-files --error-unmatch -- "$a" >/dev/null 2>&1 && return 0
   done
-done <<<"$BAD"; return 1; }
-untracked_at_bad && { rm -f "$PATCH_FILE"; echo "$S kept=$tip"; exit 0; }
+done <<<"$CHANGED"; return 1; }
+untracked_at_changed && { rm -f "$PATCH_FILE"; echo "$S kept=$tip"; exit 0; }
 # Secret-bearing content is never copied into the saved patch, but the commits still leave the branch (recover from reset=<tip>).
 if [ -n "$(while IFS= read -r p; do secret "$p" && echo x; done <<<"$BAD")" ]; then
   rm -f "$PATCH_FILE"
@@ -70,7 +72,7 @@ if [ -n "$(while IFS= read -r p; do secret "$p" && echo x; done <<<"$BAD")" ]; t
   exit 0
 fi
 # N1-605 trim: keep in-scope changes, drop only the blocked paths from the unpushed history. Any failure restores <tip>
-# and falls through to the whole-range reset below. The early guard above already kept the tip when a file, dir or symlink sits at a blocked path,
+# and falls through to the whole-range reset below. The early guard above already kept the tip when a file, dir or symlink sits at a changed path,
 # because reset --keep overwrites ignored files (it only refuses non-ignored ones).
 if [ "$TRIM" = trim ] && git diff --quiet HEAD -- 2>/dev/null && git diff --cached --quiet HEAD -- 2>/dev/null; then
   BADP=(); while IFS= read -r p; do BADP+=("$p"); done <<<"$(sort -u <<<"$BAD")"

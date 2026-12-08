@@ -271,6 +271,27 @@ printf 'd/ign.log\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > d
 eq "ignored file under blocked directory path -> kept" "push:blocked paths=d d/x kept=$UTIP" "$(bash "$G" "$TMP/s8" "$TMP/allowed" "$TMP/fix.patch")"
 eq "under-dir: ignored content preserved" "mine" "$(cat d/ign.log)"
 rm -rf d "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
+# N1-718: the whole-range reset --keep also overwrites an ignored file at an ALLOWED changed path, so the guard probes every changed path.
+git rm -q a.txt; echo b11 >> b.txt; git commit -qam dela; UTIP=$(git rev-parse HEAD)
+printf 'a.txt\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > a.txt; echo stale > "$TMP/fix.patch"
+eq "N1-718: ignored file at allowed deleted path, no trim -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "N1-718: ignored file at allowed deleted path, trim -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+eq "N1-718: allowed-path ignored content preserved" "mine" "$(cat a.txt)"
+eq "N1-718: HEAD untouched" "$UTIP" "$(git rev-parse HEAD)"
+eq "N1-718: kept guard removes stale patch" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
+rm -f a.txt "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"
+# N1-718 AC3 control: the same range with no ignored file behaves as before.
+eq "N1-718 control: no ignored file, no trim -> reset with patch" "push:blocked paths=b.txt reset=$UTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+git reset -q --hard "$UTIP"; rm -f "$TMP/fix.patch"
+eq "N1-718 control: no ignored file, trim -> trimmed" "push:blocked paths=b.txt trimmed=$UTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
+git reset -q --hard "$BASE"; rm -f "$TMP/fix.patch"
+# N1-718: ignored file where a directory component of an allowed changed path lives.
+mkdir src; echo m > src/m.txt; git add -A; git commit -qm srcm; git rev-parse HEAD > "$TMP/s9"; printf 'src/m.txt\n' > "$TMP/allowed-src"
+git rm -q src/m.txt; echo b12 >> b.txt; git commit -qam delsrc; UTIP=$(git rev-parse HEAD)
+printf 'src\n' >> "$(git rev-parse --git-dir)/info/exclude"; echo mine > src
+eq "N1-718: ignored file at ancestor of allowed path -> kept" "push:blocked paths=b.txt kept=$UTIP" "$(bash "$G" "$TMP/s9" "$TMP/allowed-src" "$TMP/fix.patch")"
+eq "N1-718: ancestor of allowed path: ignored content preserved" "mine" "$(cat src)"
+rm -f src "$TMP/fix.patch"; : > "$(git rev-parse --git-dir)/info/exclude"; git reset -q --hard "$BASE"
 # Dirty tracked tree: no trim, fall back to the whole-range reset (the local edit is kept by reset --keep).
 echo a8 >> a.txt; echo b8 >> b.txt; git commit -qam dirty; MTIP=$(git rev-parse HEAD); echo local >> .github/ci.yml
 eq "trim: dirty tree falls back to whole reset" "push:blocked paths=b.txt reset=$MTIP patch=$TMP/fix.patch" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch" "" trim)"
