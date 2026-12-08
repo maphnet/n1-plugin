@@ -34,6 +34,10 @@ has "gate sources lib/groom.sh" 'source "$N1_ROOT/lib/groom.sh"' $G/SKILL.md
 has "gate reads queue.maxTickets" 'n1_queue_val maxTickets' $G/SKILL.md
 has "gate resolves the default-branch head" 'n1_groom_head --fetch' $G/SKILL.md
 has "gate prints headless state" 'N1_HEADLESS' $G/SKILL.md
+has "gate prints EDIT_OP" "EDIT_OP=\$(n1_config_val '.tracker.operations.editTicket')" $G/SKILL.md
+has "gate prints VERSION_MCP" "VERSION_MCP=\$(n1_config_val '.tracker.versionMcp')" $G/SKILL.md
+has "skill allows only the need-refine label" 'write no label except `need-refine`' $G/SKILL.md
+lacks "skill drops the blanket label ban" 'never write labels' $G/SKILL.md
 lacks "no argument-hint (no arguments)" 'argument-hint' $G/SKILL.md
 for s in 01-pool 02-verify 03-rank 04-approve 05-apply; do
     has "step list points to $s" "<N1_ROOT>/skills/n1-groom/steps/$s.md" $G/SKILL.md
@@ -190,6 +194,11 @@ for o in Approve Edit Cancel; do has "option $o" "— $o: works when" $A; done
 lacks "no Recommended label on the approval question" '(Recommended' $A
 has "cancel writes nothing to the tracker" 'Nothing was written to the tracker' $A
 has "close rows need proof" 'not shown under Close' $A
+has "approve prints the Label line" 'Label need-refine: <keys>' $A
+has "approve label fence uses the helper" 'n1_groom_label_keys' $A
+has "approve searches already-labeled tickets" 'AND labels = "need-refine"' $A
+has "edit recomputes the Label line" 'run the `groom:label` fence again' $A
+has "edit drop excludes the key from the Label line" 'label-drop.txt' $A
 
 # --- 05-apply.md
 Y=$G/steps/05-apply.md
@@ -220,6 +229,38 @@ has "never edits a description" 'Never edit a description' $Y
 has "apply writes applied.md" 'applied.md' $Y
 has "apply re-reads updated" 'updated' $Y
 has "apply upserts the ledger" 'n1_groom_ledger_upsert' $Y
+has "apply allows only the need-refine label" 'write no label except `need-refine`' $Y
+lacks "apply drops the blanket label ban" 'never write labels' $Y
+has "apply label update literal" 'update: {"labels":[{"add":"need-refine"}]}' $Y
+has "apply writes labeled.tsv" 'labeled.tsv' $Y
+has "apply label failure warns" 'Could not label <KEY> with need-refine' $Y
+before "labels written after applied.md" 'applied.md` with the file write tool' '## Labels' $Y
+before "labels written before the Ledger re-read" '## Labels' '## Ledger' $Y
+lacks "label results never enter applied.md" 'need-refine	' $Y
+
+# behavior: the label fence excludes Close rows, Edit drops and labeled keys
+LT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$LT/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    for k in R-1 R-2 R-3 R-4; do printf '%s\tu\tREFINE\t\t\t\tabcdef1\t%s\t0\tclass=none; r\n' "$k" "$DT"; done > "$D/rows.tsv"
+    printf 'T-1\tu\tTODO\tNow\t\t\tabcdef1\t%s\t0\tclass=none; r\n' "$DT" >> "$D/rows.tsv"
+    printf '| # | Ticket | Title | Action |\n**Close**\n| 1 | R-2 | Old thing | Close (obsolete) |\n| 2 | T-1 | New | Move to To Do |\n' > "$D/table.md"
+    printf 'R-3\n' > "$D/label-drop.txt"; : > "$D/has-label.txt"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$A" 'groom:label' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
+    } > "$LT/f.sh"
+    bash "$LT/f.sh" > "$LT/out1" 2>&1
+    cp "$D/label.txt" "$LT/label1.txt"
+    printf 'R-1\nR-4\n' > "$D/has-label.txt"
+    bash "$LT/f.sh" > "$LT/out2" 2>&1
+) || echo "label fence run failed: $(cat "$LT/out1" 2>/dev/null)"
+has "label fence prints the Label line" 'Label need-refine: R-1 R-4' "$LT/out1"
+eq "label fence writes label.txt" "R-1
+R-4" "$(cat "$LT/label1.txt" 2>/dev/null)"
+lacks "label fence prints no line when all are labeled" 'Label need-refine' "$LT/out2"
+rm -rf "$LT"
 
 # behavior: the final merge fence stores the read-back updated and applied 1 only for ok rows
 FT=$(mktemp -d)
@@ -280,10 +321,10 @@ lacks "approve never reaches Suggest (Cancel, headless, nothing to change)" 'Ste
 has "rank writes the parent column" 'key<TAB>bucket<TAB>reason<TAB>after<TAB>parent' $R
 has "suggest form: list queue" '/n1:n1-queue <keys> --plan' $S6
 has "suggest form: story queue" '/n1:n1-queue --story <ID> --plan' $S6
-has "suggest form: refine" '/n1:n1-refine <keys>' $S6
+has "suggest form: bare refine" '`/n1:n1-refine` (no keys)' $S6
+lacks "suggest has no keyed refine form" '/n1:n1-refine <keys>' $S6
 has "suggest form: investigate" '/n1:n1-refine <KEY> --investigate' $S6
 has "suggest form: attended start" '/n1:n1-start <KEY>' $S6
-has "suggest refine limit of 10 keys" 'at most 10 keys per command' $S6
 has "suggest uses the helper" 'n1_groom_suggest' $S6
 has "suggest writes PLAN.md" 'n1_groom_plan ' $S6
 has "suggest starts nothing" 'starts nothing' $S6
