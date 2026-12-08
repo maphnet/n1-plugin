@@ -444,14 +444,17 @@ EOF"; do
 done
 # N1-642: -execdir/-ok/-okdir run commands like -exec
 for c in 'find "$N1_HOME" -execdir rm {} \;' 'find ~/.n1 -ok rm {} \;' 'find "$N1_HOME" -okdir rm {} \;' \
-    'find "$N1_HOME/scratch" -execdir rm "$N1_HOME"/active-run.s-pr.json \;' \
+    'find "$N1_HOME/scratch" -mindepth 1 -maxdepth 1 -mtime +1 -execdir rm -rf {} +' \
+    'find "$N1_HOME/scratch" -mindepth 1 -mindepth 0 -maxdepth 0 -execdir sh -c '"'rm -f "'$(ls)'"'"' {} +' \
+    'find "$N1_HOME/scratch" -maxdepth 0 -execdir sh -c '"'rm -f "'$(ls)'"'"' -mindepth 1 {} +' \
+    'find "$N1_HOME/scratch" -mindepth 1 -maxdepth 1 -okdir rm -rf {} +' \
     'find "$N1_HOME/scratch" -maxdepth 0 -execdir sh -c '"'rm -f "'$(ls)'"'"' {} +' \
     'find "$N1_HOME" -maxdepth 0 -fprint "$N1_HOME/active-run.x.json"' 'find "$N1_HOME" -maxdepth 0 -fprintf "$N1_HOME/active-run.x.json" x' \
     'find "$N1_HOME" -maxdepth 0 -fls "$N1_HOME/active-run.x.json"' 'find "$N1_HOME" -maxdepth 0 -fprint0 "$N1_HOME/active-run.x.json"'; do
     assert_eq "N1-642: tail-worker denies: ${c:0:60}" 2 "$(tw_rc "$c")"
 done
-assert_eq "N1-642: tail-worker allows scratch -execdir cleanup" 0 \
-    "$(tw_rc 'find "$N1_HOME/scratch" -mindepth 1 -maxdepth 1 -mtime +1 -execdir rm -rf {} +')"
+assert_eq "N1-642: tail-worker allows scratch -exec cleanup" 0 \
+    "$(tw_rc 'find "$N1_HOME/scratch" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} +')"
 for c in "n1-release" "x; n1-release --notes" "claude -p '/n1:n1-release'" "claude --bg '/n1:n1-clean --ticket T-1'" \
     "n1_bg_launch_cmd q n1-clean '--ticket T-1' m /r '{}'" "n1_headless_cmd n1-release '' m /tmp/o" \
     'find "$N1_HOME/scratch/$D" -delete' 'find "$N1_HOME/scratch/$(echo ..)" -delete' \

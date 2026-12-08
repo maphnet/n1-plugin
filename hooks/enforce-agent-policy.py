@@ -643,8 +643,8 @@ def _scratch_scoped(c, j) -> bool:
         return False
     for x, w in enumerate(c):
         if w in ("-exec", "-execdir", "-ok", "-okdir"):
-            # -execdir/-okdir run in the matched file's parent: for the scratch start point itself that is the home, so require -mindepth >= 1
-            if w in ("-execdir", "-okdir") and not re.search(r"-mindepth [1-9]", j):
+            # -execdir/-okdir run in the matched file's parent (the home for the scratch start point itself) and a -mindepth text check is spoofable: never scoped
+            if w in ("-execdir", "-okdir"):
                 return False
             # find ends -exec only at `;` or at `+` directly after `{}`. A chunk cut at an escaped `;` (chained -exec follows) and a stray `+` argument are not scoped. (_every_word views drop `{}`; there a final `+` counts, the cmd view still denies the chained form.)
             return not j.rstrip().endswith("\\") and (any(c[i] == "+" and c[i - 1].strip("'\"") == "{}" for i in range(x + 2, len(c))) or (c[-1] == "+" and "{}" not in c)) and not re.search(r"active|\.n1|N1_HOME", " ".join(c[x + 1:]))
