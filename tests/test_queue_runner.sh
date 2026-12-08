@@ -2535,7 +2535,10 @@ test_pr_owned() {
     assert_eq "pr-owned: [T-A1] title -> not owned" "no" "$(ow T-A "$u7")"
     echo u/T-B > "$tmp/fake/gh-headref.7"; echo '[T-A] renamed' > "$tmp/fake/gh-title.7"   # CR-4: sibling's PR renamed to [T-A]
     assert_eq "pr-owned: sibling's head renamed [T-A] -> not owned" "no" "$(ow T-A "$u7")"
-    echo feature/510 > "$tmp/fake/gh-headref.7"
+    printf '| T-510 | s | 0 | pr | https://github.com/o/r/pull/9 | |\n' >> "$q"   # sibling with a numeric key, branchPattern {id}
+    echo feature/510 > "$tmp/fake/gh-headref.7"; echo '[T-A] renamed' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: head carries sibling's number, renamed [T-A] -> not owned" "no" "$(ow T-A "$u7")"
+    echo feature/777 > "$tmp/fake/gh-headref.7"
     printf 'true\t2099-01-01T00:00:00Z\t[T-A] fork\n' > "$tmp/fake/gh-title.7"
     assert_eq "pr-owned: fork PR with [T-A] title -> not owned" "no" "$(ow T-A "$u7")"
     printf 'false\t2000-01-01T00:00:00Z\t[T-A] old\n' > "$tmp/fake/gh-title.7"

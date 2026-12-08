@@ -528,10 +528,12 @@ n1_queue_pr_owned() {
     ep=$(date -u -d "$created" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$created" +%s 2>/dev/null) || return 1
     [[ "$ep" =~ ^[0-9]+$ ]] && [ "$ep" -ge "$start" ] || return 1
     { [ "$head" = "$2" ] || [[ "$head" == */"$2" ]]; } && return 0
-    # Title path: a sibling's PR created during this run can be renamed "[<ticket>]", so a head that names another queue ticket refuses.
-    awk -F'|' -v tk="$2" -v h="${head##*/}" '
+    # Title path: a sibling's PR created during this run can be renamed "[<ticket>]", so a head that names another queue ticket (its key or, for a numeric key, its number as a token, as branchPattern {id}) refuses.
+    awk -F'|' -v tk="$2" -v h="${head##*/}" -v fh="$head" '
         /^## Runs/ { r = 1; next } /^## / { r = 0 }
-        r { t = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); if (t != "" && t != tk && t == h) bad = 1 }
+        r { t = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); if (t == "" || t == tk) next
+            n = t; sub(/^.*-/, "", n)
+            if (t == h || (n ~ /^[0-9]+$/ && fh ~ ("(^|[^0-9])" n "([^0-9]|$)"))) bad = 1 }
         END { exit bad }' "$1" || return 1
     [[ "$title" == "[$2]"* ]]
 }
