@@ -328,7 +328,8 @@ printf 'PASS: ran receipts need an ancestor head; non-ancestor and wrong-repo re
   out=$(n1_codex_tree_restore T-717) && { echo 'FAIL: restore with a secret edit succeeded'; exit 1; }
   grep -qx 'tree:restore-failed' <<<"$out"
   grep -qx 'tree:secret paths=.env' <<<"$out"
-  grep -q '^+dirty' "$P"; ! grep -q SECRETEDIT "$P"
+  grep -q '^+dirty' "$P"
+  if grep -q SECRETEDIT "$P"; then echo 'FAIL: secret edit in patch'; exit 1; fi
   grep -q SECRETEDIT .env; [ "$(git status --porcelain --untracked-files=no)" = ' M .env' ]
   [ "$(cat "$N1_HOME/memory/T-717/codex-gate-blocked")" = dirty-tree ]
   # only a secret path dirty: no patch (a stale one is removed), path still named, percent-encoded
