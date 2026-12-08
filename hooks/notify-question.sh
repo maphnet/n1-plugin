@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # PreToolUse hook (AskUserQuestion): set the unread dot on the run's Orca workspace card while an
 # interactive N1 run waits for an answer (N1-224). No desktop toast.
-# Advisory and fail-open: every path exits 0 with no stdout, so the question is never delayed.
+# N1-728: in a handed-off run whose starter recorded memory/<ID>/.notify-handle, a single question is mailed to the
+# starter and the picker is denied (the run ends its turn; procedures/notify-ask.md). Every other path, and any
+# failure of that path, exits 0 with no stdout, so the picker opens as before (fail-open).
 set -u
 INPUT=$(cat)
 [ "${N1_HEADLESS:-}" = "1" ] && exit 0
@@ -34,6 +36,15 @@ qdir="$(n1_home)/memory/$id"
     <<<"$INPUT" > "$qdir/.question.json.$$" 2>/dev/null && [ -s "$qdir/.question.json.$$" ] \
     && mv -f "$qdir/.question.json.$$" "$qdir/question.json" 2>/dev/null
 rm -f "$qdir/.question.json.$$" 2>/dev/null
+# N1-728 D1: mail the question to the starting session and deny the picker. Only for one question whose text matches
+# the question.json just written (never a stale file); a failed send or missing message id falls through to the picker.
+qtext=$(jq -r '.tool_input.questions[0].question // empty' <<<"$INPUT" 2>/dev/null) || qtext=""
+if [ -n "$qtext" ] && [ "$(jq -r '.tool_input.questions | length' <<<"$INPUT" 2>/dev/null)" = 1 ] \
+    && [ "$(jq -r '.question // empty' "$qdir/question.json" 2>/dev/null)" = "$qtext" ] \
+    && source "${SCRIPT_DIR}/../lib/notify.sh" 2>/dev/null && mid=$(n1_notify_question "$id" 2>/dev/null); then
+    jq -cn --arg r "Question mailed to the starting session as Orca message $mid. Do not ask it again: end your turn now. The next input is the answer: text typed here, or an Orca mail note (then follow ${SCRIPT_DIR%/hooks}/skills/n1-start/procedures/notify-ask.md)." \
+        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+fi
 if [ -n "${ORCA_CLI_COMMAND:-}" ]; then
     cwd=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || cwd=""
     ( cd "${cwd:-.}" 2>/dev/null && n1_orca_sync "waiting: ${step:-answer}" --unread ) >/dev/null 2>&1 &

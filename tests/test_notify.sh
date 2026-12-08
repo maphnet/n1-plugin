@@ -263,6 +263,47 @@ test_step_end_calls_notify() {
     rm -f "$D/.notify-handle"
 }
 
+test_hook_interception() {
+    local wt="$T/hookwt" out in2 P="$T/plug"; mkdir -p "$wt"; git init -q "$wt"
+    # The hook sources lib/notify.sh in a fresh shell, which sets _N1_NOTIFY_REPLY_WAKES=0 (D8). The deny path runs
+    # from a plugin copy with that line set to 1 (the AC1 PASS path); the real hook asserts the D8 default.
+    mkdir -p "$P/hooks"; cp -r "$REPO_ROOT/lib" "$P/"; cp "$REPO_ROOT/hooks/notify-question.sh" "$P/hooks/"
+    sed -i 's/^_N1_NOTIFY_REPLY_WAKES=0$/_N1_NOTIFY_REPLY_WAKES=1/' "$P/lib/notify.sh"
+    echo '{"ticketId":"T-1","runId":"r1","worktreePath":null,"branch":"b"}' > "$N1_HOME/active-run.s-h.json"
+    local IN; IN=$(jq -cn --arg c "$wt" '{session_id:"s-h",tool_name:"AskUserQuestion",cwd:$c,tool_input:{questions:[{question:"Pick a DB?",header:"DB",multiSelect:false,options:[{label:"Postgres (Recommended)",description:"already used"},{label:"SQLite",description:"lighter"}]}]}}')
+    hook() { (cd "$wt" && env -u N1_HEADLESS -u N1_QUEUE_RUN_ID -u N1_RUN_ID -u N1_SESSION_ID "$@" bash "$P/hooks/notify-question.sh" <<<"$IN" 2>/dev/null); }
+    printf 'term_start\n' > "$D/.notify-handle"; rm -f "$D/.notify-pending"
+    reset; out=$( (cd "$wt" && env -u N1_HEADLESS -u N1_QUEUE_RUN_ID -u N1_RUN_ID -u N1_SESSION_ID bash "$REPO_ROOT/hooks/notify-question.sh" <<<"$IN" 2>/dev/null) )
+    assert_eq "hook: D8 default -> picker" "" "$out"
+    assert_eq "hook: D8 default -> no pending" no "$(exists "$D/.notify-pending")"
+    reset; out=$(hook)
+    assert_eq "hook: deny" deny "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out" 2>/dev/null)"
+    has "hook: reason names the message id" "msg_q1" "$out"
+    has "hook: reason names the procedure" "skills/n1-start/procedures/notify-ask.md" "$out"
+    has "hook: reason names the typed route" "text typed here" "$out"
+    assert_eq "hook: pending recorded" msg_q1 "$(cat "$D/.notify-pending" 2>/dev/null)"
+    has "hook: question mailed" "<--type><question>" "$(cat "$LOG")"
+    has "hook: Recommended mailed" "Recommended: Postgres" "$(cat "$BODIES")"
+    rm -f "$D/.notify-pending"; reset; out=$(hook STUB_RC=1)
+    assert_eq "hook: send failure -> no output (picker)" "" "$out"
+    assert_eq "hook: send failure -> no pending" no "$(exists "$D/.notify-pending")"
+    reset; out=$(hook STUB_SEND='{"ok":true,"result":{}}')
+    assert_eq "hook: no message id -> picker" "" "$out"
+    reset; out=$(hook N1_HEADLESS=1)
+    assert_eq "hook: headless -> no output" "" "$out"
+    reset; out=$(hook N1_QUEUE_RUN_ID=q1)
+    assert_eq "hook: queue run -> no output" "" "$out"
+    reset; out=$(hook ORCA_TERMINAL_HANDLE=term_start)
+    assert_eq "hook: starter's own session -> picker" "" "$out"
+    in2=$(jq -c '.tool_input.questions += [.tool_input.questions[0]]' <<<"$IN")
+    reset; out=$( (cd "$wt" && env -u N1_HEADLESS -u N1_QUEUE_RUN_ID -u N1_RUN_ID -u N1_SESSION_ID bash "$P/hooks/notify-question.sh" <<<"$in2" 2>/dev/null) )
+    assert_eq "hook: two questions -> picker" "" "$out"
+    rm -f "$D/.notify-handle"; reset; out=$(hook)
+    assert_eq "hook: no handle -> picker" "" "$out"
+    assert_eq "hook: no handle -> no send" 0 "$(grep -c '<send>' "$LOG")"
+    rm -f "$N1_HOME/active-run.s-h.json" "$D/.notify-pending"
+}
+
 # --- run ---
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do "$t"; done
 echo "test_notify: $PASS passed, $FAIL failed"
