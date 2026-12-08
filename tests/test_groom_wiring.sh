@@ -73,6 +73,13 @@ has "verify upserts the ledger" 'n1_groom_ledger_upsert' $V
 has "verify writes applied 0" 'applied 0' $V
 has "verify keeps rows on Cancel and headless" 'Cancel' $V
 has "verify saves prior verdicts" 'prior.tsv' $V
+has "brief writes 12 columns" '12 tab-separated columns' $B
+has "brief column order ends summary, fit_reason, reason" 'files<TAB>summary<TAB>fit_reason<TAB>reason' $B
+has "brief: summary has no file paths" 'no file paths' $B
+has "brief: reason cap 300" 'at most 300 characters' $B
+has "brief: Refine reason names what it waits on" 'decision or missing information' $B
+has "verify prefix stores sum= and fitwhy=" 'sum=%s; fitwhy=%s; %s' $V
+has "verify documents 10-column compatibility" 'A 10-column row' $V
 
 # behavior: the validate fence applies the close rule and the row checks
 VT=$(mktemp -d)
@@ -86,8 +93,9 @@ VT=$(mktemp -d)
     DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"
     T=$'\t'
     : > "$D/pool.tsv"
-    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10 C-1; do printf '%s\t2026-01-01T00:00:00Z\tBacklog\tt\n' "$k" >> "$D/pool.tsv"; done
-    printf 'A-1\nA-2\nA-3\nA-4\nA-5\nA-6\nA-7\nA-8\nA-9\nA-10\n' > "$D/batch-00.keys"
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10 A-11 A-12 C-1; do printf '%s\t2026-01-01T00:00:00Z\tBacklog\tt\n' "$k" >> "$D/pool.tsv"; done
+    printf 'A-1\nA-2\nA-3\nA-4\nA-5\nA-6\nA-7\nA-8\nA-9\nA-10\nA-11\nA-12\n' > "$D/batch-00.keys"
+    W=$(printf 'word %.0s' $(seq 1 60))
     {
         printf 'A-1\tDONE\thigh\t%s fixed\tnone\tyes\tS\t\tf.txt\tshipped\n' "$SHA"
         printf 'A-2\tDONE\thigh\tdeadbeef0 gone\tnone\tyes\tS\t\t\tclaims done\n'
@@ -99,10 +107,12 @@ VT=$(mktemp -d)
         printf 'A-9\tDUPLICATE\thigh\tf.txt:2\tnone\tyes\tS\t\t\tno dup key\n'
         printf 'A-10\tDUPLICATE\thigh\tf.txt:2 dup=A-10 rel=bad\tnone\tyes\tS\t\ta.sh, b.sh\tself dup\n'
         printf 'X-9\tTODO\thigh\t-\tnone\tyes\tS\t\t\tnot in brief\n'
+        printf 'A-11\tTODO\thigh\t-\tnone\tno\tM\t\tf.txt\tAdds a summary; plain words\tneeds a decision; on scope\tready reason\n'
+        printf 'A-12\tTODO\thigh\t-\tnone\tyes\tS\t\t\t%s\t%s\t%s%s\n' "$W" "$W" "$W" "$W"
     } > "$D/batch-00.rows.tsv"
     printf 'C-1\t2026-01-01T00:00:00Z\tTODO\t\t\t\t%s\t2025-12-01\t1\tclass=none; old\n' "$SHA" > "$N1_HOME/groom/ledger.tsv"
     printf 'C-1 carry TODO\n' > "$D/carry.txt"
-    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10; do echo "$k verify new" >> "$D/carry.txt"; done
+    for k in A-1 A-2 A-3 A-4 A-5 A-6 A-7 A-8 A-9 A-10 A-11 A-12; do echo "$k verify new" >> "$D/carry.txt"; done
     { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
       fence "$REPO_ROOT/$V" 'groom:validate' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g" -e 's|<DEFAULT_BRANCH>|main|g' -e "s|<HEAD>|$SHA|g"
     } > "$VT/v.sh"
@@ -127,6 +137,18 @@ eq "DUPLICATE without dup= becomes REFINE" REFINE "$(vrow A-9 3)"
 eq "DUPLICATE with its own key becomes REFINE" REFINE "$(vrow A-10 3)"
 eq "files column has spaces stripped" a.sh,b.sh "$(vrow A-10 6)"
 case "$(vrow A-10 10)" in *'rel=bad'*) echo "FAIL: invalid rel= token dropped"; FAIL=1;; *) echo "PASS: invalid rel= token dropped";; esac
+# N1-710: 12-column rows carry sum= and fitwhy=; a 10-column row still validates with both empty
+eq "12-column row: summary and fit reason in the prefix, ; becomes ," \
+    'class=none; fit=no; size=M; conf=high; ev=-; sum=Adds a summary, plain words; fitwhy=needs a decision, on scope; ready reason' "$(vrow A-11 10)"
+case "$(vrow A-1 10)" in *'; sum=; fitwhy=; shipped') echo "PASS: 10-column row validates with empty summary";; *) echo "FAIL: 10-column row validates with empty summary"; FAIL=1;; esac
+P12=$(vrow A-12 10)
+S12=${P12#*sum=}; S12=${S12%%;*}
+F12=${P12#*fitwhy=}; F12=${F12%%;*}
+R12=${P12#*fitwhy=*; }
+eq "summary over 200 is cut at a word boundary" 199 "${#S12}"
+eq "fit reason over 120 is cut at a word boundary" 119 "${#F12}"
+eq "reason over 300 is cut at a word boundary" 299 "${#R12}"
+eq "cut summary ends on a whole word" word "${S12: -4}"
 rm -rf "$VT"
 
 # --- 03-rank.md
@@ -135,7 +157,8 @@ has "rank reads default goal at run time" 'skills/n1-queue/steps/goal.md' $R
 has "rank names the Default goal bullet" 'Default goal' $R
 has "rank caps Now" 'MAX_NOW' $R
 has "rank uses overlap order" 'n1_queue_overlap_order' $R
-has "rank reason cut at 80" '80 characters' $R
+has "rank reason says why this bucket" 'why this bucket' $R
+lacks "rank reason has no 80-character cut" '80 characters' $R
 has "rank places blocker before dependent" 'listed under that blocker' $R
 has "rank keeps Story children together" 'Story children' $R
 has "rank upserts buckets" 'n1_groom_ledger_upsert' $R
@@ -143,7 +166,16 @@ for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
 
 # --- 04-approve.md
 A=$G/steps/04-approve.md
-has "approval table header" '| # | Ticket | Title | Action | Why | Evidence |' $A
+has "approval table header" '| # | Ticket | Title | Action |' $A
+lacks "approval table has no Why or Evidence column" '| Why | Evidence |' $A
+for l in 'What:' 'Why this action:' 'Fit:' 'Evidence:'; do has "detail block has $l" "$l" $A; done
+has "detail block numbered like the table" '**<n>. <KEY>**' $A
+has "carried row without summary" 'summary: not re-verified' $A
+has "every Now row states fit with a reason" 'Every Now row states' $A
+has "empty fit reason on a Now row prints a literal" '`no reason given`' $A
+has "fit reason cap 120" 'at most 120 characters' $A
+lacks "approval Why is not cut at 80" '80 characters' $A
+has "edit keeps table row and block in step" 'same number as its table row' $A
 before "group order: Close before Now" '**Close**' '**Now (move to To Do)**' $A
 before "group order: Now before Move to Backlog" '**Now (move to To Do)**' '**Move to Backlog**' $A
 before "group order: Move to Backlog before Refine first" '**Move to Backlog**' '**Refine first**' $A
@@ -162,6 +194,8 @@ has "close rows need proof" 'not shown under Close' $A
 # --- 05-apply.md
 Y=$G/steps/05-apply.md
 has "comment first line format" 'N1 groom <date>: <action> - <reason> (<evidence>)' $Y
+has "apply reads Why from the detail block" '`Why this action:` line' $Y
+has "apply reads Evidence from the detail block" '`Evidence:` line' $Y
 has "comment marker line" 'n1-groom:<date>' $Y
 has "comment never starts with pipeline markers" 'never starts with Refined by N1 or Briefed by N1' $Y
 has "transition lookup first" 'TRANS_OP' $Y

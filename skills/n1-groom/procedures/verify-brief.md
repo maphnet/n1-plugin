@@ -29,6 +29,8 @@ You verify a batch of tracker tickets for a backlog grooming session. You are re
 8. Unattended fit: `yes` when an unattended pipeline run can finish it without a human decision, else `no`.
 9. Size: `S`, `M` or `L`.
 10. Touched files: repository paths the work will change, comma-separated.
+11. Summary: what the ticket asks for and why it matters, in plain English for a reader who does not know the code.
+12. Fit reason: why an unattended run can or cannot finish it.
 
 ## Verdicts
 
@@ -49,10 +51,10 @@ Evidence: first token is the proof (`<sha>` or `<path>:<line>`, or `-` when none
 
 `<BATCH_FILE>`: one markdown table
 
-| Key | Verdict | Confidence | Evidence | Class | Fit | Size | Gated until | Files | Reason |
+| Key | Verdict | Confidence | Evidence | Class | Fit | Size | Gated until | Files | Summary | Fit reason | Reason |
 
-`<ROWS_FILE>`: one line per ticket, 10 tab-separated columns, empty column left empty:
+`<ROWS_FILE>`: one line per ticket, 12 tab-separated columns, empty column left empty:
 
-`key<TAB>verdict<TAB>confidence<TAB>evidence<TAB>class<TAB>fit<TAB>size<TAB>gated_until<TAB>files<TAB>reason`
+`key<TAB>verdict<TAB>confidence<TAB>evidence<TAB>class<TAB>fit<TAB>size<TAB>gated_until<TAB>files<TAB>summary<TAB>fit_reason<TAB>reason`
 
-The reason is one line, last, at most 200 characters. Your reply text is only `done <n> rows`.
+The summary is at most 200 characters, with no file paths and no function or variable names. The fit reason is at most 120 characters. The reason is one line, last, at most 300 characters; for REFINE it names the decision or missing information the ticket waits on. No tabs in any column; no `;` in the summary or fit reason. Your reply text is only `done <n> rows`.

@@ -27,7 +27,7 @@ n1_queue_overlap_order < "$N1_HOME/groom/<GROOM_DATE>/overlap.in"
 ```
 
 5. Story children (same parent, from the links read in item 2) stay consecutive and in one bucket, the bucket of the most important child; the cap still holds: children that no longer fit in Now stay together, consecutive, at the top of Next.
-6. Reason: one per ticket, one line, `|` and newlines replaced by a space; longer than 80 characters: cut at the last word boundary at or before 80 characters and append `...`.
+6. Reason: one per ticket, one line, saying why this bucket: for Now, what makes it more important than the Next tickets; for Next and Later, what keeps it out of Now (lower importance, an open blocker, the cap). `|` and newlines replaced by a space; no length cut.
 
 Write `<N1_HOME>/groom/<GROOM_DATE>/rank.tsv` with the file write tool: one line per TODO ticket in final order, `key<TAB>bucket<TAB>reason<TAB>after<TAB>parent` (`parent`: the parent key when the parent is a Story or Epic, else empty; Step 6 uses it for `--story` commands). Then store the buckets:
 

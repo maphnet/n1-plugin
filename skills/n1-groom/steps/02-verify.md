@@ -20,7 +20,7 @@ Dispatch one general-purpose subagent (model `sonnet`) per batch, up to 4 in par
 
 ## Validate
 
-The fence enforces the row format and the close rule: a DONE, OBSOLETE or DUPLICATE verdict stays only with high confidence and a commit or file:line on `origin/<DEFAULT_BRANCH>`, and a DUPLICATE also needs a `dup=<KEY>` token that is a key other than the ticket's own (`dup=` and `rel=` tokens that are not keys are dropped); otherwise it becomes REFINE with the doubt at the start of the reason. Only keys in a batch's own `.keys` file are read from its rows file. A missing, unparseable or out-of-set row becomes REFINE low `not checked: unparseable result`. Carried tickets are copied from the ledger unchanged. Verdicts: DONE, OBSOLETE, DUPLICATE, TODO, REFINE, GATED, PARKED.
+The fence enforces the row format and the close rule: a DONE, OBSOLETE or DUPLICATE verdict stays only with high confidence and a commit or file:line on `origin/<DEFAULT_BRANCH>`, and a DUPLICATE also needs a `dup=<KEY>` token that is a key other than the ticket's own (`dup=` and `rel=` tokens that are not keys are dropped); otherwise it becomes REFINE with the doubt at the start of the reason. Only keys in a batch's own `.keys` file are read from its rows file. A missing, unparseable or out-of-set row becomes REFINE low `not checked: unparseable result`. Carried tickets are copied from the ledger unchanged. Verdicts: DONE, OBSOLETE, DUPLICATE, TODO, REFINE, GATED, PARKED. Rows have 12 columns, the last three `summary`, `fit_reason` and `reason`. A 10-column row (no summary or fit reason) still validates, with both empty. The fence caps the summary at 200 characters, the fit reason at 120 and the reason at 300, each cut at the last word boundary, and replaces `;` with `,` in the summary and fit reason, so the reason prefix `class=..; fit=..; size=..; conf=..; ev=..; sum=..; fitwhy=..; <reason>` stays parseable.
 
 ```bash
 source ~/.n1/preamble.sh
@@ -39,17 +39,27 @@ proof() { # <token>: rc 0 when it is a commit on origin/BR or a path:line that e
   n=$(git show "origin/$BR:${BASH_REMATCH[1]}" 2>/dev/null | wc -l)
   [ "${BASH_REMATCH[2]}" -ge 1 ] && [ "${BASH_REMATCH[2]}" -le "$n" ]
 }
+cap() { # <n> <text>: whitespace collapsed; longer than n: cut at the last word boundary at or before n, one trailing , . : dropped
+  local n="$1" s
+  s=$(printf '%s' "$2" | tr -s '[:space:]' ' '); s="${s# }"; s="${s% }"
+  if [ "${#s}" -gt "$n" ]; then
+    if [ "${s:$n:1}" = " " ]; then s="${s:0:$n}"; else s="${s:0:$n}"; [[ "$s" == *" "* ]] && s="${s% *}"; fi
+    s="${s% }"; s="${s%[,.:]}"
+  fi
+  printf '%s' "$s"
+}
 for KF in "$D"/batch-*.keys; do
   [ -f "$KF" ] || continue
   RF="${KF%.keys}.rows.tsv"
   while IFS= read -r K; do
     UPD=$(awk -F'\t' -v k="$K" '$1 == k { print $2; exit }' "$D/pool.tsv")
     printf '%s\t%s\n' "$K" "$(prior_verdict "$K")" >> "$D/prior.tsv"
-    k=""; IFS=$'\t' read -r k v c ev cl fit sz gu fl rs < <(awk -F'\t' -v OFS='\t' -v k="$K" \
-      '$1 == k && NF >= 10 { for (i = 1; i <= NF; i++) if ($i == "") $i = "-"; print; exit }' "$RF" 2>/dev/null)
+    k=""; IFS=$'\t' read -r k v c ev cl fit sz gu fl sm fw rs < <(awk -F'\t' -v OFS='\t' -v k="$K" \
+      '$1 == k && NF >= 10 { for (i = 1; i <= NF; i++) if ($i == "") $i = "-"; if (NF < 12) { $12 = $10; $10 = "-"; $11 = "-" } print; exit }' "$RF" 2>/dev/null)
     case "$v" in DONE|OBSOLETE|DUPLICATE|TODO|REFINE|GATED|PARKED) ;; *) k="";; esac
     case "$c" in high|medium|low) ;; *) k="";; esac
-    if [ "$k" != "$K" ]; then v=REFINE; c=low; ev=-; cl=none; fit=no; sz=-; gu=-; fl=-; rs="not checked: unparseable result"; fi
+    if [ "$k" != "$K" ]; then v=REFINE; c=low; ev=-; cl=none; fit=no; sz=-; gu=-; fl=-; sm=-; fw=-; rs="not checked: unparseable result"; fi
+    sm=$(cap 200 "${sm//;/,}"); fw=$(cap 120 "${fw//;/,}"); rs=$(cap 300 "$rs")
     case "$v" in DONE|OBSOLETE|DUPLICATE)
       if [ "$c" != high ] || ! proof "${ev%% *}"; then
         rs="possibly $(printf '%s' "$v" | tr 'A-Z' 'a-z'): not proven on $BR ($c, $ev); $rs"; v=REFINE
@@ -68,9 +78,9 @@ for KF in "$D"/batch-*.keys; do
     case "$cl" in security|architecture|public-api|none) ;; *) cl=none;; esac
     case "$fit" in yes|no) ;; *) fit=no;; esac
     [[ "$v" = GATED && "$gu" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || gu=""
-    [ "$fl" = - ] && fl=""
-    printf '%s\t%s\t%s\t\t%s\t%s\t%s\t%s\t0\tclass=%s; fit=%s; size=%s; conf=%s; ev=%s; %s\n' \
-      "$K" "$UPD" "$v" "$gu" "$fl" "$H" "$T" "$cl" "$fit" "$sz" "$c" "$ev" "$rs" >> "$D/rows.tsv"
+    [ "$fl" = - ] && fl=""; [ "$sm" = - ] && sm=""; [ "$fw" = - ] && fw=""
+    printf '%s\t%s\t%s\t\t%s\t%s\t%s\t%s\t0\tclass=%s; fit=%s; size=%s; conf=%s; ev=%s; sum=%s; fitwhy=%s; %s\n' \
+      "$K" "$UPD" "$v" "$gu" "$fl" "$H" "$T" "$cl" "$fit" "$sz" "$c" "$ev" "$sm" "$fw" "$rs" >> "$D/rows.tsv"
   done < "$KF"
 done
 grep ' carry ' "$D/carry.txt" | cut -d' ' -f1 | while IFS= read -r K; do

@@ -13,13 +13,31 @@ A ticket is "in To Do" when its `pool.tsv` status equals `TODO_STATUS` (case-ins
 
 Every other pool ticket is unchanged.
 
-Write `<N1_HOME>/groom/<GROOM_DATE>/table.md` with the file write tool and print it:
+Write `<N1_HOME>/groom/<GROOM_DATE>/table.md` with the file write tool and print it: a compact table, then one detail block per row.
 
 ```
-| # | Ticket | Title | Action | Why | Evidence |
+| # | Ticket | Title | Action |
 ```
 
-Rows are numbered from 1 across groups, in group order, each group introduced by a `**<group>**` line. Why: Rank reason for Now, the verifier reason otherwise (the text after the first `; ` that follows `ev=`; the prefix `class=...; fit=...; size=...; conf=...; ev=...;` is dropped, evidence holds no `;`), cut to 80 characters as in Step 3; a carried ticket's Why starts `carried <date>` (its ledger `date` column). Evidence: the `ev=` value. Escape `|` in every cell as a space. After the table print one line: `Unchanged: <n>`. No row at all: print "Nothing to change." and end the session.
+Rows are numbered from 1 across groups, in group order, each group introduced by a `**<group>**` line. Escape `|` in every cell as a space.
+
+After the table, one detail block per row, with the same number and in the same order:
+
+```
+**<n>. <KEY>**
+What: <summary>
+Why this action: <why>
+Fit: <yes|no> - <fit reason>
+Evidence: <evidence>
+```
+
+Values come from the row's `rows.tsv` reason prefix `class=..; fit=..; size=..; conf=..; ev=..; sum=..; fitwhy=..;` (values hold no `;`). Newlines in block text become spaces. No text is cut.
+- What: the `sum=` value. No `sum=` or an empty one (a carried row from an older session, a 10-column verifier row): `summary: not re-verified`.
+- Why this action: the Rank reason (`rank.tsv`) for Now rows; otherwise the verifier reason, the text left after dropping every leading `key=value; ` pair (the rule `n1_groom_suggest` uses). A Refine row's Why names the decision or missing information it waits on. A dependent's Why starts `after <BLOCKER>:`; a carried ticket's Why starts `carried <date>` (its ledger `date` column).
+- Fit: the `fit=` value, then ` - ` and the `fitwhy=` value when present. Every Now row states `yes` or `no` with a reason of at most 120 characters: the `fitwhy=` value; when it is empty for a row verified this session, `no reason given`; for a carried row, `not re-verified`. Other rows without `fitwhy=` show only `yes` or `no`.
+- Evidence: the `ev=` value.
+
+After the blocks print one line: `Unchanged: <n>`. No row at all: print "Nothing to change." and end the session.
 
 ## Headless
 
@@ -36,5 +54,5 @@ Ask the user one question, following `<N1_ROOT>/references/question-format.md`:
     3 — Cancel: works when nothing should change in the tracker now
 
 - **Approve:** go to Step 5 with `table.md`.
-- **Edit:** the reply removes rows by number (`drop 3, 7`) or changes a row's action (`5 Move to Backlog`, `5 Comment`; valid actions: `Close (done)`, `Close (obsolete)`, `Move to To Do`, `Move to Backlog`, `Comment`, `Link to <KEY>`). Apply the edits to `table.md`, renumber, print it again with the `Unchanged: <n>` line and ask the same question again.
+- **Edit:** the reply removes rows by number (`drop 3, 7`) or changes a row's action (`5 Move to Backlog`, `5 Comment`; valid actions: `Close (done)`, `Close (obsolete)`, `Move to To Do`, `Move to Backlog`, `Comment`, `Link to <KEY>`). Apply the edits to `table.md`: `drop` removes the table row and its detail block; renumber both so every block keeps the same number as its table row. Print it again with the `Unchanged: <n>` line and ask the same question again.
 - **Cancel:** print "Cancelled. Nothing was written to the tracker; the ledger keeps the verdict rows with applied 0." **STOP.**
