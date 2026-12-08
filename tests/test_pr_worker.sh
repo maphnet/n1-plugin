@@ -369,6 +369,7 @@ done
 for c in 'FOO="a b" echo hi' 'echo "say \"hi\""' "echo 'it'" 'echo \"x' 'git log --format="%h %s" -n 3' \
     'git log --format="$(echo "%h %s")" -n 3' 'git status  # what'"'"'s changed' 'echo "$(ls -d "$HOME"/x* 2>/dev/null)"' \
     "$(printf 'cat <<EOF\nit%ss\nEOF\necho ok' "'")" 'IFS=$'"'"'\t'"'"' read -r A B < <(echo x)' "echo \$'a\\'b;c'" "$(printf 'cat >> f <<%sEOF%s\nit%ss "x\nEOF' "'" "'" "'")" \
+    "$(printf 'cat <<%s%s\nbody\n\necho ok' "'" "'")" \
     'echo "${x:-y}"' 'BASE="${BASE:-$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed '"'s@^refs/@@'"')}"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-643: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
 done

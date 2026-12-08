@@ -679,7 +679,7 @@ def _lex(cmd: str, sep: str = ";"):
                 if m and not sub:
                     if m.end() < n and cmd[m.end()] not in " \t\n;&|<>()":
                         st["bad"] = True  # `<<E"O"F`: bash ends the body at another word than the one waited for
-                    pending.append((m.group(1) == "-", m.group(2) or m.group(3) or m.group(4)))
+                    pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
                     st["doc"] = True
                 elif sub:
                     st["bad"] = True
