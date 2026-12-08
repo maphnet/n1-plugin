@@ -269,14 +269,17 @@ n1_orca_handoff() {
                 name="${path##*/}"; a=(agent launch --worktree "path:$path" --agent claude --prompt "$prompt") ;;
         *) echo "handoff:failed (invalid mode)"; return 0 ;;
     esac
+    # N1-728 D3: the run mails this session through memory/<ID>/.notify-handle; dropped again on any failure below.
+    type n1_notify_write_handle >/dev/null 2>&1 && n1_notify_write_handle "$id"
     if ! out=$(N1_ORCA_TIMEOUT=120 n1_orca "${a[@]}"); then
         msg=$(jq -r '.error.message // empty' <<<"$out" 2>/dev/null | head -1 | tr -d '\r')
+        type n1_notify_drop >/dev/null 2>&1 && n1_notify_drop "$id"
         echo "handoff:failed (${msg:-cli error})"; return 0
     fi
     handle=$(jq -r 'first(.. | objects | (.handle?, .agentTerminalHandle?) | strings) // empty' <<<"$out" 2>/dev/null)
-    [ -n "$handle" ] || { echo "handoff:failed (no agent handle in result)"; return 0; }
+    [ -n "$handle" ] || { type n1_notify_drop >/dev/null 2>&1 && n1_notify_drop "$id"; echo "handoff:failed (no agent handle in result)"; return 0; }
     # The handle proves the agent started: only a known failure kind means not delivered (absent or any other kind, e.g. terminal|chat = accepted).
     kind=$(jq -r '(.result.launch.outcome.kind? // .result.prompt.outcome.kind? // empty)' <<<"$out" 2>/dev/null)
-    case "$kind" in failed|skipped|error) echo "handoff:failed (prompt $kind)"; return 0 ;; esac
+    case "$kind" in failed|skipped|error) type n1_notify_drop >/dev/null 2>&1 && n1_notify_drop "$id"; echo "handoff:failed (prompt $kind)"; return 0 ;; esac
     echo "handoff:ok $name $handle"
 }

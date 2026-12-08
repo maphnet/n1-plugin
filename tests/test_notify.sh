@@ -234,6 +234,35 @@ EOF
     rm -f "$D/.notify-pending"
 }
 
+test_handoff_writes_handle() {
+    local out; rm -f "$D/.notify-handle"; _N1_ORCA_ACTIVE=1; mkdir -p "$T/wt"
+    reset; out=$(ORCA_TERMINAL_HANDLE=term_start n1_orca_handoff T-1 "" launch "$T/wt")
+    has "handoff: ok" "handoff:ok" "$out"
+    assert_eq "handoff: handle file written" term_start "$(cat "$D/.notify-handle" 2>/dev/null)"
+    has "handoff: prompt unchanged" "<--prompt></n1:n1-start T-1 --no-handoff>" "$(cat "$LOG")"
+    reset; out=$(STUB_RC=1 ORCA_TERMINAL_HANDLE=term_start n1_orca_handoff T-1 "" launch "$T/wt")
+    has "handoff: failure reported" "handoff:failed" "$out"
+    assert_eq "handoff: failure drops the handle" no "$(exists "$D/.notify-handle")"
+    reset; out=$(N1_HEADLESS=1 ORCA_TERMINAL_HANDLE=term_start n1_orca_handoff T-1 "" launch "$T/wt")
+    assert_eq "handoff: headless writes none" no "$(exists "$D/.notify-handle")"
+    unset _N1_ORCA_ACTIVE
+}
+
+test_wiring_lib() {
+    has "wiring: step end mails" 'n1_notify_step "${ID:-}" "$step_name" "$outcome"' "$(cat "$REPO_ROOT/lib/step.sh")"
+    has "wiring: handoff writes the handle" 'n1_notify_write_handle "$id"' "$(cat "$REPO_ROOT/lib/host.sh")"
+    has "wiring: preamble sources notify.sh" 'lib/notify.sh' "$(cat "$REPO_ROOT/lib/preamble.sh")"
+    has "wiring: finish sends the end mail" 'n1_notify_end "$ID"' "$(cat "$REPO_ROOT/skills/n1-finish/steps/06-cleanup.md")"
+}
+
+test_step_end_calls_notify() {
+    printf 'term_start\n' > "$D/.notify-handle"
+    reset; ( ID=T-1; source "$REPO_ROOT/lib/step.sh" 2>/dev/null; source "$REPO_ROOT/lib/notify.sh"
+             n1_step_end pr 10 success >/dev/null 2>&1 )
+    has "step end: PR wake sent" "<--type><escalation>" "$(cat "$LOG")"
+    rm -f "$D/.notify-handle"
+}
+
 # --- run ---
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do "$t"; done
 echo "test_notify: $PASS passed, $FAIL failed"
