@@ -541,8 +541,18 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
 
 
 def _mask(cmd: str) -> str:
-    """Whitespace and separators inside quotes masked, so `FOO="a b" n1_step_end` keeps one assignment word."""
-    return re.sub(r"\"[^\"]*\"|'[^']*'", lambda m: re.sub(r"[\s;&|()<>`$]", "\x01", m.group()), cmd)
+    """Whitespace and separators inside quotes masked, so `FOO="a b" n1_step_end` keeps one assignment word.
+    Length-preserving and escape-aware: `\\x` outside quotes is a literal pair (no quote opens), `\\"` inside double quotes does not close."""
+    return re.sub(_QUOTE_RE, lambda m: m.group() if m.group()[0] == "\\" else re.sub(r"[\s;&|()<>`$]", "\x01", m.group()), cmd)
+
+
+_QUOTE_RE = re.compile(r"\\.|\"(?:\\.|[^\"\\])*\"|'[^']*'", re.S)
+
+
+def _unbalanced(masked: str) -> bool:
+    """A quote left after removing escape pairs and quoted spans is unterminated: the views desync, so deny (fail closed).
+    Known false denies: an apostrophe in a heredoc body, `$'..\\'..'` strings."""
+    return bool(re.search(r"[\"']", re.sub(_QUOTE_RE, "", masked)))
 
 
 def _glob_word(masked: str) -> bool:
@@ -682,6 +692,8 @@ def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:
     pr also: cleanup/step-marker/--confirmed/workspace-removal/nested n1-clean|n1-release session commands."""
     cmd = cmd.replace("\\\n", " ")
     masked = _mask(cmd)
+    if _unbalanced(masked):
+        return True
     spans: list = []
     sink = _worker_sink(masked, spans)
     if sink == 2 or _POINTER_REDIR_RE.search(re.sub(r"[\"'\\]", "", masked)):
