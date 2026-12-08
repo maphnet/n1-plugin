@@ -15,6 +15,7 @@ cat > "$T/bin/gh" <<EOF
 #!/usr/bin/env bash
 if [ "\$1" = repo ]; then [ -f "$T/gh/nwo" ] || exit 1; cat "$T/gh/nwo"; exit 0; fi
 u="\${@: -1}"; n="\${u##*/}"; f="$T/gh/state.\$n"; [ -f "\$f" ] || exit 1
+if [[ "\$*" == *isCrossRepository* ]]; then printf 'false\\t2099-01-01T00:00:00Z\\t\\n'; exit 0; fi   # N1-624 CR-4: same-repo, created after Started
 if [[ "\$*" == *"-q .headRefName "* ]]; then cat "$T/gh/own.\$n" 2>/dev/null; exit 0; fi
 if [[ "\$*" == *headRefName* ]]; then h=queue/q1-x; [ -f "$T/gh/head.\$n" ] && h=\$(cat "$T/gh/head.\$n"); m=; [ -f "$T/gh/merged.\$n" ] && m=\$(cat "$T/gh/merged.\$n"); printf '%s\t%s\n' "\$h" "\$m"; exit 0; fi
 if [[ "\$*" == *mergedAt* ]]; then cat "$T/gh/merged.\$n" 2>/dev/null; exit 0; fi
@@ -114,10 +115,10 @@ integration: queue
 ## Runs
 | Ticket | Started | Exit | Outcome | PR | Session |
 |---|---|---|---|---|---|
-| H-1 | x | 0 | pr | $U/31 | s1 |
-| H-2 | x | 0 | pr | $U/32 | s2 |
-| H-3 | x | 0 | pr | $U/33 | s3 |
-| H-4 | x | 0 | pr | https://github.com/o/other/pull/34 | s4 |
+| H-1 | 2026-01-01T00:00:00Z | 0 | pr | $U/31 | s1 |
+| H-2 | 2026-01-01T00:00:00Z | 0 | pr | $U/32 | s2 |
+| H-3 | 2026-01-01T00:00:00Z | 0 | pr | $U/33 | s3 |
+| H-4 | 2026-01-01T00:00:00Z | 0 | pr | https://github.com/o/other/pull/34 | s4 |
 EOF
 echo "{\"event\":\"final_pr_opened\",\"run_id\":\"R3\",\"pr\":\"$U/30\"}" > "$E3"
 for n in 31 32 34; do echo MERGED > "$T/gh/state.$n"; done; echo OPEN > "$T/gh/state.33"
@@ -267,8 +268,8 @@ integration: queue
 ## Runs
 | Ticket | Started | Exit | Outcome | PR | Session |
 |---|---|---|---|---|---|
-| H-1 | x | 0 | pr | $U/51 | s1 |
-| H-2 | x | 0 | pr | $U/52 | s2 |
+| H-1 | 2026-01-01T00:00:00Z | 0 | pr | $U/51 | s1 |
+| H-2 | 2026-01-01T00:00:00Z | 0 | pr | $U/52 | s2 |
 EOF
 echo "{\"event\":\"final_pr_opened\",\"run_id\":\"R5\",\"pr\":\"$U/50\"}" > "$N1_HOME/queue/q5/events.jsonl"
 echo MERGED > "$T/gh/state.50"; echo queue/q5-x > "$T/gh/head.50"; echo 2026-01-01T00:00:02Z > "$T/gh/merged.50"

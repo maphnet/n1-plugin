@@ -29,7 +29,7 @@ test_orca_stop_worker() {
     # merged and the live worker's identity dropped without closing it; a merged PR whose worker is not yet settled.
     stop_merged_fixture() {   # <tmp> <stamp 0|1> <worker row state> [Plan repo nwo, default o/r] [PR head, default u/T-A]
         orca_live_fixture "$1" https://github.com/o/r/pull/1
-        printf '#!/bin/sh\ncase "$*" in *headRefName*) echo %s ;; *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${5:-u/T-A}" "${4:-o/r}" > "$1/bin/gh"; chmod +x "$1/bin/gh"
+        printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *headRefName*) echo %s ;; *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${5:-u/T-A}" "${4:-o/r}" > "$1/bin/gh"; chmod +x "$1/bin/gh"
         n1_write_frontmatter "$1/queue.md" run_id RID
         [ "$2" = 1 ] && n1_write_frontmatter "$1/n1home/memory/T-A/overview.md" queue_run_id RID
         wl_set "$1" "$(wl_row T-A "$3" | jq -c '.resource.terminalHandle = "term-A"')"
@@ -865,7 +865,7 @@ halt_fixture() {
     printf '{"path":"/orca/wt/T-B"},{"path":"/orca/wt/T-C"},{"path":"/orca/wt/T-D"}' > "$tmp/fake/worktrees"   # three launch strikes
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/late"
     printf 'cp "%s" "%s"; rm -f "%s"\n' "$tmp/fake/late" "$tmp/n1home/memory/T-A/overview.md" "$tmp/fake/nodone.T-A" > "$tmp/fake/at.4"
-    printf '#!/bin/sh\ncase "$*" in *headRefName*) echo %s ;; *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${3:-u/T-A}" "$2" > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *headRefName*) echo %s ;; *"pr view"*) echo MERGED ;; *"repo view"*) echo %s ;; esac\n' "${3:-u/T-A}" "$2" > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
 }
 
 test_orca_halt_keeps_supervising() {

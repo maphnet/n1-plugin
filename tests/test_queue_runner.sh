@@ -2405,6 +2405,7 @@ test_status_reconcile_discovers_merged() {
     cat > "$tmp/bin/gh" <<'EOF2'
 #!/bin/sh
 case "$*" in
+    *"pr view"*isCrossRepository*) printf 'false\t2099-01-01T00:00:00Z\t\n' ;;
     *"repo view"*) echo o/r ;;
     *"pr list"*T-A*) printf 'https://github.com/o/r/pull/7\t2026-11-03T00:00:00Z\t2026-11-02T12:00:00Z\t[T-A] x\n' ;;
     *headRefName*pull/7*) echo u/T-A ;;
@@ -2439,6 +2440,7 @@ test_status_reconcile_discover_story_dup() {
         cat > "$tmp/bin/gh" <<EOF2
 #!/bin/sh
 case "\$*" in
+    *"pr view"*isCrossRepository*) printf 'false\\t2099-01-01T00:00:00Z\\t\\n' ;;
     *"repo view"*) echo o/r ;;
     *"pr list"*T-A*) printf 'https://github.com/o/r/pull/7\\t2026-11-03T00:00:00Z\\t2026-11-02T12:00:00Z\\t[T-A] x\\n' ;;
     *headRefName*pull/7*) echo u/T-A ;;
@@ -2529,6 +2531,20 @@ test_pr_owned() {
     assert_eq "pr-owned: foreign-shaped head, [T-B] title -> not owned" "no" "$(ow T-A "$u7")"
     echo 'T-A Fix it' > "$tmp/fake/gh-title.7"
     assert_eq "pr-owned: title without brackets -> not owned" "no" "$(ow T-A "$u7")"
+    echo '[T-A1] Fix it' > "$tmp/fake/gh-title.7"   # TQ-3: a shared-prefix title is not T-A's
+    assert_eq "pr-owned: [T-A1] title -> not owned" "no" "$(ow T-A "$u7")"
+    echo u/T-B > "$tmp/fake/gh-headref.7"; echo '[T-A] renamed' > "$tmp/fake/gh-title.7"   # CR-4: sibling's PR renamed to [T-A]
+    assert_eq "pr-owned: sibling's head renamed [T-A] -> not owned" "no" "$(ow T-A "$u7")"
+    echo feature/510 > "$tmp/fake/gh-headref.7"
+    printf 'true\t2099-01-01T00:00:00Z\t[T-A] fork\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: fork PR with [T-A] title -> not owned" "no" "$(ow T-A "$u7")"
+    printf 'false\t2000-01-01T00:00:00Z\t[T-A] old\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: PR created before Started -> not owned" "no" "$(ow T-A "$u7")"
+    echo u/T-A > "$tmp/fake/gh-headref.7"
+    printf 'true\t2099-01-01T00:00:00Z\t[T-A] fork\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: fork PR with */T-A head -> not owned" "no" "$(ow T-A "$u7")"
+    printf 'false\t2000-01-01T00:00:00Z\tx\n' > "$tmp/fake/gh-title.7"
+    assert_eq "pr-owned: pre-run PR with */T-A head -> not owned" "no" "$(ow T-A "$u7")"
     rm -f "$tmp/fake/gh-title.7"
     echo u/T-A > "$tmp/fake/gh-headref.7"; echo 3 > "$tmp/fake/gh-fail"
     assert_eq "pr-owned: unreadable head fails closed" "no" "$(ow T-A "$u7")"
@@ -2554,7 +2570,7 @@ test_status_reconcile_merged() {
     printf -- '---\nstep: done\nqueue_run_id: R0\n---\n## Pending\npr_url: https://github.com/o/r/pull/3\n' > "$tmp/n1home/memory/T-C/overview.md"
     for n in 1 2 3; do n1_queue_row_status "$tmp/queue.md" "$n" failed subtask-timeout; done
     printf '| T-A | 2026-11-02T00:00:00Z | | failed | | orca:task-T-A/d-T-A |\n| T-B | 2026-11-02T00:00:00Z | | failed | | orca:task-T-B/d-T-B |\n| T-C | 2026-11-02T00:00:00Z | | failed | | orca:task-T-C/d-T-C |\n' >> "$tmp/queue.md"
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-A ;; *pull/1*|*pull/3*) echo MERGED ;; *pull/2*) echo OPEN ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-A ;; *pull/1*|*pull/3*) echo MERGED ;; *pull/2*) echo OPEN ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
     : > "$tmp/events.jsonl"
     out=$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")
     assert_eq "reconcile: merged row reported" "reconciled: T-A merged" "$out"
@@ -2582,7 +2598,7 @@ test_status_reconcile_other_ticket_pr() {
     printf -- '---\nstep: done\nqueue_run_id: R1\n---\n## Pending\npr_url: https://github.com/o/r/pull/1\n' > "$tmp/n1home/memory/T-A/overview.md"
     n1_queue_row_status "$tmp/queue.md" 1 failed subtask-timeout
     printf '| T-A | 2026-11-02T00:00:00Z | | failed | | orca:task-T-A/d-T-A |\n' >> "$tmp/queue.md"
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*) echo u/T-B ;; *pull/1*) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*) echo u/T-B ;; *pull/1*) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
     : > "$tmp/events.jsonl"
     out=$(PATH="$tmp/bin:$PATH" n1_queue_reconcile "$tmp/queue.md")
     assert_eq "reconcile-other-ticket: nothing reconciled" "" "$out"
@@ -2621,7 +2637,7 @@ test_queue_reconcile_force() {
     local tmp q; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
     q="$tmp/queue/qf/queue.md"; mkdir -p "${q%/*}" "$tmp/bin"
     mkdir -p "$tmp/r"
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*) echo u/T-1 ;; *) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*) echo u/T-1 ;; *) echo MERGED ;; esac\n' > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
     cat > "$q" <<EOF
 ---
 queue_id: qf
@@ -2718,6 +2734,7 @@ EOQ
     cat > "$tmp/bin/gh" <<'GH'
 #!/bin/sh
 case "$*" in
+    *"pr view"*isCrossRepository*) printf 'false\t2099-01-01T00:00:00Z\t\n' ;;
     *"repo view"*) case "$(pwd)" in */r) echo o/r ;; */t) echo o/t ;; *) exit 1 ;; esac ;;
     *headRefName*pull/2*) echo u/T-2 ;;
     *headRefName*pull/4*) echo u/T-4 ;;
@@ -2746,7 +2763,7 @@ test_queue_close() {
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
     h="$tmp/h"; mkdir -p "$tmp/bin" "$h/queue/sentinels" "$h/queue/sessions" "$tmp/.n1/orca-home"
     mkdir -p "$tmp/norepo"   # N1-609: the reconcile repo check needs a checkout dir (not a git repo, so cleanup skips it)
-    printf '#!/bin/sh\ncase "$*" in *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *"repo view"*) echo o/r ;; *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
     chmod +x "$tmp/bin/gh"
     _mkq() { # <id> <step> <T-3 status> — T-1's PR merged (by hand), T-2's closed, T-3's open
         q="$tmp/queue/$1/queue.md"; mkdir -p "${q%/*}"
@@ -2858,7 +2875,7 @@ EOF
     _close
     assert_eq "close: runner started mid-close refused, queue kept" "1|yes|yes|15" "$rc|$(_has 'started running')|$(_qd)|$(_left)"
     stop_fake_runner
-    printf '#!/bin/sh\ncase "$*" in *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
+    printf '#!/bin/sh\ncase "$*" in *isCrossRepository*) printf "false\\t2099-01-01T00:00:00Z\\t\\n" ;; *headRefName*pull/1*) echo u/T-1 ;; *pull/1*|*pull/9*) echo MERGED ;; *pull/2*) echo CLOSED ;; *pull/3*) echo OPEN ;; esac\n' > "$tmp/bin/gh"
 
     # Identity cleanup failure keeps the queue dir and reports no success.
     _mkq q9b done failed; _ids; _orig_rm=$(declare -f n1_orca_sentinel_rm); n1_orca_sentinel_rm() { return 1; }; _close

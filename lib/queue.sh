@@ -505,8 +505,9 @@ n1_queue_pr_owned() {
     # Usage: n1_queue_pr_owned <queue.md> <ticket> <pr-url> — N1-624 SEC-1 (CWE-345): 0 only when the PR is the ticket's
     # own. The URL is child-writable and n1_queue_pr_in_repo binds it to the repo only, so a child could name another
     # ticket's MERGED PR. Refused: a URL already recorded merged on another ticket's Runs row (asymmetric: the owner's
-    # record is never blocked by a copier), or a PR whose head branch is neither <ticket> nor */<ticket> and whose title
-    # does not start "[<ticket>]" (CR-2). An unreadable head fails closed. Callers check MERGED state and the repo first, so the gh read runs only for a merge candidate.
+    # record is never blocked by a copier), or a PR that is cross-repository, created before the row's Started, or whose head
+    # is neither <ticket> nor */<ticket> and whose title does not start "[<ticket>]" (CR-2; a head naming another queue
+    # ticket never takes the title path, CR-4). An unreadable head, meta or Started fails closed. Callers check MERGED state and the repo first, so the gh read runs only for a merge candidate.
     local head
     awk -F'|' -v tk="$2" -v u="$3" '
         /^## Runs/ { r = 1; next } /^## / { r = 0 }
@@ -516,16 +517,30 @@ n1_queue_pr_owned() {
         END { exit bad }' "$1" || return 1
     head=$(n1_queue_pr_head "$3")
     [ -n "$head" ] || return 1
+    # N1-624 CR-4/SEC-3/SEC-4: the head and the title are mutable by anyone with edit rights (or a fork), so neither binds
+    # alone. Both paths also need a same-repo PR created at or after this row's Started (as n1_queue_child_merged_pr, CX-1);
+    # an unreadable field or Started fails closed. A branch from git.branchPattern need not end in the ticket key, so the
+    # "[<ticket>]" title prefix (n1-pr titles every PR so) is the second binding, under the same same-repo/created gate.
+    local cross created title start ep
+    start=$(n1_queue_started_epoch "$1" "$2"); [[ "$start" =~ ^[0-9]+$ ]] || return 1
+    IFS=$'\t' read -r cross created title < <(n1_queue_pr_meta "$3")
+    [ "$cross" = false ] && [ -n "$created" ] || return 1
+    ep=$(date -u -d "$created" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$created" +%s 2>/dev/null) || return 1
+    [[ "$ep" =~ ^[0-9]+$ ]] && [ "$ep" -ge "$start" ] || return 1
     { [ "$head" = "$2" ] || [[ "$head" == */"$2" ]]; } && return 0
-    # N1-624 CR-2: a branch from git.branchPattern ({id}, feature/{slug}) or an Orca worker need not end in the ticket key;
-    # n1-pr titles every PR "[<ticket>] ..." (the n1_queue_child_merged_pr binding), so that title prefix is the second binding.
-    [[ "$(n1_queue_pr_title "$3")" == "[$2]"* ]]
+    # Title path: a sibling's PR created during this run can be renamed "[<ticket>]", so a head that names another queue ticket refuses.
+    awk -F'|' -v tk="$2" -v h="${head##*/}" '
+        /^## Runs/ { r = 1; next } /^## / { r = 0 }
+        r { t = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); if (t != "" && t != tk && t == h) bad = 1 }
+        END { exit bad }' "$1" || return 1
+    [[ "$title" == "[$2]"* ]]
 }
 
-n1_queue_pr_title() {
-    # Usage: n1_queue_pr_title <pr-url> — N1-624: the PR title (one gh read, no retry; empty means no binding, fail closed).
+n1_queue_pr_meta() {
+    # Usage: n1_queue_pr_meta <pr-url> — N1-624: "<isCrossRepository>\t<createdAt>\t<title>" in one gh read (no retry;
+    # empty means no binding, fail closed).
     [[ "$1" =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$ ]] || return 0
-    timeout 30 gh pr view --json title -q .title -- "$1" </dev/null 2>/dev/null | head -n1 || true
+    timeout 30 gh pr view --json title,isCrossRepository,createdAt -q '[.isCrossRepository, .createdAt, .title] | @tsv' -- "$1" </dev/null 2>/dev/null | head -n1 || true
 }
 
 _n1_queue_pr_repo() {

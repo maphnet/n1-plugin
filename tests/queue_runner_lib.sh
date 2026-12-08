@@ -90,7 +90,11 @@ case "$1 $2" in
                             if (length(u) > length(p) && substr(u, length(u) - length(p) + 1) == p) { t = $2; gsub(/[[:space:]]/, "", t); print t; exit } }' "$FAKE_DIR/../queue.md" 2>/dev/null)
                 fi
                 if [ -n "$t" ]; then echo "u/$t"; else echo story/S-1; fi ;;
-            *"--json title"*) cat "$FAKE_DIR/gh-title.$pr" 2>/dev/null || true ;;   # N1-624 CR-2: PR title (default empty)
+            *"--json title"*) # N1-624 CR-4: "<cross>\t<createdAt>\t<title>"; gh-title.<pr#> holds a full TSV or a bare title (same-repo, created 2099); absent -> empty title
+                f="$FAKE_DIR/gh-title.$pr"
+                if [ ! -f "$f" ]; then printf 'false\t2099-01-01T00:00:00Z\t\n'
+                elif grep -q "$(printf '\t')" "$f"; then cat "$f"
+                else printf 'false\t2099-01-01T00:00:00Z\t%s\n' "$(cat "$f")"; fi ;;
             *headRefOid*) cat "$v" 2>/dev/null || exit 1 ;;   # N1-292: n1_queue_pr_view (TSV state, base, head)
             *) # N1-422: gh-state-seq answers one line per state read (last line repeats); absent -> gh-state
                 if [ -s "$FAKE_DIR/gh-state-seq" ]; then
