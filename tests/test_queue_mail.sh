@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# Tests for the N1-726 session mail (lib/queue.sh): handle record, type table, send argv, failure path, dedupe,
+# strip/cut and parity with n1_queue_watch. The Orca CLI is a stub that logs its argv.
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PASS=0
+FAIL=0
+
+assert_eq() {
+    local label="$1" expected="$2" actual="$3"
+    if [ "$expected" = "$actual" ]; then
+        echo "PASS: $label"; PASS=$((PASS+1))
+    else
+        echo "FAIL: $label (expected=[$expected] actual=[$actual])"; FAIL=$((FAIL+1))
+    fi
+}
+has()   { case "$3" in *"$2"*) assert_eq "$1" yes yes ;; *) assert_eq "$1" yes "no: $3" ;; esac; }
+lacks() { case "$3" in *"$2"*) assert_eq "$1" absent "present: $3" ;; *) assert_eq "$1" absent absent ;; esac; }
+
+HOME_DIR=$(mktemp -d); trap 'rm -rf "$HOME_DIR"' EXIT
+printf '{"queue":{"pollSeconds":1}}' > "$HOME_DIR/config.json"
+export CLAUDE_PLUGIN_ROOT="$REPO_ROOT" REPO_ROOT N1_HOME="$HOME_DIR" N1_SESSION_ID=sessA
+: "${ID:=}"; export ID
+source "${REPO_ROOT}/lib/config.sh"
+declare -F n1_orca >/dev/null || source "${REPO_ROOT}/lib/host.sh"
+source "${REPO_ROOT}/lib/frontmatter.sh"
+source "${REPO_ROOT}/lib/queue.sh"
+
+# Stub Orca CLI: one argv line per call in $ORCA_STUB_LOG (args wrapped in <>), each --body value as its own
+# record in $ORCA_STUB_BODIES (records end with a line "--END--"); exits $ORCA_STUB_RC after $ORCA_STUB_SLEEP s.
+STUB="$HOME_DIR/orca-stub"
+cat > "$STUB" <<'EOF'
+#!/usr/bin/env bash
+sleep "${ORCA_STUB_SLEEP:-0}"
+printf '<%s>' "$@" | tr '\n' ' ' >> "$ORCA_STUB_LOG"; echo >> "$ORCA_STUB_LOG"
+prev=""; for a in "$@"; do [ "$prev" = --body ] && printf '%s\n--END--\n' "$a" >> "$ORCA_STUB_BODIES"; prev="$a"; done
+exit "${ORCA_STUB_RC:-0}"
+EOF
+chmod +x "$STUB"
+export ORCA_STUB_LOG="$HOME_DIR/stub.log" ORCA_STUB_BODIES="$HOME_DIR/stub.bodies"
+
+reset_stub() { : > "$ORCA_STUB_LOG"; : > "$ORCA_STUB_BODIES"; unset ORCA_STUB_RC ORCA_STUB_SLEEP; }
+calls() { [ -s "$ORCA_STUB_LOG" ] && wc -l < "$ORCA_STUB_LOG" | tr -d ' ' || echo 0; }
+# newq <name> [handle] — queue dir with queue.md; a handle is written as mail_handle.
+newq() {
+    local q="$HOME_DIR/queue/$1"; mkdir -p "$q"; : > "$q/events.jsonl"
+    printf -- '---\nqueue_id: %s\nrun_id: R1\nstep: run\n---\n\n## Plan\n' "$1" > "$q/queue.md"
+    [ -n "${2:-}" ] && n1_write_frontmatter "$q/queue.md" mail_handle "$2"
+    printf '%s' "$q"
+}
+ev() { local q="$1"; shift; N1_QUEUE_MAIL_SYNC=1 ORCA_CLI_COMMAND="$STUB" ORCA_TERMINAL_HANDLE=term_coord \
+    n1_queue_event "$q/events.jsonl" "$(basename "$q")" R1 "$@"; }
+
+test_type_table() {
+    local row e o r want
+    while IFS='|' read -r e o r want; do
+        assert_eq "type: $e/$o/$r" "$want" "$(_n1_queue_mail_type "$e" "$o" "$r")"
+    done <<'EOF'
+escalated|||escalation
+worker_owed|||escalation
+stalled|||escalation
+halted|||escalation
+queue_done|||escalation
+worker_stopped||stopped (errored) exit 1|escalation
+worker_stopped||finished|
+ticket_finished|pr||escalation
+ticket_finished|failed||escalation
+ticket_finished|stopped||escalation
+ticket_finished|merged||status
+ticket_finished|closed||status
+ticket_finished|deferred||status
+ticket_finished|no-pr||status
+ticket_finished|brand-new||status
+answered|||status
+escalation_retracted|||status
+ticket_comment|||status
+ticket_replan|||status
+slot_held|||status
+ticket_add_rejected|||status
+answer_delivered|||
+unblocked|||
+ticket_started|||
+halt_draining|||
+EOF
+}
+
+test_send_argv() {
+    reset_stub
+    local q; q=$(newq send1 term_main)
+    ev "$q" escalated ticket=T-1 reason="Pick A or B"
+    local log; log=$(cat "$ORCA_STUB_LOG")
+    has "argv: orchestration send" "<orchestration><send>" "$log"
+    has "argv: to the recorded handle" "<--to><term_main>" "$log"
+    has "argv: escalation type" "<--type><escalation>" "$log"
+    has "argv: from the writer's own terminal" "<--from><term_coord>" "$log"
+    has "argv: subject" "<--subject><n1-queue send1: T-1 escalated>" "$log"
+    has "argv: body is the watch text" "<--body><n1-queue send1: T-1 needs you: Pick A or B>" "$log"
+    has "argv: full receipt and json" "<--full><--json>" "$log"
+    assert_eq "argv: events.jsonl line written" 1 "$(wc -l < "$q/events.jsonl" | tr -d ' ')"
+    reset_stub
+    ev "$q" ticket_finished ticket=T-2 outcome=merged pr=https://x/pr/2
+    has "argv: merged is passive status" "<--type><status>" "$(cat "$ORCA_STUB_LOG")"
+    has "argv: merged body" "<--body><n1-queue send1: T-2 finished: merged https://x/pr/2>" "$(cat "$ORCA_STUB_LOG")"
+    reset_stub
+    ev "$q" queue_done reason="2 PRs"
+    has "argv: queue_done subject has no ticket" "<--subject><n1-queue send1: queue_done>" "$(cat "$ORCA_STUB_LOG")"
+}
+
+test_no_handle_no_mail() {
+    reset_stub
+    local q; q=$(newq none1)
+    ev "$q" escalated ticket=T-1 reason="q"
+    assert_eq "no handle: no send" 0 "$(calls)"
+    local q2="$HOME_DIR/queue/none2"; mkdir -p "$q2"; : > "$q2/events.jsonl"   # no queue.md at all
+    ev "$q2" halted reason="x"
+    assert_eq "no queue.md: no send" 0 "$(calls)"
+    assert_eq "no queue.md: event still written" 1 "$(wc -l < "$q2/events.jsonl" | tr -d ' ')"
+}
+
+test_silent_events() {
+    reset_stub
+    local q; q=$(newq silent1 term_main)
+    ev "$q" answer_delivered ticket=T-1
+    ev "$q" worker_stopped ticket=T-1 reason="finished"
+    ev "$q" ticket_started ticket=T-2
+    ev "$q" unblocked ticket=T-1
+    assert_eq "silent: no mail for answer_delivered, plain stop, start, unblocked" 0 "$(calls)"
+}
+
+test_send_failure() {
+    local q rc; q=$(newq fail1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" escalated ticket=T-1 reason="q1" 2>"$HOME_DIR/err"; rc=$?
+    assert_eq "failure: n1_queue_event returns 0" 0 "$rc"
+    assert_eq "failure: event kept in events.jsonl" escalated "$(jq -r .event "$q/events.jsonl")"
+    has "failure: logged to stderr" "n1-queue: mail send failed (escalated T-1 rc=1)" "$(cat "$HOME_DIR/err")"
+    assert_eq "failure: marker row" "escalated T-1 1" "$(awk -F'\t' '{ print $2, $3, $4 }' "$q/.mail-failed")"
+    unset ORCA_STUB_RC
+    N1_QUEUE_MAIL_SYNC=1 ORCA_CLI_COMMAND="$HOME_DIR/missing" n1_queue_event "$q/events.jsonl" fail1 R1 halted reason=x 2>/dev/null; rc=$?
+    assert_eq "failure: missing CLI returns 0" 0 "$rc"
+    assert_eq "failure: missing CLI recorded as 127" 127 "$(tail -1 "$q/.mail-failed" | cut -f4)"
+    has "failure: --status shows it" "2 send failure(s)" "$(n1_queue_mail_status "$q/queue.md")"
+}
+
+test_escalation_dedupe() {
+    reset_stub
+    local q; q=$(newq dd1 term_main)
+    ev "$q" escalated ticket=T-1 reason="same q"
+    ev "$q" escalated ticket=T-1 reason="same q"
+    assert_eq "dedupe: identical escalation mailed once" 1 "$(calls)"
+    ev "$q" escalated ticket=T-1 reason="other q"
+    assert_eq "dedupe: a new question mails" 2 "$(calls)"
+    ev "$q" answer_delivered ticket=T-1
+    ev "$q" escalated ticket=T-1 reason="other q"
+    assert_eq "dedupe: answer_delivered resets, re-ask mails" 3 "$(calls)"
+}
+
+test_failed_escalation_retries() {
+    local q; q=$(newq rt1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" escalated ticket=T-1 reason="same q" 2>/dev/null
+    unset ORCA_STUB_RC
+    ev "$q" escalated ticket=T-1 reason="same q"
+    assert_eq "retry: failed escalation is mailed again" 2 "$(calls)"
+    ev "$q" escalated ticket=T-1 reason="same q"
+    assert_eq "retry: delivered escalation stays deduped" 2 "$(calls)"
+}
+
+test_record_fail_closed() {
+    local q out rc; q=$(newq rc1 term_main)
+    mkdir "$q/.mail-relayed"; touch "$q/.mail-relayed/x"; chmod -w "$q/.mail-relayed" "$q"
+    out=$(ORCA_TERMINAL_HANDLE=term_main n1_queue_mail_handle_record "$q/queue.md" 2>"$HOME_DIR/err"); rc=$?
+    chmod +w "$q" "$q/.mail-relayed"
+    assert_eq "record: failed dedupe reset returns 1" 1 "$rc"
+    assert_eq "record: failed dedupe reset prints mail:no" mail:no "$out"
+    has "record: failed dedupe reset reports on stderr" "cannot reset" "$(cat "$HOME_DIR/err")"
+    rm -rf "$q/.mail-relayed"
+    chmod -w "$q/queue.md" "$q"
+    out=$(ORCA_TERMINAL_HANDLE= n1_queue_mail_handle_record "$q/queue.md" 2>"$HOME_DIR/err"); rc=$?
+    chmod +w "$q" "$q/queue.md"
+    assert_eq "record: failed clear returns 1" 1 "$rc"
+    has "record: failed clear reports on stderr" "cannot clear mail_handle" "$(cat "$HOME_DIR/err")"
+}
+
+test_strip_and_cut() {
+    reset_stub
+    local q long body; q=$(newq sc1 term_main)
+    long=$(printf 'x%.0s' $(seq 1 400))
+    ev "$q" stalled ticket=T-1 reason=$'bad\x1b[31mred '"$long"
+    body=$(sed '/^--END--$/d' "$ORCA_STUB_BODIES")
+    lacks "strip: no ESC in the body" $'\x1b' "$body"
+    has "strip: control char replaced by a space" "bad [31mred " "$body"
+    assert_eq "cut: reason capped at 300" 300 "$(printf '%s' "$body" | sed -E 's/^n1-queue sc1: T-1 may be stalled \((.*)\)$/\1/' | tr -d '\n' | wc -c | tr -d ' ')"
+}
+
+test_background_send() {
+    reset_stub
+    local q start; q=$(newq bg1 term_main)
+    export ORCA_STUB_SLEEP=2
+    start=$SECONDS
+    ORCA_CLI_COMMAND="$STUB" ORCA_TERMINAL_HANDLE=term_coord n1_queue_event "$q/events.jsonl" bg1 R1 halted reason=x
+    assert_eq "background: event write does not wait for the send" yes "$([ $((SECONDS - start)) -lt 2 ] && echo yes || echo no)"
+    wait
+    assert_eq "background: send completed" 1 "$(calls)"
+    unset ORCA_STUB_SLEEP
+}
+
+# watch <secs> <n1_queue_watch args...> — same helper as tests/test_queue_watch.sh.
+watch() {
+    local secs="$1"; shift
+    timeout "$secs" bash -c 'source "$REPO_ROOT/lib/config.sh"; source "$REPO_ROOT/lib/frontmatter.sh"; source "$REPO_ROOT/lib/queue.sh"; sleep() { [ "$1" = "${poll:-30}" ] && exit 124; command sleep "$@"; }; n1_queue_watch "$@"' _ "$@"
+}
+
+test_text_matches_watch() {
+    reset_stub
+    local q mail seen; q=$(newq par1 term_main)
+    ev "$q" escalated ticket=T-1 session=0000abcd reason="Pick A or B"
+    ev "$q" escalated ticket=T-2 session=orca:term_w reason="Which DB?"
+    printf '{"question":"Which DB?","options":["pg","mysql"],"alternatives":{"pg":"fast"},"recommended":"pg","rationale":"already deployed"}' > "$q/.question-T-10.json"
+    ev "$q" escalated ticket=T-10 session=0000abcd reason="Which DB?"
+    ev "$q" escalated ticket=T-11 session=orca:term_w reason='{"question":"Ship now?","options":["yes","no"],"rationale":"CI green"}'
+    ev "$q" answered ticket=T-1
+    ev "$q" stalled ticket=T-3 reason="no beacon 30m"
+    ev "$q" worker_stopped ticket=T-4 reason="stopped (errored) exit 2"
+    ev "$q" worker_owed ticket=T-5
+    ev "$q" ticket_comment ticket=T-6 reason="please rename"
+    ev "$q" ticket_finished ticket=T-7 outcome=pr pr=https://x/pr/7 reason="CI green"
+    ev "$q" ticket_add_rejected ticket=T-8 reason="blocker-not-in-queue T-9"
+    ev "$q" halted reason="3 failures"
+    mail=$(sed '/^--END--$/d' "$ORCA_STUB_BODIES")
+    seen=$(watch 10 "$q" R1 "$$" 0)
+    assert_eq "parity: mail bodies equal the watch output" "$seen" "$mail"
+    has "parity: question file rendered" "Recommended: pg" "$mail"
+    has "parity: packed reason rendered" "  Q: Ship now?" "$mail"
+}
+
+test_record_valid() {
+    local q out; q=$(newq rec1)
+    : > "$q/.mail-relayed"
+    out=$(ORCA_TERMINAL_HANDLE=term_main ORCA_CLI_COMMAND="$STUB" n1_queue_mail_handle_record "$q/queue.md")
+    assert_eq "record: valid handle prints mail:yes" mail:yes "$out"
+    assert_eq "record: handle written" term_main "$(n1_read_frontmatter "$q/queue.md" mail_handle)"
+    assert_eq "record: dedupe file reset at launch" no "$([ -e "$q/.mail-relayed" ] && echo yes || echo no)"
+}
+
+test_record_invalid() {
+    local q out h
+    for h in $'term_a\nstep: done' 'term;rm' '' '-term'; do
+        q=$(newq rec2 term_stale)
+        out=$(ORCA_TERMINAL_HANDLE="$h" ORCA_CLI_COMMAND="$STUB" n1_queue_mail_handle_record "$q/queue.md")
+        assert_eq "record: bad handle [$h] prints mail:no" mail:no "$out"
+        assert_eq "record: bad handle [$h] clears the key" "" "$(n1_read_frontmatter "$q/queue.md" mail_handle)"
+        assert_eq "record: bad handle [$h] keeps step" run "$(n1_read_frontmatter "$q/queue.md" step)"
+    done
+    q=$(newq rec3)
+    out=$(ORCA_TERMINAL_HANDLE=term_main ORCA_CLI_COMMAND="$HOME_DIR/missing" n1_queue_mail_handle_record "$q/queue.md")
+    assert_eq "record: no executable CLI prints mail:no" mail:no "$out"
+    out=$(unset ORCA_TERMINAL_HANDLE; ORCA_CLI_COMMAND="$STUB" n1_queue_mail_handle_record "$q/queue.md")
+    assert_eq "record: no handle env prints mail:no" mail:no "$out"
+}
+
+test_record_resume() {
+    local q; q=$(newq rec4 term_old)
+    ORCA_TERMINAL_HANDLE=term_new ORCA_CLI_COMMAND="$STUB" n1_queue_mail_handle_record "$q/queue.md" >/dev/null
+    assert_eq "resume: another session re-records its handle" term_new "$(n1_read_frontmatter "$q/queue.md" mail_handle)"
+    (unset ORCA_TERMINAL_HANDLE; n1_queue_mail_handle_record "$q/queue.md" >/dev/null)
+    assert_eq "resume: non-Orca session clears the handle" "" "$(n1_read_frontmatter "$q/queue.md" mail_handle)"
+}
+
+test_status_line() {
+    local q; q=$(newq st1)
+    assert_eq "status: no handle prints nothing" "" "$(n1_queue_mail_status "$q/queue.md")"
+    n1_write_frontmatter "$q/queue.md" mail_handle term_main
+    assert_eq "status: handle, no failures" "Mail: session term_main; no send failures" "$(n1_queue_mail_status "$q/queue.md")"
+    printf '2026-12-08T10:00:00Z\tescalated\tT-1\t1\n2026-12-08T10:01:00Z\thalted\t\t127\n' > "$q/.mail-failed"
+    assert_eq "status: failures counted, last named" \
+        "Mail: session term_main; 2 send failure(s), last 2026-12-08T10:01:00Z halted  (events.jsonl keeps every event)" \
+        "$(n1_queue_mail_status "$q/queue.md")"
+    n1_write_frontmatter "$q/queue.md" mail_handle 'bad;handle'
+    assert_eq "status: invalid handle prints nothing" "" "$(n1_queue_mail_status "$q/queue.md")"
+}
+
+test_record_valid
+test_record_invalid
+test_record_resume
+test_status_line
+test_type_table
+test_send_argv
+test_no_handle_no_mail
+test_silent_events
+test_send_failure
+test_escalation_dedupe
+test_failed_escalation_retries
+test_record_fail_closed
+test_strip_and_cut
+test_background_send
+test_text_matches_watch
+
+echo "Results: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
