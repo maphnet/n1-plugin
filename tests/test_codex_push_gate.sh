@@ -66,6 +66,11 @@ echo s > .env; echo o > .github/other.yml; git add -A; git commit -qm mixed; MTI
 eq "secret+CI block: reset, no patch token" "push:blocked paths=.env .github/other.yml reset=$MTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
 eq "secret+CI block: patch not written" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
 git reset -q --hard "$MTIP"; git reset -q --hard HEAD~1
+# N1-669: git C-quotes a name with ", \ or a control char ("q\"x.pem"), which defeats SECDENY; quoted names fail closed as secret.
+echo s > 'q"x.pem'; git add -A; git commit -qm quoted; QTIP=$(git rev-parse HEAD); rm -f "$TMP/fix.patch"
+eq "quoted secret path: reset, no patch token" "push:blocked paths=\"q\\\"x.pem\" reset=$QTIP" "$(bash "$G" "$TMP/start" "$TMP/allowed" "$TMP/fix.patch")"
+eq "quoted secret path: patch not written" "none" "$([ -e "$TMP/fix.patch" ] && echo exists || echo none)"
+git reset -q --hard "$QTIP"; git reset -q --hard HEAD~1
 git mv b.txt c.txt; git commit -qm rename; printf 'a.txt\nc.txt\n' > "$TMP/allowed-c"
 eq "rename source not hidden" "push:blocked paths=b.txt" "$(bash "$G" "$TMP/start" "$TMP/allowed-c")"
 git reset -q --hard HEAD~2
