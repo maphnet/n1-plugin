@@ -643,6 +643,7 @@ test_final_pr_wiring() {
     local r="$REPO_ROOT/skills/n1-queue/steps/report.md" a="$REPO_ROOT/references/architecture.md" u="$REPO_ROOT/skills/n1-queue/steps/run.md"
     assert_eq "final wiring: --status prints Final PRs" yes "$(grep -qF 'Final PRs (repo, PR, draft, mergeable, note):' "$r" && echo yes || echo no)"
     assert_eq "final wiring: summary reads Final PRs" yes "$(grep -qF 'FINAL=$(n1_queue_final_prs "$QUEUE_FILE" "$(dirname "$QUEUE_FILE")/events.jsonl" "$RUN_ID")' "$r" && echo yes || echo no)"
+    assert_eq "final wiring: --status awaiting count line (N1-708)" yes "$(grep -qF "FW=\$(n1_queue_final_prs \"\$QUEUE_FILE\" \"\$QUEUE_DIR/events.jsonl\" \"\$(n1_read_frontmatter \"\$QUEUE_FILE\" run_id)\" | awk -F'\\t' '\$5 ~ /waits: /' | wc -l" "$r" && grep -qF 'Final PRs awaiting a human (counted as awaiting in the digest): $FW' "$r" && echo yes || echo no)"
     assert_eq "final wiring: final lines above per-child lines" yes "$(grep -qF 'above the per-child lines' "$r" && echo yes || echo no)"
     assert_eq "final wiring: halted summary lists merged children" yes "$(grep -qF 'merged into `story/<STORY_ID>`' "$r" && echo yes || echo no)"
     assert_eq "final wiring: events documented" yes "$(grep -qF '`final_pr_opened`' "$a" && grep -qF '`final_pr_failed`' "$a" && echo yes || echo no)"
