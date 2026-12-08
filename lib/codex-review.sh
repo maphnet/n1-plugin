@@ -98,6 +98,21 @@ n1_codex_gate_check() {   # ID
     if [ -n "$s" ] && [ "$s" = "$(git rev-parse HEAD 2>/dev/null)" ]; then rm -f "$m"; return 0; fi
     echo "push:blocked-by-codex-gate"; return 1
 }
+# N1-522 (CX-1): copy of untracked_at_bad in scripts/codex-push-gate.sh (keep in sync). reset --keep overwrites ignored files, so a file,
+# dir or symlink untracked at (or under, or at an ancestor of) a changed path means the tip must be kept. Paths on stdin; no repo root fails closed.
+_n1_codex_untracked_at() {
+    local R p a; R=$(git rev-parse --show-toplevel 2>/dev/null); [ -n "$R" ] || return 0
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        [[ $p == \"* ]] && return 0
+        { [ -e "$R/$p" ] || [ -L "$R/$p" ]; } && ! git -C "$R" --literal-pathspecs ls-files --error-unmatch -- "$p" >/dev/null 2>&1 && return 0
+        [ -n "$(git -C "$R" --literal-pathspecs ls-files --others -- "$p" 2>/dev/null | head -c1)" ] && return 0
+        a=$p; while [[ $a == */* ]]; do a=${a%/*}
+            { [ -L "$R/$a" ] || [ -f "$R/$a" ]; } && ! git -C "$R" --literal-pathspecs ls-files --error-unmatch -- "$a" >/dev/null 2>&1 && return 0
+        done
+    done
+    return 1
+}
 # N1-522: bare gate-unavailable reset for the scope-gate wrappers (n1_review_fix_scope, codex-triage.md Scope Gate).
 # Saves git diff --binary START HEAD to memory/<ID>/codex-blocked-fix.patch (mode 600) before git reset --keep START.
 # Prints " reset=<TIP> patch=<file>"; " reset=<TIP>" when a secret path is in the range (no patch, same rule as
@@ -112,6 +127,8 @@ n1_codex_unavail_reset() {   # ID START TIP
     logp=$(git -c core.quotePath=false log --no-renames --name-only --format= "$start"..HEAD 2>/dev/null) \
         && diffp=$(git -c core.quotePath=false diff --no-renames --name-only "$start" HEAD 2>/dev/null) \
         || { echo " kept=$tip"; return 0; }
+    # CX-1: both resets below would overwrite an untracked/ignored file at a changed path.
+    _n1_codex_untracked_at <<<"$logp"$'\n'"$diffp" && { rm -f "$patch"; echo " kept=$tip"; return 0; }
     while IFS= read -r p; do
         [ -n "$p" ] || continue
         if [[ $p == \"* ]] || grep -qE "$SECDENY" <<<"${p%.env.example}"; then

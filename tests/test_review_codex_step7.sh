@@ -201,6 +201,16 @@ has "unavail: unwritable patch keeps the commits" "$OUT" "push:blocked paths=gat
 eq "unavail: HEAD unchanged when the patch cannot be written" "$TIP" "$(git rev-parse HEAD)"
 [ -e "$MEM/codex-gate-blocked" ] && ok "unavail: kept= writes the push block" || no "unavail: kept= writes the push block"
 rmdir "$P"; rm -f "$MEM/codex-gate-blocked"; git reset -q --keep "$START"
+# CX-1: an ignored local file at a path the fix created is not overwritten by the reset: tip kept, marker written.
+printf 'ign.txt\n' >> "$(git rev-parse --git-dir)/info/exclude"
+echo orig > ign.txt; git add -f ign.txt; gc -m ign-base; START=$(git rev-parse HEAD)
+git rm -q --cached ign.txt; gc -m ign-untrack-fix; TIP=$(git rev-parse HEAD); echo local > ign.txt
+OUT=$(unavail "$START")
+has "unavail: untracked collision keeps the tip" "$OUT" "kept=$TIP"
+eq "unavail: HEAD unchanged on collision" "$TIP" "$(git rev-parse HEAD)"
+eq "unavail: ignored file intact" "local" "$(cat ign.txt)"
+[ -e "$MEM/codex-gate-blocked" ] && ok "unavail: collision writes the push block" || no "unavail: collision writes the push block"
+rm -f "$MEM/codex-gate-blocked" "$P" ign.txt; git reset -q --hard "$START"
 # Secret path in the range: no patch (a stale one is removed), commits still dropped.
 echo stale > "$P"
 START=$(git rev-parse HEAD); echo s > .env.local; git add .env.local; gc -m secret-fix; TIP=$(git rev-parse HEAD)
