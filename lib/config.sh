@@ -1299,7 +1299,9 @@ _n1_nopr_base() {
 
 # N1-339: ticket-keyed cleanup, the one entry point for n1-finish (last action), n1-clean --ticket and n1-clean general mode.
 # Usage: n1_clean_ticket <ID> <finish|clean|queue|general|merged-nopr> [<headRef> <oid> <defaultBranch>]
-# merged-nopr (N1-583, n1-clean general mode after the user confirmed): no PR; the workspace_path tree is removed when
+#        n1_clean_ticket <ID> merged-nopr [<path>]
+# merged-nopr (N1-583, n1-clean general mode after the user confirmed): no PR; the confirmed <path> (N1-600; a registered
+# linked worktree, else no-workspace) or, without <path>, the workspace_path tree is removed when
 # clean and its HEAD is an ancestor of origin/<default>; extra skips: no-base | spike | no-workspace.
 # finish passes the PR facts it already has (local merge: empty oid). Other triggers read pr_url from overview
 # (## Pending or ## Finish), require gh state MERGED and take headRefName/headRefOid/baseRefName from it; anything else
@@ -1309,12 +1311,12 @@ _n1_nopr_base() {
 # kills the terminal (and this session) running there; a surviving session overwrites it with the real tokens.
 n1_clean_ticket() {
     local id="${1:-}" trig="${2:-clean}" hr="${3:-}" oid="${4:-}" def="${5:-}"
-    local url="" res="" st="" a main top="" gate="" out toks b="" nof=1
+    local url="" res="" st="" a main top="" gate="" out toks b="" nof=1 want=""
     [ "$trig" = finish ] && nof=0
     [[ "$id" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || id=""
     if [ "$trig" = merged-nopr ]; then
         [ -n "$id" ] || { echo "cleanup:skipped (invalid-id)"; return 0; }
-        IFS=$'\t' read -r def oid <<<"$(_n1_nopr_base)"; hr=""
+        IFS=$'\t' read -r def oid <<<"$(_n1_nopr_base)"; want="$hr"; hr=""
         [ -n "$oid" ] || { _n1_clean_record "$id" "$trig" "cleanup:skipped (no-base)" "" ""; echo "cleanup:skipped (no-base)"; return 0; }
     elif [ "$trig" != finish ]; then
         [ -n "$id" ] || { echo "cleanup:skipped (invalid-id)"; return 0; }
@@ -1339,7 +1341,10 @@ n1_clean_ticket() {
     if [ -z "$top" ]; then
         # N1-583: a detached, re-branched or no-PR tree is located by overview workspace_path first (n1_find_workspace)
         # and always gated, never forced: its HEAD must be an ancestor of the merged oid.
-        top=$(n1_find_workspace "$id"); [ "$top" = "$main" ] && top=""
+        if [ -n "$want" ]; then   # N1-600: the confirmed path only, never another tree of the same ID
+            top=$(_n1_wt_records | tail -n +2 | P="$want" awk -F'\t' '$1 == ENVIRON["P"] {print $1; exit}')
+        else top=$(n1_find_workspace "$id"); fi
+        [ "$top" = "$main" ] && top=""
         b=$(_n1_wt_records | P="$top" awk -F'\t' 'ENVIRON["P"] != "" && $1 == ENVIRON["P"] {print substr($2, 12); exit}')
         case "$b" in spike/*) top="" ;; esac   # N1-577: a spike worktree is never the ticket's workspace
         [ -n "$top" ] && nof=1

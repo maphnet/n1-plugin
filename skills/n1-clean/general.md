@@ -118,9 +118,9 @@ Only the groups selected in Step 3. Process the worktree that contains the curre
 3. **No-PR worktrees** (interactive only): one call per entry; record its tokens:
    ```bash
    source ~/.n1/preamble.sh
-   n1_clean_ticket "<ID>" merged-nopr
+   n1_clean_ticket "<ID>" merged-nopr "<path>"
    ```
-   Extra tokens: `cleanup:skipped (<spike|no-workspace|no-base|not-done>)`. Workspace-manager worktrees are removed through the workspace manager inside the helper (`n1_orca_owns`); never remove a worktree with plain git yourself.
+   `<path>` is the row's third field: only that confirmed tree is removed, and a path no longer registered as a linked worktree gives `cleanup:skipped (no-workspace)`. Extra tokens: `cleanup:skipped (<spike|no-workspace|no-base|not-done>)`. Workspace-manager worktrees are removed through the workspace manager inside the helper (`n1_orca_owns`); never remove a worktree with plain git yourself.
 4. **Empty directories** (interactive only): `rmdir -- "<path>"` per entry (never `rm -r`); a directory that is no longer empty stays.
 5. **Stale markers** (interactive only): one call per entry:
    ```bash
