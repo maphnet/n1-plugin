@@ -162,11 +162,12 @@ merged_sweep_run() {   # <tmp> <worker-list liveness verdict>: T-A pr (GitHub UR
     # $3 = idle (ticket memory old) or active (a resumed worker keeps writing it, so it is fresh)
     mkdir -p "$tmp/n1home/memory/T-A"; echo x >> "$tmp/n1home/memory/T-A/notes.md"
     # (aged on tick 3: worker-start writes the overview at launch)
-    [ "${3:-}" = active ] || printf "find '%s' -type f -exec touch -d '2 hours ago' {} +\n" "$tmp/n1home/memory/T-A" >> "$tmp/fake/at.3"
+    [ "${3:-}" = active ] || [ "${3:-}" = finished ] || printf "find '%s' -type f -exec touch -d '2 hours ago' {} +\n" "$tmp/n1home/memory/T-A" >> "$tmp/fake/at.3"
     # beacon: memory aged, only a fresh progress beacon (re-written by the at.* hooks) shows activity
+    [ "${3:-}" != finished ] || printf '## Finish\n' >> "$tmp/fake/overview.T-A"   # N1-725: finish ran outside the runner
     [ "${3:-}" != beacon ] || for i in 3 4 5 6 7 8; do printf "printf '%%s\\tci\\n' \"\$(date +%%s)\" > '%s/.hb-T-A'\n" "$tmp" >> "$tmp/fake/at.$i"; done
     [ -z "${4:-}" ] || printf 'old-run\n%s\n' "$4" > "$tmp/.chained-T-A"
-    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > "$tmp/rc"   # runner exit code
 }
 
 # Codex: a marker still pending (crash before the runner's -fin launch was confirmed) must not suppress the owed finish;
@@ -209,6 +210,21 @@ test_orca_merged_sweep_skips_beaconing_deferred() {   # N1-478 CR-1: a fresh bea
     merged_sweep_run "$tmp" unverifiable beacon
     assert_eq "merged-sweep: beaconing deferred worker not settled" "0|0" \
         "$(grep -c '"ticket_finished".*"merged"' "$tmp/events.jsonl" || true)|$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-mfin')"
+    rm -rf "$tmp"
+}
+
+# N1-725. Bug caught: a deferred row whose finish ran outside the runner (## Finish in the overview) waited out the
+# activity window, so the runner never exited. Fresh memory + ## Finish must settle it as merged, without a second finish.
+test_orca_merged_sweep_settles_finished_deferred() {
+    local tmp; tmp=$(mktemp -d)
+    merged_sweep_run "$tmp" unverifiable finished
+    assert_eq "merged-sweep finished: recorded merged" "merged" \
+        "$(jq -r 'select(.event == "ticket_finished" and .ticket == "T-A") | .outcome' "$tmp/events.jsonl" | tail -1)"
+    assert_eq "merged-sweep finished: no mfin launch, no finish marker" "0|no" \
+        "$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-mfin')|$([ -e "$tmp/.finished-T-A" ] && echo yes || echo no)"
+    assert_eq "merged-sweep finished: settled by the sweep" "yes" \
+        "$(grep -qF 'PR merged while its worker is owed: settling' "$tmp/output.txt" && echo yes || echo no)"
+    assert_eq "merged-sweep finished: runner exited 0" "0" "$(cat "$tmp/rc")"
     rm -rf "$tmp"
 }
 
@@ -394,6 +410,7 @@ test_orca_merged_sweep_settles
 test_orca_merged_sweep_marker_state
 test_orca_merged_sweep_skips_active_deferred
 test_orca_merged_sweep_skips_beaconing_deferred
+test_orca_merged_sweep_settles_finished_deferred
 test_orca_idle_owed_releases_slot
 test_add_orca_pickup
 test_merge_poll_live_worker

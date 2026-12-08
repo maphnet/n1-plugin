@@ -1566,7 +1566,8 @@ orca_merged_sweep() {
         [ -n "$N1H" ] || continue
         # A deferred task was released, so Orca reports its dispatch exited/done even if the worker resumed (after a
         # "finished" stop notice) and is merging its own PR: settle it only once it shows no activity in the window.
-        if [[ "$DEFERRED" == *" $TASK "* ]]; then
+        # N1-725: a ## Finish block means the finish already ran (its last cleanup step), so activity cannot be a mid-flight merge.
+        if [[ "$DEFERRED" == *" $TASK "* ]] && ! grep -q '^## Finish' "$N1H/memory/$T/overview.md" 2>/dev/null; then
             local WIN=$(( STALL_SECS > 0 ? STALL_SECS : 600 )) HB
             HB=$(cut -f1 "$N1_QUEUE_DIR/.hb-$T" 2>/dev/null)
             [[ "$HB" =~ ^[0-9]+$ ]] && [ $((now - HB)) -le "$WIN" ] && continue
