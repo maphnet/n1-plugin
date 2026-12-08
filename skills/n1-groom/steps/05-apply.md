@@ -25,13 +25,13 @@ Write `<N1_HOME>/groom/<GROOM_DATE>/applied.md` with the file write tool: one li
 
 ## Labels
 
-Only the keys in `<N1_HOME>/groom/<GROOM_DATE>/label.txt`, written by the Step 4 `groom:label` fence for the approved table. Empty or missing: skip this section. Labels run after every table row and before the Ledger re-read, because a label write changes the ticket's `updated`. One call per key, in file order, with the key as a structured tool argument:
+Only the keys in `<N1_HOME>/groom/<GROOM_DATE>/label.txt`, written by the Step 4 `groom:label` fence for the approved table. First write `<N1_HOME>/groom/<GROOM_DATE>/labeled.tsv` empty with the file write tool, so an earlier same-day session's results never reach the summary. `label.txt` empty or missing: skip the rest of this section. Labels run after every table row and before the Ledger re-read, because a label write changes the ticket's `updated`. One call per key, in file order, with the key as a structured tool argument:
 
 - `EDIT_OP` starts with `jcm_`: `mcp__<TRACKER_MCP>__<EDIT_OP>` with `issueKey: <KEY>` and `update: {"labels":[{"add":"need-refine"}]}`.
 - Any other `EDIT_OP`, `VERSION_MCP` set: the same `issueKey` and `update` through `mcp__<VERSION_MCP>__jcm_editIssue`.
 - Any other `EDIT_OP`, `VERSION_MCP` empty: print "Warning: need-refine labels skipped: no jc-mcp edit operation" once and record `skipped: no jc-mcp edit op` for every key.
 
-Never pass labels under `fields`. A tool error or an `ok:false` response: print "Could not label <KEY> with need-refine: <error>", record `failed: <error>` and continue with the next key; no retry. Otherwise record `ok`. A failed Comment or Move row does not stop the label. Write `<N1_HOME>/groom/<GROOM_DATE>/labeled.tsv` with the file write tool, one line per key, `key<TAB>result`. Label results never go into `applied.md`, which marks tickets as applied in the ledger.
+Never pass labels under `fields`. A tool error or an `ok:false` response: print "Could not label <KEY> with need-refine: <error>", record `failed: <error>` and continue with the next key; no retry. Otherwise record `ok`. A failed Comment or Move row does not stop the label. Rewrite `labeled.tsv` with the file write tool, one line per key, `key<TAB>result`. Label results never go into `applied.md`, which marks tickets as applied in the ledger.
 
 ## Ledger
 

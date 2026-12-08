@@ -233,6 +233,7 @@ has "apply allows only the need-refine label" 'write no label except `need-refin
 lacks "apply drops the blanket label ban" 'never write labels' $Y
 has "apply label update literal" 'update: {"labels":[{"add":"need-refine"}]}' $Y
 has "apply writes labeled.tsv" 'labeled.tsv' $Y
+has "apply resets labeled.tsv before the label calls" 'First write `<N1_HOME>/groom/<GROOM_DATE>/labeled.tsv` empty' $Y
 has "apply label failure warns" 'Could not label <KEY> with need-refine' $Y
 before "labels written after applied.md" 'applied.md` with the file write tool' '## Labels' $Y
 before "labels written before the Ledger re-read" '## Labels' '## Ledger' $Y
