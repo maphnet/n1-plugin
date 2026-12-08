@@ -157,7 +157,7 @@ eq "W7: Orca worktrees tagged" yes "$(yn grep -qF 'n1_orca_owns' "$G")"
 eq "W8: Completed requires a merged PR" yes "$(yn grep -qF 'MERGED' "$G")"
 # W10-W18 (N1-583): general mode scans, asks before removing (interactive), keeps the autonomy gate when unattended.
 eq "W10: general mode runs the leftover scan" yes "$(yn grep -qF 'n1_clean_scan' "$G")"
-eq "W11: no-PR trees removed through merged-nopr" yes "$(yn grep -qF 'n1_clean_ticket "<ID>" merged-nopr' "$G")"
+eq "W11: no-PR trees removed through merged-nopr" yes "$(yn grep -qF 'n1_clean_ticket "<ID>" merged-nopr "<path>"' "$G")"
 eq "W12: run-mode detection" yes "$(yn grep -qF 'echo mode:unattended || echo mode:interactive' "$G")"
 eq "W13: both prompts carry the no-recommendation sentence" 2 "$(grep -cF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$G")"
 eq "W14: no option marked Recommended" 0 "$(grep -cF '(Recommended)' "$G")"
@@ -216,6 +216,26 @@ eq "N5: no workspace -> skipped" "cleanup:skipped (no-workspace)" "$(nc N-5)"
 nov N-7 implement; git -C "$M" worktree add -q -b n7b "$T/N-7" "$O"; sed -i "2i workspace_path: $T/N-7" "$N1_HOME/memory/N-7/overview.md"
 eq "N7: ticket not at step done is skipped" "cleanup:skipped (not-done)" "$(nc N-7)"
 eq "N7: tree kept" yes "$(yn test -d "$T/N-7")"
+# N8-N12 (N1-600): the confirmed path is the only tree removed, even when overview workspace_path names another tree.
+np() { (cd "$M" && n1_clean_ticket "$1" merged-nopr "$2") | paste -sd, -; }
+git -C "$M" worktree add -q -b n8x "$T/N-8" "$O"; git -C "$M" worktree add -q -b n8-N-8y "$T/N-8-retry" "$O"; nov N-8
+sed -i "2i workspace_path: $T/N-8" "$N1_HOME/memory/N-8/overview.md"
+eq "N8: confirmed tree (not workspace_path) removed" "worktree:removed,branch:deleted" "$(np N-8 "$T/N-8-retry")"
+eq "N8: confirmed dir gone" no "$(yn test -d "$T/N-8-retry")"
+eq "N8: overview workspace_path tree kept" yes "$(yn test -d "$T/N-8")"
+nov N-9; sed -i "2i workspace_path: $T/N-8" "$N1_HOME/memory/N-9/overview.md"
+eq "N9: main checkout path -> no-workspace" "cleanup:skipped (no-workspace)" "$(np N-9 "$M")"
+mkdir -p "$T/plain-N-9"
+eq "N10: unregistered path -> no-workspace" "cleanup:skipped (no-workspace)" "$(np N-9 "$T/plain-N-9")"
+eq "N10: directory intact" yes "$(yn test -d "$T/plain-N-9")"
+git -C "$M" worktree add -q -b n11b "$T/N-11" "$O"; echo x > "$T/N-11/d"; git -C "$M" worktree add -q -b n11c "$T/N-11c" "$O"; nov N-11
+sed -i "2i workspace_path: $T/N-11c" "$N1_HOME/memory/N-11/overview.md"
+eq "N11: dirty confirmed tree kept" "worktree:kept (dirty),branch:kept (checked out in $T/N-11)" "$(np N-11 "$T/N-11")"
+eq "N11: workspace_path tree untouched" yes "$(yn test -d "$T/N-11c")"
+git -C "$M" worktree add -q -b spike/N-12 "$T/N-12s" "$O"; git -C "$M" worktree add -q -b n12c "$T/N-12c" "$O"; nov N-12
+sed -i "2i workspace_path: $T/N-12c" "$N1_HOME/memory/N-12/overview.md"
+eq "N12: confirmed spike tree refused" "cleanup:skipped (spike)" "$(np N-12 "$T/N-12s")"
+eq "N12: both trees kept" yes "$(yn test -d "$T/N-12s" -a -d "$T/N-12c")"
 eq "N6: invalid id" "cleanup:skipped (invalid-id)" "$(n1_clean_ticket '../x' merged-nopr)"
 
 # L1-L8 (N1-583): n1_clean_scan lists leftovers and removes nothing.
