@@ -190,6 +190,9 @@ test_text_matches_watch() {
     local q mail seen; q=$(newq par1 term_main)
     ev "$q" escalated ticket=T-1 session=0000abcd reason="Pick A or B"
     ev "$q" escalated ticket=T-2 session=orca:term_w reason="Which DB?"
+    printf '{"question":"Which DB?","options":["pg","mysql"],"alternatives":{"pg":"fast"},"recommended":"pg","rationale":"already deployed"}' > "$q/.question-T-10.json"
+    ev "$q" escalated ticket=T-10 session=0000abcd reason="Which DB?"
+    ev "$q" escalated ticket=T-11 session=orca:term_w reason='{"question":"Ship now?","options":["yes","no"],"rationale":"CI green"}'
     ev "$q" answered ticket=T-1
     ev "$q" stalled ticket=T-3 reason="no beacon 30m"
     ev "$q" worker_stopped ticket=T-4 reason="stopped (errored) exit 2"
@@ -201,6 +204,8 @@ test_text_matches_watch() {
     mail=$(sed '/^--END--$/d' "$ORCA_STUB_BODIES")
     seen=$(watch 10 "$q" R1 "$$" 0)
     assert_eq "parity: mail bodies equal the watch output" "$seen" "$mail"
+    has "parity: question file rendered" "Recommended: pg" "$mail"
+    has "parity: packed reason rendered" "  Q: Ship now?" "$mail"
 }
 
 test_record_valid() {
