@@ -201,6 +201,23 @@ for P in code-reviewer security-reviewer; do
     assert_eq "$P Edit still denied" 2 "$(rev_write_rc $P Edit "$N1_HOME/memory/T-9/review-cr.md")"
     assert_eq "$P NotebookEdit still denied" 2 "$(rev_write_rc $P NotebookEdit "$N1_HOME/memory/T-9/review-cr.md")"
 done
+# N1-762: finish/review entry retargets a stale marker so reviewers write the ticket being worked
+ensure_ptr() {  # ensure_ptr <stale ticket> <stale runId> <ID> <runId>: prints the ensure marker
+    ( source "$REPO_ROOT/lib/config.sh"; export N1_SESSION_ID=s-rev
+      n1_active_run_write "$1" "$2" null ""; n1_active_run_ensure "$3" "$4" )
+}
+for P in code-reviewer security-reviewer; do
+    OWN=cr; [ "$P" = security-reviewer ] && OWN=sec
+    for R in n1-finish n1-review; do
+        assert_eq "$P/$R: stale n1-finish marker for T-9 switched to T-8" marker:keyed "$(ensure_ptr T-9 n1-finish T-8 "$R")"
+        assert_eq "$P/$R: T-8 review-$OWN.md allowed after switch" 0 "$(rev_write_rc $P Write "$N1_HOME/memory/T-8/review-$OWN.md")"
+        assert_eq "$P/$R: T-9 review-$OWN.md denied after switch" 2 "$(rev_write_rc $P Write "$N1_HOME/memory/T-9/review-$OWN.md")"
+        assert_eq "$P/$R: other memory file denied after switch" 2 "$(rev_write_rc $P Write "$N1_HOME/memory/T-8/config.json")"
+    done
+    assert_eq "$P: n1-start pointer for T-9 kept" marker:other-run "$(ensure_ptr T-9 run-x T-8 n1-review)"
+    assert_eq "$P: T-8 review-$OWN.md denied while T-9 run owns the pointer" 2 "$(rev_write_rc $P Write "$N1_HOME/memory/T-8/review-$OWN.md")"
+done
+echo '{"ticketId":"T-8"}' > "$N1_HOME/active-run.s-rev.json"
 # production root ~/.n1/<slug> with N1_HOME unset (TQ-2); config-dir root (CR-7)
 rev_write_env_rc() {  # rev_write_env_rc <cwd> <file_path> <env...>
     local cwd=$1 f=$2; shift 2; local rc=0
