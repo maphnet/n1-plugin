@@ -10,6 +10,18 @@ Mark this session as an N1 run so the merge-deny hook keeps gating it, on every 
 source ~/.n1/preamble.sh; n1_finish_mark "<ID>"
 ```
 
+## Ticket-watch guard (N1-251; after the marker, before any merge or close)
+
+An external Jira change made after the PR opened must be seen before n1-finish merges or closes. Skip when `<ID>` is empty (queue final PR). When `<ID>` is resolved only in Prerequisites below, run this guard right after resolving it. Otherwise run once:
+
+```bash
+source ~/.n1/preamble.sh; source "$N1_ROOT/lib/ticket-watch.sh"; n1_tw_check_http_ro "<ID>"
+```
+
+- No output: no unseen external change, no `.ticket-watch` cursor, or `watch.enabled` is false; continue.
+- `TW_FALLBACK <reason>`, an error or a timeout: fail-open; report `ticket-watch guard skipped: <reason>` in one line and continue (a tracker outage never blocks finish).
+- `ticket-watch: digest ...`: read `<N1_ROOT>/skills/n1-finish/references/ticket-watch-guard.md` and follow it before Prerequisites; it ends in continue or **STOP**. The guard re-runs the call itself when the digest reports `pending: true`; do not re-run it here.
+
 ## Prerequisites
 
 - `gh auth status` — if not authenticated AND `prMode` (printed at entry) is not `"skip"`: "GitHub CLI is not authenticated. Run `gh auth login` first." **STOP.** The local-merge path needs no `gh`: when `prMode` is `"skip"` and `gh` is unauthenticated, skip the PR lookup below and go to Step 2b (local merge).

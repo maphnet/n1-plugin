@@ -94,6 +94,28 @@ The candidate's open blockers are its link blockers plus its description blocker
 
 Excluded tickets are left for a later run (no toposort). Before § Output, a held candidate whose blocker was excluded by any later check is excluded too, with reason `blocked by <ID>`.
 
+## Stale memory check
+
+Applies to every mode (tag, story, list, goal). A reused ticket key (for example after a tracker migration) can leave `memory/<KEY>/` or a `<prefix>-<id>` branch from a different ticket; the child would resume that unrelated run (N1-56). This check only reads: it never archives, renames or writes under `memory/<KEY>`.
+
+For each remaining candidate, use its `N1 Home` and `Repo`. Story mode reads no issue per candidate, so when `<QUEUE_DIR>/desc/<KEY>.title` is missing and `<N1 Home>/memory/<KEY>/overview.md` exists, run § Tag mode's mark bash call for it and call `READ_OP` for it first (as § Description quality does). Then:
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/memory.sh"
+KEY="<KEY>"; H="<N1 Home>"; T=""
+[ -f "<QUEUE_DIR>/desc/$KEY.title" ] && T=$(cat "<QUEUE_DIR>/desc/$KEY.title")
+PAT=$(n1_config_val '.git.branchPattern' "$H/config.json")
+B=${PAT//\{prefix\}/${KEY%-*}}; B=${B//\{id\}/${KEY##*-}}
+case "$B" in ''|*'{'*) B="" ;; esac
+cd "<Repo>" && n1_memory_stale_state "$H/memory/$KEY" "$B" "$T"
+```
+
+A `branchPattern` with other placeholders (for example `{slug}`) leaves `B` empty and skips the branch probe. An empty or missing title fails open (memory kept).
+- `memory`: exclude with reason `stale memory: <dir> belongs to a different ticket`, where `<dir>` is `<N1 Home>/memory/<KEY>`. To run the ticket, move that folder aside (for example to `<KEY>.legacy`) and plan again.
+- `branch`: exclude with reason `stale branch: <branch> exists without matching memory`, where `<branch>` is `B`. Rename or delete the branch if it is not this ticket's, then plan again.
+- No output: keep. Matching memory is a real resume and stays unaffected.
+
 ## Description quality
 
 For each remaining candidate, grade the description with the product-analyst tiers (`<N1_ROOT>/references/description-quality.md` § Description Quality Assessment, table C): Empty, Skeletal, Weak, Adequate. A description that already carries `*Briefed by N1 (queue plan)*`, `*Structured by N1*`, `*Restructured by N1*`, `*Refined by N1*` or `Normalized by N1` (with or without `*` or `_` emphasis), or a ticket whose fetched comments carry a qualifying `Refined by N1` comment block (`<N1_ROOT>/agents/product-analyst.md` § Refined block rule, qualifier only; no `planned_at` check at plan time), counts as Adequate here, so it is never briefed twice. For an Empty candidate whose fetch returned no comments, read its comments once before the exclusion below and apply the same qualifier. Keep the tier with the candidate for preview.md § Plan-Resolve 1. Length alone never excludes.
@@ -126,6 +148,6 @@ If no size field, default to `sonnet`.
 
 Build two lists:
 - **Candidates**: `#`, `Ticket`, `Title`, `Repo`, `N1 Home`, `Model`, `Reason` (`tag match` for tag-mode candidates found via the tag search; `story subtask` for story-mode candidates found via subtask enumeration; `epic subtask of <STORY_KEY>` and `epic child` for Epic-mode candidates, § Story mode Epic expansion; `list` for list-mode candidates; `goal: <why>` for goal-mode candidates)
-- **Excluded**: `Ticket`, `Reason` (already run, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found, other service)
+- **Excluded**: `Ticket`, `Reason` (already run, stale memory, stale branch, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found, other service)
 
 If no candidates: "No actionable tickets found." **STOP.**

@@ -567,12 +567,23 @@ n1_delivery_skip() {
     # non-empty string glob, stdin holds at least one path, and every path matches a glob.
     # Globs use bash case semantics (as lib/rules.sh): * also matches /; a glob ending in /
     # is a directory prefix (docs/ -> docs/*). Anything else fails safe to deliver.
-    local f paths globs path glob hit n=0
+    # N1-534: glob-only entries (only * / ? after a leading ./ strip, e.g. **, */, **/*) would
+    # skip every delivery; they are dropped with one stderr warning each (stdout stays the verdict).
+    local f paths globs raw kept="" path glob hit n=0 glob_only='^[*/?]+$'
     paths=$(cat)
     f=$(n1_config_file)
     if ! command -v jq >/dev/null 2>&1 || [ ! -f "$f" ]; then printf 'deliver'; return 0; fi
     # || globs="": jq exits non-zero on malformed config or a non-object .delivery; under set -e that must not abort
     globs=$(jq -r '.delivery.skipPaths | if type == "array" then .[] | strings | select(length > 0) else empty end' "$f" 2>/dev/null) || globs=""
+    while IFS= read -r raw; do
+        [ -z "$raw" ] && continue
+        if [[ "${raw#./}" =~ $glob_only ]]; then
+            printf "n1_delivery_skip: ignoring glob-only skipPaths entry '%s' (it would skip every delivery)\n" "$raw" >&2
+            continue
+        fi
+        kept+="$raw"$'\n'
+    done <<< "$globs"
+    globs="${kept%$'\n'}"
     if [ -z "$globs" ]; then printf 'deliver'; return 0; fi
     while IFS= read -r path; do
         [ -z "$path" ] && continue
@@ -632,6 +643,8 @@ n1_delivery_step() {
     local idx="$1" out="$2" f n item nbt cmd=""
     rm -f "$out"
     case "$idx" in ''|*[!0-9]*) printf 'end\n'; return 0 ;; esac
+    [ "${#idx}" -le 9 ] || { printf 'end\n'; return 0; }
+    idx=$((10#$idx))   # N1-51: 08 is decimal for $(( )) and jq --argjson
     if [ "$(n1_delivery_is_multi_step)" != "true" ]; then printf 'end\n'; return 0; fi
     f=$(n1_config_file)
     n=$(jq -r '.delivery.steps | length' "$f" 2>/dev/null)
@@ -649,6 +662,70 @@ n1_delivery_step() {
     else
         printf 'manual\n%s\n' "$item"
     fi
+}
+
+_n1_delivery_saved_pos() {
+    # N1-51. Usage: _n1_delivery_saved_pos <ID> <SHA>
+    # Line 1: the saved overview deploy_next_step K when it is bound to <SHA> (deploy_next_step_sha
+    # equal, or one a prefix of the other with 7+ chars) and K < length of delivery.steps; else 0.
+    # Line 2, only when a saved K > 0 is discarded: reset:no-sha | reset:sha-mismatch | reset:past-end.
+    # Pure read. Needs jq for the length; without it K is discarded (past-end), never honored.
+    local ov="$N1_HOME/memory/$1/overview.md" sha="${2:-}" k saved n
+    k=$(n1_read_frontmatter "$ov" deploy_next_step 2>/dev/null || true)
+    case "$k" in ''|*[!0-9]*) printf '0\n'; return 0 ;; esac
+    [ "${#k}" -le 9 ] || { printf '0\n'; return 0; }
+    k=$((10#$k))
+    [ "$k" -gt 0 ] || { printf '0\n'; return 0; }
+    saved=$(n1_read_frontmatter "$ov" deploy_next_step_sha 2>/dev/null || true)
+    if [ -z "$saved" ]; then printf '0\nreset:no-sha\n'; return 0; fi
+    if [ "$saved" != "$sha" ] && ! { [ "${#saved}" -ge 7 ] && [ "${#sha}" -ge 7 ] \
+         && { [ "${sha#"$saved"}" != "$sha" ] || [ "${saved#"$sha"}" != "$saved" ]; }; }; then
+        printf '0\nreset:sha-mismatch\n'; return 0
+    fi
+    n=$(jq -r '.delivery.steps | length' "$(n1_config_file)" 2>/dev/null)
+    case "$n" in ''|*[!0-9]*) n=0 ;; esac
+    if [ "$k" -ge "$n" ]; then printf '0\nreset:past-end\n'; return 0; fi
+    printf '%s\n' "$k"
+}
+
+n1_delivery_resume() {
+    # N1-51. Usage: n1_delivery_resume <ID> <SHA>
+    # Binds a multi-step walk to <SHA> before it starts. Prints start:<K>, then resume:<K+1> when the
+    # saved position is honored, or reset:<reason> when it was discarded, then skipped:<list|none>.
+    # Writes deploy_next_step=K and deploy_next_step_sha=<SHA>; K=0 also clears deploy_skipped_steps.
+    # A failed write prints start:0 and reset:write-failed (fail closed: re-offer, never skip).
+    # Single-command delivery: prints start:0 and skipped:none and writes nothing.
+    local id="$1" sha="${2:-}" ov out k reason ok=1
+    if [ "$(n1_delivery_is_multi_step)" != "true" ]; then printf 'start:0\nskipped:none\n'; return 0; fi
+    ov="$N1_HOME/memory/$id/overview.md"
+    mkdir -p "${ov%/*}"
+    [ -f "$ov" ] || printf -- '---\n---\n' > "$ov"
+    out=$(_n1_delivery_saved_pos "$id" "$sha")
+    k=$(printf '%s\n' "$out" | sed -n 1p)
+    reason=$(printf '%s\n' "$out" | sed -n 2p)
+    n1_write_frontmatter "$ov" deploy_next_step "$k" || ok=0
+    n1_write_frontmatter "$ov" deploy_next_step_sha "$sha" || ok=0
+    if [ "$k" -eq 0 ]; then n1_write_frontmatter "$ov" deploy_skipped_steps "" || ok=0; fi
+    if [ "$ok" = 0 ]; then k=0; reason=reset:write-failed; fi
+    printf 'start:%s\n' "$k"
+    if [ -n "$reason" ]; then printf '%s\n' "$reason"
+    elif [ "$k" -gt 0 ]; then printf 'resume:%s\n' "$((k + 1))"; fi
+    printf 'skipped:%s\n' "$(n1_delivery_skipped "$id" 2>/dev/null || echo none)"
+}
+
+n1_delivery_skipped() {
+    # N1-51. Usage: n1_delivery_skipped <ID> [<step-number>]
+    # With a 1-based step number, adds it to overview deploy_skipped_steps (digits only, normalized,
+    # de-duplicated, sorted). Always prints the persisted list (e.g. 2,4) or none. Returns 1 on a
+    # non-digit or over-long number or a failed write.
+    local ov="$N1_HOME/memory/$1/overview.md" add="${2:-}" cur
+    case "$add" in *[!0-9]*) return 1 ;; esac
+    [ "${#add}" -le 9 ] || return 1
+    cur=$(n1_read_frontmatter "$ov" deploy_skipped_steps 2>/dev/null || true)
+    cur=$( { printf '%s\n' "$cur" | tr ',' '\n'; [ -z "$add" ] || printf '%s\n' "$add"; } \
+        | awk 'length($0) <= 9 && /^[0-9]+$/ { print $0 + 0 }' | sort -n -u | paste -sd, -)
+    if [ -n "$add" ]; then n1_write_frontmatter "$ov" deploy_skipped_steps "$cur" || return 1; fi
+    printf '%s\n' "${cur:-none}"
 }
 
 _n1_runbook_actions() {
@@ -675,15 +752,23 @@ n1_delivery_runbook() {
     # sets overview.md deploy_pending: true (+ deploy_merge_sha when the merge already
     # happened, so `n1-finish <ID>` skips straight to the deploy). NEVER executes either
     # command. Prints the runbook path. Needs frontmatter.sh (loaded by the preamble).
-    # NP-240: with delivery.steps, lists the steps from index <first-step> (default 0) and
-    # records it as overview deploy_next_step, so a resumed walk starts there and steps
-    # that already ran are never offered again.
+    # NP-240: with delivery.steps, lists the steps from index <first-step> and records it as
+    # overview deploy_next_step, so a resumed walk starts there and steps that already ran are
+    # never offered again. N1-51: an omitted or empty <first-step> keeps the saved position when
+    # it is bound to <merge-sha> (_n1_delivery_saved_pos), else 0; with no SHA it writes no
+    # position. The position is stored with deploy_next_step_sha; position 0 clears
+    # deploy_skipped_steps.
     # N1-695: [rows-tsv] is a § Parse TSV of the merged PR's unticked Deployment Actions. Its
     # before rows are listed ahead of the delivery text and its after rows after the verify
     # command, so the one file reads in deploy order; nothing is run.
     # The literal "unknown" (the PR body or PR number could not be read) writes one unticked row instead.
-    local id="$1" sha="${2:-}" first="${3:-0}" rows="${4:-}" dir ov cmd verify multi pre post
-    case "$first" in ''|*[!0-9]*) first=0 ;; esac
+    local id="$1" sha="${2:-}" first="${3:-}" rows="${4:-}" dir ov cmd verify multi pre post keep=""
+    case "$first" in
+        '') keep=1; first=0 ;;
+        *[!0-9]*) first=0 ;;
+    esac
+    [ "${#first}" -le 9 ] || first=0
+    first=$((10#$first))   # N1-51: 08 is decimal
     local res="$id"
     case "$id" in queue-*) res='<final PR number>' ;; esac   # N1-462: n1-finish refuses a queue- ID
     dir="$N1_HOME/memory/$id"; ov="$dir/overview.md"
@@ -691,6 +776,9 @@ n1_delivery_runbook() {
     cmd=$(n1_config_val '.delivery.command')
     verify=$(n1_config_val '.delivery.verifyCommand')
     multi=$(n1_delivery_is_multi_step)
+    if [ -n "$keep" ] && [ -n "$sha" ] && [ "$multi" = "true" ]; then
+        first=$(_n1_delivery_saved_pos "$id" "$sha" | sed -n 1p)
+    fi
     {
         printf '# Deploy runbook: %s\n\n' "$id"
         pre=$(_n1_runbook_actions before "$rows" "$res")
@@ -722,7 +810,11 @@ n1_delivery_runbook() {
     if [ ! -f "$ov" ]; then printf -- '---\n---\n' > "$ov"; fi
     n1_write_frontmatter "$ov" deploy_pending true
     if [ -n "$sha" ]; then n1_write_frontmatter "$ov" deploy_merge_sha "$sha"; fi
-    if [ "$multi" = "true" ]; then n1_write_frontmatter "$ov" deploy_next_step "$first"; fi
+    if [ "$multi" = "true" ] && { [ -z "$keep" ] || [ -n "$sha" ]; }; then
+        n1_write_frontmatter "$ov" deploy_next_step "$first"
+        n1_write_frontmatter "$ov" deploy_next_step_sha "$sha"
+        if [ "$first" -eq 0 ]; then n1_write_frontmatter "$ov" deploy_skipped_steps ""; fi
+    fi
     printf '%s\n' "$dir/runbook.md"
 }
 

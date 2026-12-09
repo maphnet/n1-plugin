@@ -172,7 +172,7 @@ n1_groom_carry() {
 #                                       arg labeled.tsv with a non-ok result; the bare call lists the need-refine tickets
 #   /n1:n1-refine <KEY>                 per non-premise REFINE row whose labeled.tsv result is not ok (the picker cannot list it)
 #   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; sum=..; fitwhy=..; prefix) starts with "premise:"
-#   Run attended: /n1:n1-start <KEY>    Now tickets with fit=no; reason on the next line
+#   Run attended: /n1:n1-start <KEY>    Now tickets with fit=no; the fit reason (fitwhy=, else "not fit for unattended run") on the next line
 #   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped)
 # Missing files read as empty; rows whose first field is not a ticket key are skipped. Always rc 0.
 n1_groom_suggest() {
@@ -188,6 +188,10 @@ n1_groom_suggest() {
             r = $10; f = "yes"
             if (match(r, /fit=[a-z]+/)) f = substr(r, RSTART + 4, RLENGTH - 4)
             fit[$1] = f
+            w = ""
+            if (match(r, /fitwhy=[^;]*/)) w = substr(r, RSTART + 7, RLENGTH - 7)
+            sub(/^ +/, "", w); sub(/ +$/, "", w)
+            why[$1] = w
             if ($3 == "REFINE" && !($1 in isref)) {
                 isref[$1] = 1
                 while (match(r, /^[a-z_]+=[^;]*; ?/)) r = substr(r, RLENGTH + 1)
@@ -204,7 +208,7 @@ n1_groom_suggest() {
             f = (k in fit) ? fit[k] : "yes"
             if (f == "no") {
                 if (p != "") bad[p] = 1
-                if ($2 == "Now") { ak[++na] = k; ar[na] = "not fit for unattended run" }
+                if ($2 == "Now") { ak[++na] = k; ar[na] = (why[k] != "") ? why[k] : "not fit for unattended run" }
                 next
             }
             if (p != "") { if (!(p in cnt)) po[++np] = p; cnt[p]++ }

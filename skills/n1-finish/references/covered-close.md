@@ -43,7 +43,7 @@ C="<C>"; case "$C" in ""|*[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
 OV="$N1_HOME/memory/$C/overview.md"
 if n1_finish_line_set "$OV" Delivery "succeeded (covered by $ID at $X)" \
    && n1_write_frontmatter "$OV" deploy_pending false; then
-  [ -z "$(n1_read_frontmatter "$OV" deploy_next_step)" ] || n1_write_frontmatter "$OV" deploy_next_step 0 || true
+  [ -z "$(n1_read_frontmatter "$OV" deploy_next_step)" ] || { n1_write_frontmatter "$OV" deploy_next_step 0; n1_write_frontmatter "$OV" deploy_next_step_sha ""; n1_write_frontmatter "$OV" deploy_skipped_steps ""; } || true
   n1_pending_clear "$OV" || true
   echo "record:ok $C"
 else

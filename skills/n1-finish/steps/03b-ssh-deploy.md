@@ -21,7 +21,8 @@ case "$PR" in *[!0-9]*) PR="" ;; esac
 case "$SHA" in *[!0-9a-f]*) SHA="" ;; esac
 if [ "$A" != none ]; then   # N1-531: repo-only check; every failure means deliver
   if [ -z "$PR" ] && [ -n "$SHA" ] && [ "$PM" != skip ]; then   # N1-695: a failed lookup is not "no PR"; N1-696: prMode skip merged locally, nothing to look up
-    PR=$(gh api "repos/{owner}/{repo}/commits/$SHA/pulls" --jq '[.[] | select(.merged_at)] | .[0].number' 2>/dev/null) || echo pr-lookup:failed
+    PR=$(gh api "repos/{owner}/{repo}/commits/$SHA/pulls" --jq '[.[] | select(.merged_at)] as $m | ([$m[] | select(.merge_commit_sha == "'"$SHA"'")] | .[0].number) // (if ($m|length) > 0 then "nomatch" else empty end)' 2>/dev/null) || echo pr-lookup:failed   # N1-533: only the PR whose merge commit is <SHA>
+    case "$PR" in nomatch) echo pr-lookup:nomatch; echo pr-lookup:failed; PR="" ;; esac
   fi
   case "$PR" in *[!0-9]*) PR="" ;; esac
   echo "pr:${PR:-none}"
@@ -39,8 +40,8 @@ fi
 ```
 
 - `delivery:none` means `delivery.mode` is not `"ssh"`. There is nothing to do: return to Step 4 and continue exactly as before.
-- `pr-lookup:failed` (N1-695, fail closed; takes precedence over every line below, in headless, queue and attended runs, for the runbook, execute and repo-only paths alike): the merged PR for `<SHA>` could not be looked up (never printed when `prMode` is `skip`: a local merge skips the lookup), so its before-deploy actions are unknown. Run Runbook branch steps 1 and 3 with `ROWS=unknown`, then report "Could not look up the merged PR for <SHA>, so its before-deploy actions are unknown. Re-run `/n1:n1-finish <ID>`." Do not deploy, do not close the ticket, `deploy_pending` stays true. Skip the rest of Step 4 and Step 5 and go to Step 6. **STOP.**
-- `pr:<n>` is the merged PR number: read `<n>` below as that value when it was unknown. `pr:none` with no failure means there is no merged PR: either `prMode` is `skip` (local merge, the lookup is skipped) or the lookup succeeded and found none, so there are no rows to gate.
+- `pr-lookup:failed` (N1-695, fail closed; takes precedence over every line below, in headless, queue and attended runs, for the runbook, execute and repo-only paths alike): the merged PR for `<SHA>` could not be looked up (never printed when `prMode` is `skip`: a local merge skips the lookup), so its before-deploy actions are unknown. It may be preceded by `pr-lookup:nomatch` (N1-533): merged PRs contain `<SHA>` but none has it as its merge commit, so no PR is chosen. Run Runbook branch steps 1 and 3 with `ROWS=unknown`, then report "Could not look up the merged PR for <SHA>, so its before-deploy actions are unknown. Re-run `/n1:n1-finish <ID>`." (after `pr-lookup:nomatch`: "No merged PR has <SHA> as its merge commit, so its before-deploy actions are unknown. Re-run `/n1:n1-finish <ID>`.") Do not deploy, do not close the ticket, `deploy_pending` stays true. Skip the rest of Step 4 and Step 5 and go to Step 6. **STOP.**
+- `pr:<n>` is the merged PR number: read `<n>` below as that value when it was unknown. `pr:none` with no failure means there is no merged PR: either `prMode` is `skip` (local merge, the lookup is skipped) or the lookup succeeded and no merged PR contains `<SHA>`, so there are no rows to gate.
 - `delivery:execute` → run **Before deploy actions** below first, then the routing that follows (N1-695: Before deploy rows gate the deploy, not the merge).
 - `skip-paths:skip` → **Repo-only skip** below. It takes precedence over both branches, in runbook and execute runs alike (queue and headless runs included).
 - Otherwise (`skip-paths:deliver`): `delivery:runbook` → Runbook branch; `delivery:execute` → Execute branch.
@@ -87,8 +88,9 @@ Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `d
    source ~/.n1/preamble.sh
    case "<ID>" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
    ROWS="<OUT path, unknown, or empty>"
-   n1_delivery_runbook "<ID>" "<SHA>" 0 "$ROWS"
+   n1_delivery_runbook "<ID>" "<SHA>" "<FIRST>" "$ROWS"
    ```
+   `<FIRST>` is empty unless the calling path names a value (N1-51). Empty keeps the saved multi-step position when it was saved for `<SHA>` (headless runs, `pr-lookup:failed`, `fetch-failed`, `WALK=aborted`); only the multi-step verify failure passes `0`, and the checkout-failed and Abort paths pass `<K>`.
 2. When `tracker.mcp` is set, post a short comment via `mcp__<tracker.mcp>__<operations.addComment>`: `N1: Deploy pending — resume with /n1:n1-finish <ID> (runbook in N1 memory).` Never post the runbook content or the `delivery.command`/`delivery.steps`/`delivery.verifyCommand` text itself — it may contain hosts, paths, or secrets, and the runbook is local-only. When `operations.getComments` exists, skip the comment if an identical one is already present. If the tracker call fails, warn and continue; never block.
 3. Add this line to the `## Finish` section of overview.md: `- **Delivery:** pending (runbook: memory/<ID>/runbook.md)`.
 4. Do **not** close the ticket. Skip the rest of Step 4 and Step 5 and go to Step 6 (the runbook already lists the After deploy rows).
@@ -177,7 +179,7 @@ git worktree remove --force "${TMPDIR:-/tmp}/n1-deploy-<ID>" 2>/dev/null || true
 rm -f "$N1_HOME/memory/<ID>/deploy-step.cmd"
 ```
 
-1. Check out the merge SHA and find the first step. Steps run from a temporary detached checkout of `<SHA>`, as the single command does. A resumed deploy starts at `deploy_next_step`, which was recorded when an earlier walk stopped.
+1. Check out the merge SHA and find the first step. Steps run from a temporary detached checkout of `<SHA>`, as the single command does. A resumed deploy starts at `deploy_next_step`, which was recorded when an earlier walk stopped; `n1_delivery_resume` honors it only when `deploy_next_step_sha` matches `<SHA>` and the position is still inside `delivery.steps`, otherwise it resets to step 1 (N1-51).
    ```bash
    source ~/.n1/preamble.sh
    case "<ID>" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
@@ -185,12 +187,15 @@ rm -f "$N1_HOME/memory/<ID>/deploy-step.cmd"
    git worktree remove --force "$DEPLOY_DIR" 2>/dev/null || true
    git fetch -q origin 2>/dev/null || true
    mkdir -p "$N1_HOME/memory/<ID>"
-   : > "$N1_HOME/memory/<ID>/deploy-output.log"
-   K=$(n1_read_frontmatter "$N1_HOME/memory/<ID>/overview.md" deploy_next_step 2>/dev/null || true)
-   case "$K" in ''|*[!0-9]*) K=0 ;; esac
-   echo "start:$K"
+   printf '== walk start at %s ==\n' "<SHA>" >> "$N1_HOME/memory/<ID>/deploy-output.log"
+   n1_delivery_resume "<ID>" "<SHA>"
    if [ -n "<SHA>" ] && git worktree add -q --detach "$DEPLOY_DIR" "<SHA>"; then echo "checkout:ok"; else echo "checkout:failed"; fi
    ```
+   The log is appended, never truncated, so an earlier failed step's output stays. Tell the user before the walk:
+   - `resume:<N>` → "Resuming at step <N> for <ID>; steps 1 to <N-1> were offered in an earlier run."
+   - `reset:<reason>` → "Saved deploy position discarded (<reason>); starting at step 1."
+   - `skipped:<list>` other than `none` → "Steps skipped in an earlier run: <list>."
+
    On `checkout:failed`:
    - Run Cleanup.
    - Run Runbook branch steps 1 and 3, calling `n1_delivery_runbook "<ID>" "<SHA>" <K> "$ROWS"` in step 1 (use the `start:` value for `<K>`).
@@ -234,7 +239,12 @@ rm -f "$N1_HOME/memory/<ID>/deploy-step.cmd"
      3 — Abort
      ```
      **Yes, done** → next step.
-   - **Skip** (including skipping a failed command) → note the step number and go to the next step.
+   - **Skip** (including skipping a failed command) → record the step number, then go to the next step:
+     ```bash
+     source ~/.n1/preamble.sh
+     case "<ID>" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
+     n1_delivery_skipped "<ID>" <K+1>
+     ```
    - **Abort** → step 5.
 3. **Verify** once, after the walk. When `verify:` printed an empty value, record verify as `not configured` and go to step 4. Otherwise run:
    ```bash
@@ -248,21 +258,24 @@ rm -f "$N1_HOME/memory/<ID>/deploy-step.cmd"
    ```
    On a non-zero `verify-exit`:
    - Run Cleanup.
-   - Run Runbook branch steps 1 and 3 as written. Its `0` first-step argument resets `deploy_next_step` to 0, so a resume offers every step again.
+   - Run Runbook branch steps 1 and 3 with `<FIRST>` set to `0`. This resets `deploy_next_step` to 0 and clears `deploy_skipped_steps`, so a resume offers every step again.
    - If a tracker is configured, add a comment: "Deploy verification failed (exit <N>) for <ID>; output kept locally in N1 memory."
    - Report the output and "Fix the cause, then re-run `n1-finish <ID>`." Do not close the ticket. **STOP.**
 4. **Success:** run Cleanup, then clear the pending state:
    ```bash
    source ~/.n1/preamble.sh
    case "<ID>" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
+   SK=$(n1_delivery_skipped "<ID>" 2>/dev/null || echo none); echo "skipped:$SK"
    n1_write_frontmatter "$N1_HOME/memory/<ID>/overview.md" deploy_pending false || true
    n1_write_frontmatter "$N1_HOME/memory/<ID>/overview.md" deploy_next_step 0 || true
+   n1_write_frontmatter "$N1_HOME/memory/<ID>/overview.md" deploy_next_step_sha "" || true
+   n1_write_frontmatter "$N1_HOME/memory/<ID>/overview.md" deploy_skipped_steps "" || true
    ```
-   Add this line to the `## Finish` section of overview.md: `- **Delivery:** succeeded (<verified | not verified>; skipped steps: <numbers, or none>)`. Return to Step 4 and continue with its After-deploy actions and ticket close, then Step 5 and Step 6 (One Cleanup Call) in this same run; the finish is incomplete until Step 6 runs. Step 4's close comment gets the delivery suffix.
+   Add this line to the `## Finish` section of overview.md: `- **Delivery:** succeeded (<verified | not verified>; skipped steps: <the skipped: value>)`. The list includes steps skipped in earlier runs of this deploy. Return to Step 4 and continue with its After-deploy actions and ticket close, then Step 5 and Step 6 (One Cleanup Call) in this same run; the finish is incomplete until Step 6 runs. Step 4's close comment gets the delivery suffix.
 5. **Abort at step `<K+1>`:**
    - Run Cleanup.
    - Run Runbook branch steps 1–3, calling `n1_delivery_runbook "<ID>" "<SHA>" <K> "$ROWS"` in step 1. This lists step `<K+1>` onward and records `deploy_next_step`. Step 2's comment carries no step text, and any failed step's output stays in `memory/<ID>/deploy-output.log`, kept locally in N1 memory.
-   - Report which steps ran, which were skipped (they are not offered again on resume, so do them by hand if needed), and which remain.
+   - Report which steps ran, which were skipped (the list printed by `n1_delivery_skipped "<ID>"`, which includes earlier runs; they are not offered again on resume, so do them by hand if needed), and which remain.
    - Report "Run `n1-finish <ID>` to continue from step <K+1>." Do not close the ticket. **STOP.**
 
 ## Config

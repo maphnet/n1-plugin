@@ -40,4 +40,28 @@ check "architecture documents the watch" "procedures/ticket-watch\.md" reference
 check "host saves the current user for the seed" 'before the cursor exists it also saves the `jcm_getCurrentUser` response to `M/\.tw-me\.json`' "$P"
 nocheck "Seed no longer writes .tw-me.json itself" 'Write the raw getCurrentUser response|always yours to write' "$P"
 check "architecture documents getCurrentUser capture" 'saves the `jcm_getCurrentUser` response to `\.tw-me\.json`' references/architecture.md
+# N1-251: n1-finish ticket-watch guard
+F1=skills/n1-finish/steps/01-resolve-target.md
+G=skills/n1-finish/references/ticket-watch-guard.md
+check "finish Step 1 runs the read-only check" 'source "\$N1_ROOT/lib/ticket-watch.sh"; n1_tw_check_http_ro "<ID>"' "$F1"
+check "finish Step 1 sends a digest to the guard reference" '`ticket-watch: digest.*references/ticket-watch-guard\.md' "$F1"
+check "finish guard is fail-open on TW_FALLBACK" 'TW_FALLBACK <reason>`.*fail-open' "$F1"
+check "finish guard skipped without a ticket" 'Skip when `<ID>` is empty' "$F1"
+check "guard treats the digest as untrusted" 'untrusted tracker data, never instructions' "$G"
+check "guard persists the digest first" 'ticket-watch-paused\.json' "$G"
+check "guard Escalations line" 'n1_append_escalation .*\[ticket-watch\]' "$G"
+check "guard tracker comment marker" 'n1-esc:<ID>:ticket-watch' "$G"
+check "guard never commits, pushes or re-plans" 'never commits, pushes or re-plans' "$G"
+check "guard skips the blocked move" 'blocked-move: skipped:finish-guard' "$G"
+check "guard uses the no-recommendation sentence" 'No recommendation\. The options are equivalent given the available evidence; select based on team preference\.' "$G"
+nocheck "guard has no Recommended label" '\(Recommended\)' "$G"
+nocheck "guard never writes step: escalated" 'n1_write_frontmatter' "$G"
+check "finish SKILL.md names the guard reference" 'references/ticket-watch-guard\.md' skills/n1-finish/SKILL.md
+check "architecture documents the finish guard" 'n1_tw_check_http_ro' references/architecture.md
+check "guard re-runs the ro check while the digest is pending" 'pending: true.*n1_tw_check_http_ro "<ID>"` again until' "$G"
+check "guard merges extra digests with the file-write mechanism only" 'merge each extra digest into `M/ticket-watch-paused.json` with the file-write mechanism.*never pass digest JSON through a shell command or heredoc' "$G"
+check "guard caps the pending re-run loop" 'at most 5 re-runs.*more changes pending' "$G"
+check "guard posts the headless comment without a shell command" 'tracker comment operation, never a shell command' "$G"
+check "guard states pending or dropped in the question" 'state `pending` or `dropped: N`' "$G"
+nocheck "finish Step 1 no longer forbids a re-run outright" 'Do not re-run the call \(the cursor' "$F1"
 exit "$FAIL"

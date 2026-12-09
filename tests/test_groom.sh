@@ -261,7 +261,13 @@ OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 has "suggest N1-710: premise detected after sum= and fitwhy=" "$OUT" "/n1:n1-refine R-1 --investigate"
 eq "suggest N1-710: plain REFINE row gives the bare line" 1 "$(printf '%s\n' "$OUT" | grep -cx '/n1:n1-refine')"
 has "suggest N1-710: fit=no with fitwhy= is Run attended" "$OUT" "Run attended:"$'\n'"/n1:n1-start U-1"
+has "suggest N1-729: fit=no prints fitwhy as the reason" "$OUT" "/n1:n1-start U-1"$'\n'"  (needs a product decision, fit=yes text)"
 has "suggest N1-710: empty sum= row is queued" "$OUT" "/n1:n1-queue A-1 --plan"
+# N1-729: fit=no with empty fitwhy= prints the fallback
+row U-2 TODO Now none no r 'sum=; fitwhy=; ' > "$SG/rows.tsv"
+printf 'U-2\tNow\tr\t\t\n' > "$SG/rank.tsv"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+has "suggest N1-729: empty fitwhy falls back" "$OUT" "/n1:n1-start U-2"$'\n'"  (not fit for unattended run)"
 # N1-711: every REFINE ticket premise-flagged still prints the bare line
 row R-9 REFINE "" none no "premise: feature may be gone" > "$SG/rows.tsv"
 : > "$SG/rank.tsv"; : > "$SG/applied.md"

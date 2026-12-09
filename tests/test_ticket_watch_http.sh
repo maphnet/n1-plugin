@@ -136,6 +136,36 @@ assert_eq "gates: cursor untouched" "yes" "$(same_cursor)"
 rm -f "$M/.ticket-watch"; assert_eq "check unseeded: silent" "" "$(check)"
 assert_eq "bad id: fallback" "TW_FALLBACK bad-id" "$(n1_tw_check_http '../T-1')"
 
+# N1-251: read-only check for the n1-finish guard, run from a session that does not own the ticket
+ro() { N1_SESSION_ID=s2 n1_tw_check_http_ro "$ID"; }
+# AC: external comment after PR creation -> digest (finish stops), cursor advanced
+reset; fx jcm_searchIssues 1 "$(probe "$T1")"; fx jcm_getIssue 1 "$(issue "$EXT_C")"; fx jcm_getIssueChangelog 1 '{"entries":[],"truncated":false}'
+out=$(ro)
+assert_eq "ro external comment: digest prefix" "yes" "$([[ "$out" == "$P"* ]] && echo yes || echo no)"
+assert_eq "ro external comment: comment id" "200" "$(jq -r '.comments[0].id' <<<"${out#"$P"}")"
+assert_eq "ro external comment: cursor advanced" "$T1" "$(jq -r .updated "$M/.ticket-watch")"
+# AC: own write only -> silent (guard does not fire)
+reset; fx jcm_searchIssues 1 "$(probe "$T1")"; fx jcm_getIssue 1 "$(issue)"; fx jcm_getIssueChangelog 1 "$(log me-1 '[{"field":"status","from":"a","to":"b"}]')"
+assert_eq "ro own-only: silent" "" "$(ro)"
+assert_eq "ro own-only: cursor advanced" "$T1" "$(jq -r .updated "$M/.ticket-watch")"
+# AC: no cursor -> no-op, no tracker calls
+reset; rm -f "$M/.ticket-watch"
+assert_eq "ro no cursor: silent" "" "$(ro)"
+assert_eq "ro no cursor: no tracker calls" "" "$(calls)"
+# watch off -> no-op
+reset; fx jcm_searchIssues 1 "$(probe "$T1")"
+printf '{"watch":{"enabled":false},"tracker":{"mcp":"jc","operations":{"getChangelog":"jcm_getIssueChangelog"}}}' > "$N1_HOME/config.json"
+assert_eq "ro watch off: silent" "" "$(ro)"
+assert_eq "ro watch off: cursor untouched" "yes" "$(same_cursor)"
+# other gates still apply in ro mode
+printf '{"tracker":{"mcp":"sx","operations":{"getChangelog":"jcm_getIssueChangelog"}}}' > "$N1_HOME/config.json"
+assert_eq "ro stdio server: no-http-server" "TW_FALLBACK no-http-server" "$(ro)"
+printf '{"tracker":{"mcp":"jc","operations":{"getChangelog":"jcm_getIssueChangelog"}}}' > "$N1_HOME/config.json"
+assert_eq "ro bad id: fallback" "TW_FALLBACK bad-id" "$(N1_SESSION_ID=s2 n1_tw_check_http_ro '../T-1')"
+# regression: the non-ro check keeps the owner gate
+assert_eq "non-ro other session: still not-run-owner" "TW_FALLBACK not-run-owner" "$(N1_SESSION_ID=s2 n1_tw_check_http "$ID")"
+assert_eq "ro gates: no tracker calls" "" "$(calls)"
+
 # Seed over HTTP: getCurrentUser + getIssue -> cursor, silent
 reset; rm -f "$M/.ticket-watch"; fx jcm_getCurrentUser 1 '{"accountId":"me-1","displayName":"Me"}'; fx jcm_getIssue 1 "$(issue "$EXT_C")"
 assert_eq "seed: silent" "" "$(n1_tw_seed_http "$ID")"

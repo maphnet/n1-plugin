@@ -431,14 +431,15 @@ test_orca_stop_notice_then_timeout_merged() {
 }
 
 # N1-674 AC4. Bug caught: a "stopped (needs-input)" notice had no handler, so the row stayed in-progress, held its slot
-# until the 180-minute subtask timeout, and the user was never asked. The fake replays the notice on later checks; the
-# SEEN dedupe and the park guard keep the escalated event at exactly one.
+# until the 180-minute subtask timeout, and the user was never asked. The same notice (same message id) is delivered
+# twice in one batch; the SEEN dedupe keeps worker_stopped and escalated at exactly one each.
 test_orca_needs_input_parks() {
     local tmp; tmp=$(mktemp -d)
     mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
     cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 600'
     echo implement > "$tmp/fake/step.T-A"; : > "$tmp/fake/nodone.T-A"
-    orca_msg escalation task-T-A m-ni1 needs-input "Worker stopped without reporting" "Which DB?" > "$tmp/fake/question"
+    local m; m=$(orca_msg escalation task-T-A m-ni1 needs-input "Worker stopped without reporting" "Which DB?")
+    printf '%s,%s' "$m" "$m" > "$tmp/fake/question"
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
     evc() { jq -R --arg e "$1" 'fromjson? | select(.event == $e and .ticket == "T-A") | .event' "$tmp/events.jsonl" | wc -l | tr -d ' '; }
     assert_eq "needs-input: row parked" "awaiting-human" "$(plan_cell "$tmp/queue.md" 1 8)"
@@ -469,7 +470,7 @@ test_orca_escalation_marks_unread() {
     orca_unread_fixture "$tmp" "$tmp/ws"
     printf '{"path":"%s"}' "$tmp/ws" > "$tmp/fake/worktrees"
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 > /dev/null
-    assert_eq "unread: exactly one mark despite replayed escalation" "1" "$(unread_count "$tmp")"
+    assert_eq "unread: exactly one mark" "1" "$(unread_count "$tmp")"
     assert_eq "unread: comment names the step" "1" "$(grep -c -- "--worktree path:$tmp/ws --comment waiting: implement --unread" "$tmp/fake/orca-calls" || true)"
     rm -rf "$tmp"
 }

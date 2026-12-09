@@ -19,16 +19,17 @@ Check if `$N1_HOME/memory/<input>/overview.md` exists.
 source ~/.n1/preamble.sh
 TYPE=$(n1_read_type "$N1_HOME/memory/$ID/overview.md")
 ```
-**ID reuse check** — if `<input>` is a tracker ID, `step` is `done`, and `readTicket` is configured: fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` (a sibling of `$N1_HOME/memory/$ID/`, so an archive can't sweep it in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
+**ID reuse check** — if `<input>` is a tracker ID and `readTicket` is configured, at any `step` (a reused key's old run can stop at `finish` or `investigation-deliverable`, N1-56): fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` (a sibling of `$N1_HOME/memory/$ID/`, so an archive can't sweep it in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
 ```bash
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/memory.sh"
+STEP=$(n1_read_frontmatter "$N1_HOME/memory/$ID/overview.md" "step")
 ARCHIVED=$(n1_memory_reuse_check "$N1_HOME/memory/$ID" "$(cat "$N1_HOME/memory/.fresh-title-$ID.txt")")
 rm -f "$N1_HOME/memory/.fresh-title-$ID.txt"
-[ -n "$ARCHIVED" ] && n1_archive_stale_branch "<TARGET>" "${ARCHIVED##*/$ID}"
+case "$STEP" in done|finish|investigation-deliverable) [ -n "$ARCHIVED" ] && n1_archive_stale_branch "<TARGET>" "${ARCHIVED##*/$ID}" ;; esac
 echo "ARCHIVED=$ARCHIVED"
 ```
-`<TARGET>` is the working branch for `<ID>` (as in `workspace-isolation.md`); renaming it keeps the new ticket off the old commits. Non-empty `ARCHIVED`: tell the user old memory moved there, continue as **Not exists**. Empty `ARCHIVED` (including a failed archive move): resume as today.
+`<TARGET>` is the working branch for `<ID>` (as in `workspace-isolation.md`); renaming it keeps the new ticket off the old commits. Only a finished run (`done`, `finish`, `investigation-deliverable`) gets the branch/worktree rename: an in-flight step may be a retitled live run, whose worktree and PR branch must not move (memory is still archived, as a rename). Non-empty `ARCHIVED`: tell the user old memory moved there, continue as **Not exists**. Empty `ARCHIVED` (including a failed archive move): resume as today.
 
 Step `escalated` + non-headless: print `## Escalations`, move to `inProgress` (if `tracker.statuses.blocked` set), reset step per `procedures/autonomy-headless.md`.
 
@@ -52,7 +53,14 @@ CONTEXT_SECTION=$(sed -n '/^## Context$/,/^## /{/^## Context$/d;/^## /d;p}' "$N1
 ```
 If empty: skip Gate 1. Else populate template from frontmatter and print.
 
-**Not exists:** fresh start. Create `$N1_HOME/memory/<ID>/`.
+**Not exists:** fresh start. Before creating `$N1_HOME/memory/<ID>/`, check for a leftover working branch from another ticket that used this key (N1-56):
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/memory.sh"
+B="<TARGET>"; [ "$(git branch --show-current)" = "$B" ] && B=""
+n1_memory_stale_state "$N1_HOME/memory/$ID" "$B" ""
+```
+Output `branch`: tell the user `<TARGET>` already exists (locally or on origin) without memory for `<ID>`, so it may hold another ticket's commits; rename or delete it before the workspace step if it is not this ticket's. Headless: add that line to the run notes and continue. Never rename it here: a worktree may hold it. The current-branch guard skips a worktree already prepared on `<TARGET>` for this run. Then create `$N1_HOME/memory/<ID>/`.
 
 ## Loop-Counter Durability
 
