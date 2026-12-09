@@ -76,7 +76,7 @@ N1 merges an open PR only when the entry prints `merge-on-finish:yes` (`mergeOnF
 
 Follow the files read at entry, in order; with `handoff:yes`, Steps 3-6 run per `steps/handoff.md`.
 
-1. Resolve Target: `steps/01-resolve-target.md`
+1. Resolve Target: `steps/01-resolve-target.md` (ticket-watch guard; on a digest read `references/ticket-watch-guard.md` on demand)
 2. Merge State Machine (Step 2b local merge when `prMode` is `"skip"`): `steps/02-merge.md`
 3. Deploy Watch & Verification: `steps/03-deploy.md` (PR path; pre-check first)
 4. Close Ticket: `steps/04-close-ticket.md`, after the delivery gate `steps/03b-ssh-deploy.md` (when in `read-also:`)
