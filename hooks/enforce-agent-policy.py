@@ -553,7 +553,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
     unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, a heredoc without its
     delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
-    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a glob word
+    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a bracket class (`[[:alpha:]]`, `[![:digit:]]`) or brace-glob (`{a,}ctive*`), a glob word
     matching a pointer name in a comment or unquoted-delimiter heredoc body (N1-723)."""
     n, out = len(cmd), list(cmd)
     st = {"bad": False, "arith": False, "doc": False, "esc": -1}
@@ -586,14 +586,15 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
         N1-722: the skipped span stays unmasked in the views, so a quote holding `;`, `&` or `|` in a comment span would split
         a command the views must keep whole (bash can run it: `\\ #` is a word, not a comment), and an unquoted-delimiter
         heredoc body runs its `$(..)` and backticks: both are a deny. N1-723: in a comment or unquoted-delimiter body a glob
-        word matching a pointer name (`act*`, `*.json`) is a deny too; quoted-delimiter bodies (PR prose) are not glob-checked."""
+        word matching a pointer name (`act*`, `*.json`), a bracket class (`[[:alpha:]]`, `[![:digit:]]`, `[[=a=]]`) or a brace group beside a glob char (`{a,}ctive*`) is a deny too; quoted-delimiter bodies (PR prose) are not glob-checked."""
         text = cmd[a:b]
         if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", text)):
             st["bad"] = True
         if comment or live:  # words as bash resolves them: quotes and backslashes gone, split at separators, `{a,b}` parts (SEC-1)
             plain = re.sub(r"[\"'\\]", "", text)
-            if "[[:" in plain or any(re.search(r"[*?\[]", w) and _glob_hits(w.rsplit("/", 1)[-1], names)
-                                     for w in re.split(r"[\s;&|()<>{},=]+", plain)):
+            if re.search(r"\[[^\]]*\[[:=.]", plain) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
+                    re.search(r"[*?\[]", w) and (re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", w) or _glob_hits(w.rsplit("/", 1)[-1], names))
+                    for w in re.split(r"[\s;&|()<>=]+", plain)):
                 st["bad"] = True
         if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
             st["bad"] = True
@@ -743,7 +744,7 @@ def _unbalanced(cmd: str, names=_POINTER_NAMES) -> bool:
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
     arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
     (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
-    a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723)."""
+    a bracket class (`[[:alpha:]]`), a brace-glob (`{a,}ctive*`) or a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723)."""
     return not _lex(cmd, names=names)[1]
 
 
