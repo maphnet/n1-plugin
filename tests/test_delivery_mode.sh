@@ -144,6 +144,24 @@ test_skip() {
     assert_eq "skip: non-object delivery -> deliver" "deliver" "$(skip '{"delivery":"x"}' 'docs/a.txt')"
     assert_eq "skip: leading ./ in a glob is stripped" "skip" \
         "$(skip '{"delivery":{"mode":"ssh","skipPaths":["./docs/"]}}' 'docs/a.txt')"
+    # N1-534: glob-only entries are dropped with a stderr warning
+    local g
+    for g in '*' '**' '**/*' '*/' '/' '?' './**'; do
+        assert_eq "skip: glob-only '$g' rejected -> deliver" "deliver" \
+            "$(skip "{\"delivery\":{\"mode\":\"ssh\",\"skipPaths\":[\"$g\"]}}" 'docs/a.txt' 2>/dev/null)"
+    done
+    assert_eq "skip: glob-only entry ignored, valid entry still applies" "skip" \
+        "$(skip '{"delivery":{"mode":"ssh","skipPaths":["**","docs/"]}}' 'docs/a.txt' 2>/dev/null)"
+    assert_eq "skip: glob-only entry ignored, non-matching path -> deliver" "deliver" \
+        "$(skip '{"delivery":{"mode":"ssh","skipPaths":["**","docs/"]}}' 'src/app.sh' 2>/dev/null)"
+    assert_eq "skip: docs/** is not glob-only" "skip" \
+        "$(skip '{"delivery":{"mode":"ssh","skipPaths":["docs/**"]}}' 'docs/a.txt')"
+    local err
+    err=$(skip '{"delivery":{"mode":"ssh","skipPaths":["**","docs/"]}}' 'docs/a.txt' 2>&1 >/dev/null)
+    assert_eq "skip: glob-only warning on stderr" "yes" \
+        "$(case "$err" in *"ignoring glob-only skipPaths entry '**'"*) echo yes ;; *) echo "no: $err" ;; esac)"
+    assert_eq "skip: valid entries print no warning" "" \
+        "$(skip "$c" 'docs/a.txt' 2>&1 >/dev/null)"
 }
 
 test_skip_no_jq() {
