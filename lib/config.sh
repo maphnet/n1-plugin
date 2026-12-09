@@ -1649,16 +1649,35 @@ n1_active_run_clear() {
     rm -f "$file"
 }
 
-# n1-finish marker (N1-167): keyed pointer with runId n1-finish so the merge-deny hook gates n1-finish
-# paths; an existing pointer (e.g. n1-start's) is kept. Prints marker:keyed|marker:unkeyed|marker:failed (rc 1).
-n1_finish_mark() {
-    local f
+# Run marker for n1-finish/n1-review (N1-167, N1-762): points this session's keyed pointer at <ID> so the
+# merge-deny hook gates the run and reviewers may write memory/<ID>/review-(cr|sec).md. Absent -> write;
+# same ticket -> keep; our own stale marker (runId n1-finish/n1-review) for another ticket -> replace;
+# any other run's pointer (e.g. n1-start) -> keep, print marker:other-run. Empty <ID> (queue final PR)
+# is allowed for n1-finish only and never replaces a pointer.
+# Prints marker:keyed|marker:unkeyed|marker:other-run, or marker:failed (rc 1).
+n1_active_run_ensure() {
+    local id="${1:-}" run="${2:-}" f cur_id cur_run
+    case "$run" in n1-finish|n1-review) ;; *) echo marker:failed; return 1 ;; esac
+    if [ -n "$id" ]; then
+        [[ "$id" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] || { echo marker:failed; return 1; }
+    elif [ "$run" != n1-finish ]; then
+        echo marker:failed; return 1
+    fi
     f=$(n1_active_run_file write) || f=""
     case "$f" in ""|*/active-run.json) echo marker:unkeyed; return 0 ;; esac
-    [ -e "$f" ] || n1_active_run_write "$1" n1-finish null "" 2>/dev/null
-    [ -e "$f" ] || { echo marker:failed; return 1; }
+    if [ -e "$f" ]; then
+        cur_id=$(jq -r '.ticketId // empty | strings' "$f" 2>/dev/null || true)
+        if [ -z "$id" ] || [ "$cur_id" = "$id" ]; then echo marker:keyed; return 0; fi
+        cur_run=$(jq -r '.runId // empty | strings' "$f" 2>/dev/null || true)
+        case "$cur_run" in n1-finish|n1-review) ;; *) echo marker:other-run; return 0 ;; esac
+    fi
+    n1_active_run_write "$id" "$run" null "" 2>/dev/null
+    [ -e "$f" ] && [ "$(jq -r '.ticketId // empty | strings' "$f" 2>/dev/null)" = "$id" ] \
+        || { echo marker:failed; return 1; }
     echo marker:keyed
 }
+
+n1_finish_mark() { n1_active_run_ensure "${1:-}" n1-finish; }
 
 # Clear this session's keyed pointer only when its runId is $1 (never one another run wrote).
 n1_active_run_clear_if() {
