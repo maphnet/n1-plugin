@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# N1-18: n1-init prefers jc-mcp for Jira and still documents the Atlassian MCP path;
+# N1-18/N1-754: n1-init sets up Jira through jc-mcp only and writes no type, operations, cloudId or versionMcp;
 # README and architecture list jc-mcp as the default Jira MCP.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -21,38 +21,27 @@ T=skills/n1-init/steps/03-tracker.md
 
 # Step 02: detection
 check "02 detects jc-mcp by tool suffix" '__jcm_getIssue.*__jcm_createVersion' "$D"
-check "02 still detects the Atlassian MCP" 'mcp__plugin_atlassian_atlassian__\*' "$D"
-check "02 records the Jira flavor" 'Jira flavor \(jc-mcp / atlassian / both\)' "$D"
 check "02 skips the project-list probe for jc-mcp" 'jc-mcp has no project-list operation' "$D"
 
-# Step 03: jc-mcp is the default
-check "03 both-present list recommends jc-mcp" '^  1 -- jc-mcp .*\(Recommended' "$T"
-before "03 full menu lists jc-mcp before Atlassian" '^1 — Jira via jc-mcp \(Recommended' '^2 — Jira via Atlassian MCP' "$T"
-refute "03 never recommends the Atlassian MCP" 'Atlassian MCP.*\(Recommended' "$T"
-before "03 jc-mcp block precedes the Atlassian block" '^### If Jira via jc-mcp:$' '^### If Jira via Atlassian MCP:$' "$T"
+# Step 03: jc-mcp only (N1-754)
+refute "03 has no Atlassian MCP branch" '^### If Jira via Atlassian MCP:$' "$T"
+refute "03 has no YouTrack branch" 'mcp__youtrack__' "$T"
+refute "03 calls no Atlassian MCP tool" 'mcp__plugin_atlassian_atlassian__' "$T"
+refute "03 writes no tracker.type" '`tracker\.type`|"type": "(jira|youtrack|none)"' "$T"
+refute "03 writes no cloudId" 'tracker\.cloudId|"cloudId"' "$T"
+refute "02 detects no Atlassian or YouTrack MCP" 'plugin_atlassian_atlassian|mcp__youtrack__' "$D"
+check "03 no-tracker writes mcp null" '`tracker\.mcp` to `null`' "$T"
 
 # Step 03: jc-mcp flow and config
 check "03 validates the key with jcm_listVersions" '__jcm_listVersions' "$T"
 check "03 detects statuses via jcm_searchIssues" '__jcm_searchIssues' "$T"
 check "03 detects transitions via jcm_getTransitions" '__jcm_getTransitions' "$T"
 check "03 jc-mcp config sets mcp from the detected server" '"mcp": "<JCM_SERVER>"' "$T"
-check "03 jc-mcp config sets versionMcp from the detected server" '"versionMcp": "<JCM_SERVER>"' "$T"
 JCM_BLOCK=$(awk '/^Set config \(jc-mcp\):/{f=1; next} f && /^```$/{exit} f' "$T")
 case "$JCM_BLOCK" in *'"mcp": "<JCM_SERVER>"'*) echo "PASS: 03 jc-mcp config block extracted";; *) echo "FAIL: 03 jc-mcp config block extracted"; FAIL=1;; esac
 case "$JCM_BLOCK" in *'"operations"'*) echo "FAIL: 03 jc-mcp config writes no operations key (N1-749)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no operations key (N1-749)";; esac
-check "03 jc-mcp config points at the lib/config.sh defaults" 'No `operations` block: `lib/config.sh` resolves every jc-mcp operation' "$T"
-GUARDS=$(grep -c 'Atlassian MCP only; skip when `JIRA_FLAVOR=jc-mcp`' "$T" 2>/dev/null)
-if [ "${GUARDS:-0}" -ge 4 ]; then
-    echo "PASS: 03 guards the Atlassian-only subsections"
-else
-    echo "FAIL: 03 guards the Atlassian-only subsections (found ${GUARDS:-0}, need 4)"; FAIL=1
-fi
-
-# Step 03: Atlassian path kept
-check "03 jc-mcp block can fall back to Atlassian with the flavor reset" 'JIRA_FLAVOR=atlassian' "$T"
-check "03 keeps the Atlassian project list" 'getVisibleJiraProjects' "$T"
-check "03 keeps the Atlassian cloudId lookup" 'getAccessibleAtlassianResources' "$T"
-check "03 keeps the Atlassian config" '"mcp": "plugin_atlassian_atlassian"' "$T"
+case "$JCM_BLOCK" in *'"type"'*|*'"versionMcp"'*|*'"cloudId"'*) echo "FAIL: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)";; esac
+check "03 jc-mcp config points at the lib/config.sh defaults" 'No `type`, `operations`, `cloudId` or `versionMcp` keys: `lib/config.sh` resolves every jc-mcp operation' "$T"
 
 # Docs: jc-mcp default, Atlassian alternative
 R=README.md
@@ -62,5 +51,12 @@ before "README tracker table lists jc-mcp first" '^\| Jira \| jc-mcp .*\| Suppor
 check "README says existing Atlassian configs keep working" 'Existing Atlassian MCP configs keep working' "$R"
 before "architecture presets list jc-mcp first" '^\| Jira \(jc-mcp, default\) \|' '^\| Jira \(Atlassian MCP, alternative\) \|' "$A"
 refute "architecture drops the stale jira-velosity example" 'jira-velosity' "$A"
+
+P=skills/n1-init/steps/01-prerequisites.md
+refute "01 has no Operation Gap Check (N1-754)" '^### Operation Gap Check' "$P"
+check "01 keeps the Post-Deploy Verification Gap Check" '^### Post-Deploy Verification Gap Check' "$P"
+refute "01 reads no tracker type, operations or versionMcp" 'tracker\.(type|operations|versionMcp|cloudId)' "$P"
+check "01 summary prints the server name" 'Tracker: <tracker\.mcp> \(<tracker\.projectKey>\) \| None' "$P"
+refute "09 gates on no tracker.type" 'tracker\.type|versionMcp' skills/n1-init/steps/09-finish-release.md
 
 exit "$FAIL"

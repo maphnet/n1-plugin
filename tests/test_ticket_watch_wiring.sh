@@ -34,8 +34,6 @@ check "architecture documents capture hook" "ticket-watch-capture\.sh" reference
 check "procedure has React" "^## § React" "$R"
 check "procedure has Replan" "^## § Replan" "$R"
 check "Check hands off to react file" "ticket-watch-react\.md" "$P"
-check "Jira getChangelog mapping in n1-init" "\"getChangelog\": \"jcm_getIssueChangelog\"" skills/n1-init/steps/03-tracker.md
-check "YouTrack getChangelog explicitly unmapped" "YouTrack.*getChangelog.*not mapped" skills/n1-init/steps/03-tracker.md
 check "architecture documents the watch" "procedures/ticket-watch\.md" references/architecture.md
 check "host saves the current user for the seed" 'before the cursor exists it also saves the `jcm_getCurrentUser` response to `M/\.tw-me\.json`' "$P"
 nocheck "Seed no longer writes .tw-me.json itself" 'Write the raw getCurrentUser response|always yours to write' "$P"
