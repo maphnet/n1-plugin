@@ -242,7 +242,7 @@ TRACKER ROUTING (from N1 config — authoritative, do not override):
     *)
         context="${context}
 
-TRACKER: tracker.mcp is ${tracker_mcp}, which is not a jc-mcp server. N1 supports only jc-mcp as the tracker backend; run /n1:n1-init to configure a jc-mcp server. Until then do not run tracker operations." ;;
+TRACKER: tracker.mcp is ${tracker_mcp}, which is not a jc-mcp server. N1 supports only jc-mcp as the tracker backend; run /n1:n1-init tracker to configure a jc-mcp server. Until then do not run tracker operations." ;;
 esac
 
 tag_service=$(n1_config_val '.ticketTagging.service' "$CONFIG_FILE" | tr '\n\r' '  ' | sed 's/^ *//; s/ *$//')

@@ -1034,7 +1034,7 @@ cat > "$N1_HOME/config.json" <<'EOF'
 EOF
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
-case "$CTX" in *"plugin_atlassian_atlassian"*"/n1:n1-init"*) assert_eq "non-jc-mcp: message names /n1:n1-init (N1-754)" ok ok;; *) assert_eq "non-jc-mcp: message names /n1:n1-init (N1-754)" ok "$CTX";; esac
+case "$CTX" in *"plugin_atlassian_atlassian"*"/n1:n1-init tracker"*) assert_eq "non-jc-mcp: message names /n1:n1-init tracker (N1-754)" ok ok;; *) assert_eq "non-jc-mcp: message names /n1:n1-init tracker (N1-754)" ok "$CTX";; esac
 case "$CTX" in *"TRACKER ROUTING"*) assert_eq "non-jc-mcp: no TRACKER ROUTING block (N1-754)" ok "$CTX";; *) assert_eq "non-jc-mcp: no TRACKER ROUTING block (N1-754)" ok ok;; esac
 # no tracker: neither block nor message
 echo '{"tracker":{"mcp":null}}' > "$N1_HOME/config.json"
