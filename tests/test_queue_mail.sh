@@ -240,6 +240,28 @@ undelivered: stalled T-3, queue_done; run /n1:n1-queue --watch hint1" "$body"
     reset_stub
 }
 
+test_final_mail_hints_young_rows() {
+    local q body; q=$(newq fin1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" ticket_finished ticket=T-4 outcome=pr pr=https://x/pr/4 2>/dev/null
+    assert_eq "final hint: failed pr finish saved at attempt 1" 1 "$(cut -f1 "$q/.mail-pending")"
+    unset ORCA_STUB_RC; : > "$ORCA_STUB_BODIES"
+    ev "$q" queue_done reason="1 PR"
+    body=$(sed '/^--END--$/d' "$ORCA_STUB_BODIES")
+    has "final hint: queue_done names the lost ticket_finished" "undelivered: ticket_finished T-4;" "$body"
+    assert_eq "final hint: rows dropped after the final mail" no "$(nonempty "$q/.mail-pending")"
+    reset_stub
+}
+
+test_pending_append_failure_reported() {
+    local q err; q=$(newq apf1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    mkdir "$q/.mail-pending"   # append target unwritable
+    err=$(ev "$q" worker_owed ticket=T-5 2>&1 >/dev/null)
+    has "append failure: reported on stderr" "mail retry row not saved (worker_owed T-5)" "$err"
+    reset_stub
+}
+
 test_runner_retry_wiring() {
     assert_eq "wiring: runner retries mail in both loops" 2 \
         "$(grep -c 'n1_queue_mail_retry "\$N1_QUEUE_DIR"' "$REPO_ROOT/scripts/n1-queue-run.sh")"
@@ -422,6 +444,8 @@ test_non_waking_no_retry
 test_escalated_not_pending
 test_retry_cap
 test_undelivered_hint
+test_final_mail_hints_young_rows
+test_pending_append_failure_reported
 test_runner_retry_wiring
 test_retry_recovers_work_file
 test_escalation_dedupe

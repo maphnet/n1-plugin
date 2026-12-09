@@ -2382,23 +2382,25 @@ _n1_queue_mail_render() {
 _N1_QUEUE_MAIL_RETRY_CAP=3   # N1-759: send attempts per waking event (first send + 2 tick retries)
 
 _n1_queue_mail_hint() {
-    # Usage: _n1_queue_mail_hint <queue_dir> — N1-759: one line naming the .mail-pending events that reached the
-    # retry cap, or nothing. Appended to the next mail after render (watch parity stays exact).
+    # Usage: _n1_queue_mail_hint <queue_dir> [cap] — N1-759: one line naming the .mail-pending events at or above
+    # cap (default the retry cap; 0 = every row, used by the final halted/queue_done mail), or nothing. Appended to
+    # the next mail after render (watch parity stays exact). Names are stripped like every mailed field.
     local f="$1/.mail-pending" list
     [ -s "$f" ] || return 0
-    list=$(awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap { print $2 }' "$f" \
-        | jq -rR 'fromjson? | objects | "\(.event // "") \(.ticket // "")" | rtrimstr(" ")' 2>/dev/null \
+    list=$(awk -F'\t' -v cap="${2:-$_N1_QUEUE_MAIL_RETRY_CAP}" '$1 >= cap { print $2 }' "$f" \
+        | jq -rR "$_N1_MAIL_STRIP"' fromjson? | objects | "\(.event // "" | strip | .[:40]) \(.ticket // "" | strip | .[:40])" | rtrimstr(" ")' 2>/dev/null \
         | paste -sd, - | sed 's/,/, /g')
     [ -n "$list" ] && printf 'undelivered: %s; run /n1:n1-queue --watch %s\n' "$list" "${1##*/}"
     return 0
 }
 
 _n1_queue_mail_drop_capped() {
-    # Usage: _n1_queue_mail_drop_capped <queue_dir> — N1-759: after a mail carried the hint, drop the capped rows.
+    # Usage: _n1_queue_mail_drop_capped <queue_dir> [cap] — N1-759: after a mail carried the hint, drop the rows it named.
     # ponytail: a row capped between the hint and this drop is dropped unhinted; events.jsonl and --watch still have it.
-    local f="$1/.mail-pending"
+    local f="$1/.mail-pending" tmp   # $BASHPID, not $$: concurrent background sends share the parent's $$
     [ -f "$f" ] || return 0
-    awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 < cap' "$f" > "$f.$$" && mv "$f.$$" "$f" || rm -f "$f.$$"
+    tmp="$f.$BASHPID"
+    awk -F'\t' -v cap="${2:-$_N1_QUEUE_MAIL_RETRY_CAP}" '$1 < cap' "$f" > "$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
 }
 
 _n1_queue_mail_send() {
@@ -2413,7 +2415,7 @@ _n1_queue_mail_send() {
     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
     if [ -n "$err" ]; then reason=$(head -1 "$err" 2>/dev/null); rm -f "$err"; fi
     if [ "$rc" = 0 ]; then
-        [ -n "${_N1_MAIL_HINTED:-}" ] && _n1_queue_mail_drop_capped "$dir"
+        [ -n "${_N1_MAIL_HINTED:-}" ] && _n1_queue_mail_drop_capped "$dir" "$_N1_MAIL_HINTED"
         return 0
     fi
     echo "n1-queue: mail send failed ($ev $t rc=$rc)" >&2
@@ -2425,8 +2427,10 @@ _n1_queue_mail_send() {
             && mv "$dir/.mail-relayed.$$" "$dir/.mail-relayed" || rm -f "$dir/.mail-relayed.$$"
     fi
     # N1-759: a waking event is retried by n1_queue_mail_retry on a later runner tick (one append, race-safe enough).
-    [ -n "${_N1_MAIL_RETRY:-}" ] && [ -n "${_N1_MAIL_JSON:-}" ] \
-        && printf '%s\t%s\n' "${_N1_MAIL_ATT:-1}" "$_N1_MAIL_JSON" >> "$dir/.mail-pending" 2>/dev/null
+    if [ -n "${_N1_MAIL_RETRY:-}" ] && [ -n "${_N1_MAIL_JSON:-}" ]; then
+        printf '%s\t%s\n' "${_N1_MAIL_ATT:-1}" "$_N1_MAIL_JSON" >> "$dir/.mail-pending" 2>/dev/null \
+            || echo "n1-queue: mail retry row not saved ($ev $t)" >&2
+    fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" "$t" "$rc" "$reason" >> "$dir/.mail-failed" 2>/dev/null
     return 0
 }
@@ -2463,8 +2467,11 @@ _n1_queue_mail() {
     # send other than escalated (own key-drop retry) is saved to .mail-pending with its attempt number.
     local _N1_MAIL_JSON="$2" _N1_MAIL_ATT="${_N1_MAIL_ATT:-1}" _N1_MAIL_RETRY="" _N1_MAIL_HINTED="" hint
     [ "$type" = escalation ] && [ "$ev" != escalated ] && _N1_MAIL_RETRY=1
-    hint=$(_n1_queue_mail_hint "$dir")
-    [ -n "$hint" ] && { text="$text"$'\n'"$hint"; _N1_MAIL_HINTED=1; }
+    # halted/queue_done end the runner, so no later tick retries: hint (and drop) every pending row (cap 0).
+    local hcap="$_N1_QUEUE_MAIL_RETRY_CAP"
+    case "$ev" in halted|queue_done) hcap=0 ;; esac
+    hint=$(_n1_queue_mail_hint "$dir" "$hcap")
+    [ -n "$hint" ] && { text="$text"$'\n'"$hint"; _N1_MAIL_HINTED="$hcap"; }
     subj="n1-queue ${dir##*/}: ${t:+$t }$ev"; subj="${subj:0:100}"
     local -a a=(orchestration send --to "$to" --type "$type" --subject "$subj" --body "$text")
     _n1_queue_mail_ok_handle "${ORCA_TERMINAL_HANDLE:-}" && a+=(--from "$ORCA_TERMINAL_HANDLE")
@@ -2489,12 +2496,14 @@ n1_queue_mail_retry() {
     if [ -f "$w" ]; then cat "$w" >> "$f" 2>/dev/null && rm -f "$w"; fi
     [ -s "$f" ] || return 0
     mv "$f" "$w" 2>/dev/null || return 0
-    awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap' "$w" >> "$f" 2>/dev/null
+    # A failed write-back keeps the work file (rows are merged back at the next tick) instead of losing the capped rows.
+    awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap' "$w" >> "$f" 2>/dev/null \
+        || { echo "n1-queue: mail retry kept $w (capped rows not written back)" >&2; return 0; }
     while IFS=$'\t' read -r n json; do
         [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -lt "$_N1_QUEUE_MAIL_RETRY_CAP" ] || continue
         _N1_MAIL_ATT=$((n + 1)) N1_QUEUE_MAIL_SYNC=1 _n1_queue_mail "$dir/events.jsonl" "$json" || true
     done < "$w"
-    rm -f "$w"
+    rm -f "$w" || echo "n1-queue: mail retry work file not removed ($w); delivered rows may be re-sent" >&2
     return 0
 }
 
