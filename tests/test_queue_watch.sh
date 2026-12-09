@@ -332,7 +332,7 @@ test_owed_and_slot_held_relayed() {
     ev "$q" R1 queue_done reason="done"
     out=$(watch 10 "$q" R1 "$$" 0)
     has "N1-478: worker_owed relayed with the resume hint" \
-        "n1-queue q-ow: T-1 worker ended its turn after the PR without finishing; resume: n1-start T-1" "$out"
+        "n1-queue q-ow: T-1 worker ended its turn after the PR without finishing (worker stopped after its PR without CI/finish); resume: n1-start T-1" "$out"
     has "N1-478: slot_held relayed" "n1-queue q-ow: T-1 T-2 still hold the slot after their PR; 1 pending row(s) waiting" "$out"
 }
 

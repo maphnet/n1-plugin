@@ -3250,6 +3250,28 @@ test_tag_is_service_label() {
         "$([ -n "$g" ] && [ -n "$n" ] && [ "$g" -lt "$n" ] && echo yes || echo no)"
 }
 
+# N1-760 AC1. Bug caught: worker_owed always said "worker stopped after its PR without CI/finish", so the session never
+# learned that a review FAIL at the cap (no pin) or a conflicting PR was what blocked the finish.
+test_owed_reason() {
+    local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mkdir -p "$tmp/h/memory/T-1" "$tmp/bin"
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh-calls"\ncat "%s/mergeable" 2>/dev/null || exit 1\n' "$tmp" "$tmp" > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    _r() { PATH="$tmp/bin:$PATH" n1_queue_owed_reason "$tmp/h" T-1; }
+    assert_eq "owed-reason: no overview, no review -> other" "worker stopped after its PR without CI/finish" "$(_r)"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/h/memory/T-1/overview.md"
+    printf '### Verdict: FAIL\n' > "$tmp/h/memory/T-1/review.md"
+    echo CONFLICTING > "$tmp/mergeable"
+    assert_eq "owed-reason: review FAIL wins over a conflict" "review FAIL, no reviewed-head pin" "$(_r)"
+    printf '### Verdict: PASS\n' > "$tmp/h/memory/T-1/review.md"
+    assert_eq "owed-reason: PASS + CONFLICTING -> conflicts" "PR has merge conflicts" "$(_r)"
+    echo MERGEABLE > "$tmp/mergeable"
+    assert_eq "owed-reason: PASS + MERGEABLE -> other" "worker stopped after its PR without CI/finish" "$(_r)"
+    rm -f "$tmp/mergeable"
+    assert_eq "owed-reason: gh failure -> other, rc 0" "worker stopped after its PR without CI/finish|0" "$(_r)|$?"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://x/pr/1\n' > "$tmp/h/memory/T-1/overview.md"
+    : > "$tmp/gh-calls"
+    assert_eq "owed-reason: non-GitHub URL makes no gh call" "0" "$(_r >/dev/null; wc -l < "$tmp/gh-calls" | tr -d ' ')"
+}
 
 n1_only_filter
 test_parse_service
@@ -3334,6 +3356,7 @@ test_final_cmd
 test_final_gh_readers
 test_pred_table
 test_pred_find
+test_owed_reason
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
