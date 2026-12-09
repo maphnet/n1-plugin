@@ -544,7 +544,7 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
 
 
-def _lex(cmd: str, sep: str = ";", bodies=None):
+def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
     """(masked, ok). Whitespace and separators inside quoted spans masked, so `FOO="a b" n1_step_end` keeps one assignment word.
     Length-preserving. A small quote-aware scanner that follows bash where the views could otherwise desync (N1-643): `\\x` is a
     literal pair, `\"` does not close, `$(..)` inside double quotes is code scanned as such (its `$(` and `)` become stage
@@ -590,9 +590,11 @@ def _lex(cmd: str, sep: str = ";", bodies=None):
         text = cmd[a:b]
         if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", text)):
             st["bad"] = True
-        if (comment or live) and any(re.search(r"[*?\[]", w) and _glob_hits(w.strip("\"'\\").rsplit("/", 1)[-1])
-                                     for w in text.split()):
-            st["bad"] = True
+        if comment or live:  # words as bash resolves them: quotes and backslashes gone, split at separators, `{a,b}` parts (SEC-1)
+            plain = re.sub(r"[\"'\\]", "", text)
+            if "[[:" in plain or any(re.search(r"[*?\[]", w) and _glob_hits(w.rsplit("/", 1)[-1], names)
+                                     for w in re.split(r"[\s;&|()<>{},=]+", plain)):
+                st["bad"] = True
         if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
             st["bad"] = True
         if live and ("$(" in text or "`" in text):
@@ -736,13 +738,13 @@ def _mask(cmd: str) -> str:
     return _lex(cmd)[0]
 
 
-def _unbalanced(cmd: str) -> bool:
+def _unbalanced(cmd: str, names=_POINTER_NAMES) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
     arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
     (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
     a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723)."""
-    return not _lex(cmd)[1]
+    return not _lex(cmd, names=names)[1]
 
 
 def _glob_word(masked: str) -> bool:
@@ -946,7 +948,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     pr also: cleanup/step-marker/--confirmed/workspace-removal/nested n1-clean|n1-release session commands."""
     cmd = cmd.replace("\\\n", "")
     masked = _mask(cmd)
-    if _unbalanced(cmd):
+    if _unbalanced(cmd, _POINTER_NAMES + ((f"active-run.{sid}.json",) if sid else ())):
         return True
     spans: list = []
     sink = _worker_sink(masked, spans)
