@@ -772,6 +772,33 @@ $(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<
         fi
     done
     rm -rf "$sd"
+    # N1-533: exact merge_commit_sha match; gh stub applies --jq via jq over a fixture
+    sd=$(mktemp -d)
+    cat > "$sd/gh" <<'STUB'
+#!/bin/bash
+case "$*" in *commits/*) ;; *) exit 1 ;; esac
+f=""; while [ $# -gt 0 ]; do [ "$1" = --jq ] && f="$2"; shift; done
+jq -r "$f" "$FIXTURE"
+STUB
+    chmod +x "$sd/gh"
+    local fx
+    for fx in two nomatch empty; do
+        case "$fx" in
+            two) echo '[{"number":1,"merged_at":"x","merge_commit_sha":"def456"},{"number":2,"merged_at":"x","merge_commit_sha":"abc123"}]' > "$sd/f.json" ;;
+            nomatch) echo '[{"number":1,"merged_at":"x","merge_commit_sha":"def456"}]' > "$sd/f.json" ;;
+            empty) echo '[]' > "$sd/f.json" ;;
+        esac
+        out=$(FIXTURE="$sd/f.json" PATH="$sd:$PATH" bash -c "n1_delivery_action(){ echo execute; }; n1_delivery_skip(){ :; }
+$(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<n>\"; SHA=\"<SHA>\"; PM=\"<prMode>\"/PR=\"\"; SHA=\"abc123\"; PM=\"ready\"/')" 2>&1)
+        case "$fx" in
+            two) assert_eq "N1-533: exact merge commit PR chosen over an earlier merged PR" "yes" "$(grep -qx 'pr:2' <<<"$out" && ! grep -qF 'pr:1' <<<"$out" && echo yes || echo no)" ;;
+            nomatch) assert_eq "N1-533: merged PRs without the exact merge commit fail closed" "yes" "$(grep -qF pr-lookup:nomatch <<<"$out" && grep -qF pr-lookup:failed <<<"$out" && grep -qx 'pr:none' <<<"$out" && echo yes || echo no)" ;;
+            empty) assert_eq "N1-533: no merged PR stays pr:none without a lookup failure" "yes" "$(grep -qx 'pr:none' <<<"$out" && ! grep -qF pr-lookup: <<<"$out" && echo yes || echo no)" ;;
+        esac
+    done
+    rm -rf "$sd"
+    assert_eq "N1-533: step text documents pr-lookup:nomatch" "yes" \
+        "$(grep -F -- '`pr-lookup:failed`' "$step" | grep -qF 'pr-lookup:nomatch' && echo yes || echo no)"
     assert_eq "fail-closed: entry snippet prints the PR number" "yes" \
         "$(grep -qF 'echo "pr:${PR:-none}"' <<<"$top" && echo yes || echo no)"
     assert_eq "fail-closed: pr-lookup:failed runs the runbook with ROWS=unknown and stops" "yes" \
