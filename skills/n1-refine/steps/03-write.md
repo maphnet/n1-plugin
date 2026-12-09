@@ -30,7 +30,7 @@ The last line closes the block; text outside the two marker lines belongs to peo
 
 ## Step 2: Actions and Display
 
-**Actions** come from `PROPOSED` and `CONVERT` as left by `02-loop.md` Step 4 (confirmed by its Actions question when `PROPOSED` is non-empty; a lone `CONVERT` is never asked): `A1 Convert <ID> to <CONVERT>` first, then one `C<n> <child type>: <summary>` per child with its description and acceptance criteria (child type per Step 3c). Drop the actions that cannot run and print each under the block with its reason: every child when `CREATE_ISSUE_OP` is empty ("no create op configured"); Jira children when `CREATE_ISSUE_OP` does not start with `jcm_` and `VERSION_MCP` is empty ("no parent link without jc-mcp"); YouTrack children when `LINK_OP` is empty ("no link op configured"). `A1` is never run: Step 3b lists it for the user.
+**Actions** come from `PROPOSED` and `CONVERT` as left by `02-loop.md` Step 4 (confirmed by its Actions question when `PROPOSED` is non-empty; a lone `CONVERT` is never asked): `A1 Convert <ID> to <CONVERT>` first, then one `C<n> <child type>: <summary>` per child, with ` [repo: <slug>]` appended when its work lives in another repo (`02-loop.md` Step 4), with its description and acceptance criteria (child type per Step 3c). Drop the actions that cannot run and print each under the block with its reason: every child when `CREATE_ISSUE_OP` is empty ("no create op configured"); Jira children when `CREATE_ISSUE_OP` does not start with `jcm_` and `VERSION_MCP` is empty ("no parent link without jc-mcp"); YouTrack children when `LINK_OP` is empty ("no link op configured"). `A1` is never run: Step 3b lists it for the user.
 
 Print the verdict line from `02-loop.md` Step 5, then the block, then the Actions list when it is non-empty, and go to Step 3 without asking; the `02-loop.md` Step 4 question, when asked, already confirmed the Actions.
 
@@ -64,12 +64,12 @@ For each listed `C<n>`, in order:
 
    Add each duplicate hit to the handoff's `Listed, not run` line as `adopt candidate <HIT_ID> for C<n>`; refine never moves an existing ticket.
 
-2. **Create:** description = child description plus acceptance criteria as plain `- ` bullets (no checkbox brackets), passed as structured tool arguments, never through a shell string. `<PROJECT>` is the key prefix of `<ID>`. Tag `summary` and the description per `<N1_ROOT>/references/ticket-tagging.md` § Resolve.
+2. **Create:** description = child description plus acceptance criteria as plain `- ` bullets (no checkbox brackets), passed as structured tool arguments, never through a shell string. `<PROJECT>` is the key prefix of `<ID>`. Tag `summary` and the description per `<N1_ROOT>/references/ticket-tagging.md` § Resolve with `TARGET_REPO` = the child's `[repo: <slug>]` value (no field: empty, the current repo).
    - Jira, `CREATE_ISSUE_OP` starts with `jcm_`: `mcp__<TRACKER_MCP>__<CREATE_ISSUE_OP>` with `projectKey: <PROJECT>`, `issueType: <child type>`, `summary`, `description`, `parentKey: <ID>`.
    - Jira, other op: `mcp__<VERSION_MCP>__jcm_createIssue` with `projectKey: <PROJECT>`, `issueType: <child type>`, `summary`, `description`, `parentKey: <ID>` (no `cloudId`).
    - YouTrack: `mcp__<TRACKER_MCP>__<CREATE_ISSUE_OP>` with `project: <PROJECT>`, `summary`, `description`; then `mcp__<TRACKER_MCP>__<LINK_OP>` with source = the new child, target = `<ID>`, link type `subtask of`, using the tool's own argument names. Link failure: warn "Could not link <child> to <ID>: <error>" and continue.
    Jira create errors because the type name is unknown: take the name from the types the error lists that matches `sub-?task` or `story` (case-insensitive) and repeat the call once.
-   After a successful create, apply `<N1_ROOT>/references/ticket-tagging.md` § Label after create with the new child ID. Then, when `DUP_LINKS` is non-empty, follow § Apply Links with `SOURCE_ID=<new child ID>`. A failed create prints the error and continues with the next child.
+   After a successful create, apply `<N1_ROOT>/references/ticket-tagging.md` § Label after create with the new child ID and that child's `TAGGING_LABEL`. Then, when `DUP_LINKS` is non-empty, follow § Apply Links with `SOURCE_ID=<new child ID>`. A failed create prints the error and continues with the next child.
 
 Add every key created here to `CHILDREN` (failed or skipped ones not), so Step 4 sees them next to the existing children.
 

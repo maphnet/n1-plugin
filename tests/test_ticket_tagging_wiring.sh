@@ -92,6 +92,18 @@ for pair in '=Assistant|assistant' 'cur=Assistant|assistant' 'app-ui=app-ui|app-
 done
 rm -rf "$RT"
 
+# N1-765: callers that know a per-ticket repo pass it as TARGET_REPO.
+W=skills/n1-refine/steps/03-write.md
+check "03-write Actions list shows the child repo" '`C<n> <child type>: <summary>`.*\[repo: <slug>\]' "$W"
+check "03-write Step 3c resolves with the child repo" 'Resolve with `TARGET_REPO`.*\[repo: <slug>\]' "$W"
+check "03-write labels with that child's label" "that child's \`TAGGING_LABEL\`" "$W"
+L=skills/n1-refine/steps/02-loop.md
+check "02-loop PROPOSED child carries a repo" 'relatedProjects\.projects\[\]\.slug' "$L"
+check "02-loop Actions question shows the repo" '\[repo: <slug>\]' "$L"
+F=references/freeform-ticket-filing.md
+check "freeform F1 records each ticket's repo" '\*\*F1\*\*.*~/\.n1/<slug>' "$F"
+check "freeform F2 resolves with the ticket repo" '\*\*F2\*\*.*Resolve with `TARGET_REPO`' "$F"
+
 # Create site: n1-ticket.
 f=skills/n1-ticket/steps/02-create.md
 check "$f resolves via ticket-tagging" 'ticket-tagging\.md` § Resolve' "$f"
