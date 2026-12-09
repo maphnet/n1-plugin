@@ -306,6 +306,10 @@ test_multi_step_helpers() {
     assert_eq "step 3: no backticks -> manual" "manual" "$(n1_delivery_step 3 "$cf" | sed -n 1p)"
     assert_eq "step 4: empty item -> manual, not end" "manual" "$(n1_delivery_step 4 "$cf" | sed -n 1p)"
     assert_eq "step 5: past the end -> end" "end" "$(n1_delivery_step 5 "$cf")"
+    # N1-51 CR-2: a leading zero is decimal, not octal (jq --argjson rejects 03).
+    out=$(n1_delivery_step 03 "$cf")
+    assert_eq "step 03: leading zero reads index 3" "plain text" "$(printf '%s\n' "$out" | sed -n 2p)"
+    assert_eq "step: over-long index -> end" "end" "$(n1_delivery_step 0000000001 "$cf")"
     assert_eq "step: non-numeric index -> end" "end" "$(n1_delivery_step 'x;true' "$cf")"
     assert_eq "step: command config -> end" "end" \
         "$(echo '{"delivery":{"mode":"ssh","command":"true"}}' > "$TEST_CONFIG"; n1_delivery_step 0 "$cf")"
@@ -332,6 +336,30 @@ test_runbook_steps() {
     assert_eq "runbook-steps: resume index recorded" "1" "$(n1_read_frontmatter "$ov" deploy_next_step)"
     out=$(n1_delivery_runbook T-11 abc123 'x;y')
     assert_eq "runbook-steps: bad first-step falls back to 0" "0" "$(n1_read_frontmatter "$ov" deploy_next_step)"
+    # N1-51 CR-1/SEC-1: an omitted first-step keeps a position bound to the same merge SHA.
+    n1_delivery_runbook T-11 abc123 1 >/dev/null
+    n1_delivery_skipped T-11 2 >/dev/null
+    out=$(n1_delivery_runbook T-11 abc123)
+    assert_eq "runbook-keep: omitted first keeps the saved position" "1" "$(n1_read_frontmatter "$ov" deploy_next_step)"
+    assert_eq "runbook-keep: SHA key written" "abc123" "$(n1_read_frontmatter "$ov" deploy_next_step_sha)"
+    assert_eq "runbook-keep: skipped steps kept" "2" "$(n1_read_frontmatter "$ov" deploy_skipped_steps)"
+    assert_eq "runbook-keep: runbook lists from the kept step" "0" "$(grep -cF "$TMP/FIRST" "$out" || true)"
+    out=$(n1_delivery_runbook T-11 def4567)
+    assert_eq "runbook-keep: another SHA resets to 0" "0" "$(n1_read_frontmatter "$ov" deploy_next_step)"
+    assert_eq "runbook-keep: another SHA rebinds the key" "def4567" "$(n1_read_frontmatter "$ov" deploy_next_step_sha)"
+    assert_eq "runbook-keep: reset clears skipped steps" "" "$(n1_read_frontmatter "$ov" deploy_skipped_steps)"
+    out=$(n1_delivery_runbook T-11 def4567 02)
+    assert_eq "runbook-08: leading zero normalized" "2" "$(n1_read_frontmatter "$ov" deploy_next_step)"
+    assert_eq "runbook-08: lists from step 3" "yes" "$(grep -qF "3. \`touch $TMP/THIRD\`" "$out" && ! grep -qF '2. Manual' "$out" && echo yes || echo no)"
+    n1_delivery_skipped T-11 1 >/dev/null
+    n1_delivery_runbook T-11 def4567 0 >/dev/null
+    assert_eq "runbook-reset: explicit 0 resets the position" "0" "$(n1_read_frontmatter "$ov" deploy_next_step)"
+    assert_eq "runbook-reset: explicit 0 clears skipped steps" "" "$(n1_read_frontmatter "$ov" deploy_skipped_steps)"
+    n1_delivery_runbook T-11 def4567 0000000001 >/dev/null
+    assert_eq "runbook: over-long first-step falls back to 0" "0" "$(n1_read_frontmatter "$ov" deploy_next_step)"
+    n1_delivery_runbook T-12 >/dev/null
+    assert_eq "runbook-keep: no SHA and no first-step writes no position" "" \
+        "$(n1_read_frontmatter "$TMP/home/memory/T-12/overview.md" deploy_next_step)"
     # Single-command runbooks never gain the key (AC3).
     assert_eq "runbook: single-command has no deploy_next_step" "" \
         "$(n1_read_frontmatter "$TMP/home/memory/T-9/overview.md" deploy_next_step)"
@@ -384,6 +412,57 @@ test_runbook_unknown_rows() {
     assert_eq "runbook-unknown: lists an unticked row" "1" "$(grep -c '^- \[ \] ' "$f" || true)"
     assert_eq "runbook-unknown: pending flag set" "true" "$(n1_read_frontmatter "$TMP/home/memory/T-23/overview.md" deploy_pending)"
     assert_eq "runbook-unknown: Deployment Actions heading present" "1" "$(grep -c '^## Deployment Actions$' "$f" || true)"
+}
+
+# --- N1-51: resume position bound to the merge SHA --------------------------------
+test_delivery_resume() {
+    export N1_HOME="$TMP/home"
+    local ov="$TMP/home/memory/T-30/overview.md" out
+    printf '{"delivery":{"mode":"ssh","steps":["`true`","Manual: b","`true`"]}}\n' > "$TEST_CONFIG"
+    out=$(n1_delivery_resume T-30 abc1234)
+    assert_eq "resume: fresh walk starts at 0" $'start:0\nskipped:none' "$out"
+    assert_eq "resume: binds the SHA" "abc1234" "$(n1_read_frontmatter "$ov" deploy_next_step_sha)"
+    n1_delivery_runbook T-30 abc1234 2 >/dev/null
+    n1_delivery_skipped T-30 2 >/dev/null
+    out=$(n1_delivery_resume T-30 abc1234)
+    assert_eq "resume: matching SHA resumes at K+1" $'start:2\nresume:3\nskipped:2' "$out"
+    out=$(n1_delivery_resume T-30 abc1234deadbeef)
+    assert_eq "resume: full SHA matches a 7+ char prefix" $'start:2\nresume:3\nskipped:2' "$out"
+    n1_delivery_runbook T-30 abc1234 2 >/dev/null
+    out=$(n1_delivery_resume T-30 fff9999)
+    assert_eq "resume: other SHA resets" $'start:0\nreset:sha-mismatch\nskipped:none' "$out"
+    assert_eq "resume: reset rewrites the position" "0" "$(n1_read_frontmatter "$ov" deploy_next_step)"
+    assert_eq "resume: reset rebinds the SHA" "fff9999" "$(n1_read_frontmatter "$ov" deploy_next_step_sha)"
+    printf -- '---\ndeploy_next_step: 2\n---\n' > "$ov"
+    out=$(n1_delivery_resume T-30 abc1234)
+    assert_eq "resume: legacy overview without SHA resets" $'start:0\nreset:no-sha\nskipped:none' "$out"
+    n1_delivery_runbook T-30 abc1234 2 >/dev/null
+    printf '{"delivery":{"mode":"ssh","steps":["`true`","Manual: b"]}}\n' > "$TEST_CONFIG"
+    out=$(n1_delivery_resume T-30 abc1234)
+    assert_eq "resume: shrunk steps reset, never end" $'start:0\nreset:past-end\nskipped:none' "$out"
+    printf -- '---\ndeploy_next_step: 01\ndeploy_next_step_sha: abc1234\n---\n' > "$ov"
+    out=$(n1_delivery_resume T-30 abc1234)
+    assert_eq "resume: leading-zero K normalized" $'start:1\nresume:2\nskipped:none' "$out"
+    out=$(n1_delivery_resume T-30 "")
+    assert_eq "resume: empty SHA never honors K" $'start:0\nreset:sha-mismatch\nskipped:none' "$out"
+    echo '{"delivery":{"mode":"ssh","command":"true"}}' > "$TEST_CONFIG"
+    out=$(n1_delivery_resume T-31 abc1234)
+    assert_eq "resume: single-command prints start:0" $'start:0\nskipped:none' "$out"
+    assert_eq "resume: single-command writes nothing" "no" \
+        "$([ -e "$TMP/home/memory/T-31/overview.md" ] && echo yes || echo no)"
+}
+
+test_delivery_skipped() {
+    export N1_HOME="$TMP/home"
+    local ov="$TMP/home/memory/T-32/overview.md"
+    mkdir -p "${ov%/*}"; printf -- '---\n---\n' > "$ov"
+    assert_eq "skipped: empty -> none" "none" "$(n1_delivery_skipped T-32)"
+    assert_eq "skipped: add 4" "4" "$(n1_delivery_skipped T-32 4)"
+    assert_eq "skipped: add 2 sorts" "2,4" "$(n1_delivery_skipped T-32 2)"
+    assert_eq "skipped: 04 de-duplicates" "2,4" "$(n1_delivery_skipped T-32 04)"
+    assert_eq "skipped: non-digit rejected" "rc1" "$(n1_delivery_skipped T-32 'x;y' || echo rc1)"
+    assert_eq "skipped: persisted" "2,4" "$(n1_read_frontmatter "$ov" deploy_skipped_steps)"
+    assert_eq "skipped: read-only call" "2,4" "$(n1_delivery_skipped T-32)"
 }
 
 # --- Skill wiring ---------------------------------------------------------------
@@ -704,6 +783,8 @@ test_skip_no_jq
 test_runbook_never_executes
 test_multi_step_helpers
 test_runbook_steps
+test_delivery_resume
+test_delivery_skipped
 test_runbook_actions_order
 test_covered
 test_finish_line_set
