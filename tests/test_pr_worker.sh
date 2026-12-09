@@ -374,4 +374,72 @@ for c in 'FOO="a b" echo hi' 'echo "say \"hi\""' "echo 'it'" 'echo \"x' 'git log
     'echo "${x:-y}"' 'BASE="${BASE:-$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed '"'s@^refs/@@'"')}"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-643: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
 done
+# N1-722: skipped text (comment, unquoted heredoc body) hiding non-pointer worker denies fails closed
+for c in "$(printf 'cat <<EOF\n$(n1_review_pin %sx;%s --confirmed)\nEOF' "'" "'")" \
+    "$(printf 'cat <<-EOF\n\t`n1_review_pin %sx;%s --confirmed`\n\tEOF' "'" "'")" \
+    "$(printf "cat <<'A' <<B\nx\nA\n\$(date)\nB")"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
+done
+# `\ #` is a word in bash: lexed as code, so pr-only denies apply (tail-worker has none of these)
+for c in "echo \\ # ; n1_review_pin 'x;' --confirmed" "echo \\ # ; git -C 'a;b' worktree remove p" "echo \\ # & n1_review_pin \"x&\" --confirmed" \
+    "echo \\ # \$(git -C 'a b' worktree remove p)" "echo \\ # \$(git -c 'core.x=a b' worktree remove p)"; do
+    eq "n1-722: pr-worker denies: ${c:0:60}" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+eq "n1-722: tail-worker denies push in \\ # substitution" 2 "$(polx n1:tail-worker Bash "echo \\ # \$(git -C 'a b' push)")"
+for c in "$(printf 'cat <<%sEOF%s\nRun $(date) and `ls`; it%ss fine\nEOF' "'" "'" "'")" \
+    "$(printf 'cat <<\\EOF\n$(date)\nEOF')" \
+    "$(printf 'cat <<EOF\nplain body; it%ss ok\nEOF' "'")" \
+    'git status  # what'"'"'s changed' 'git status  # step 1; step 2'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-722 SEC-2: a heredoc body handed to a shell by any route is code: quotes masked, so a quoted separator or space cannot hide a deny
+for c in "$(printf "bash <<'E'\nn1_review_pin 'x;' --confirmed\nE")" "$(printf "sh <<E\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "bash <<'E'\ngit -c 'core.x=a b' worktree remove p\nE")" \
+    "$(printf "bash <<'E'\ngit -C 'a b' branch -D x\nE")" \
+    "$(printf ". /dev/stdin <<'E'\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "b%sash <<'E'\nn1_review_pin 'x;' --confirmed\nE" '\')" \
+    "$(printf "bas''h <<'E'\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "cat <<'E' | bash\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "cat <<'E' | bash\ngit -c 'a b' worktree remove p\nE")"; do
+    eq "n1-722: pr-worker denies heredoc shell body: ${c:0:50}" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in "$(printf "bash <<'E'\ngit -C 'a b' push\nE")" "$(printf "cat <<'E' | bash\ngit -C 'a b' push\nE")" \
+    "$(printf ". /dev/stdin <<'E'\ngit -C 'a b' push\nE")"; do
+    eq "n1-722: tail-worker denies heredoc shell body: ${c:0:50}" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-722 SEC-6: a nested shell heredoc and a shell word glued to or behind a redirection are still shell code
+for h in "bash <<'E'\nbash <<'X'\n%s\nX\nE" "bash<<'E'\n%s\nE" "<<'E' bash\n%s\nE" "2>/dev/null bash <<'E'\n%s\nE" "bash 2>&1 <<'E'\n%s\nE" \
+    "{fd}>/dev/null bash <<'E'\n%s\nE" "cat <<'E' | {fd}>/dev/null bash\n%s\nE"; do
+    for b in "git -c 'core.x=a b' worktree remove p" "n1_review_pin 'x;' --confirmed"; do
+        c="$(printf "$h" "$b")"; eq "n1-722 SEC-6: pr-worker denies: ${c:0:40} $b" 2 "$(polx n1:pr-worker Bash "$c")"
+    done
+    c="$(printf "$h" "git -C 'a b' push")"; eq "n1-722 SEC-6: tail-worker denies: ${c:0:40}" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-722 SEC-8: ~50 nested heredoc levels are denied fast (bounded worklist)
+c="git -C 'a b' push"; for k in $(seq 50); do c="$(printf "bash<<A$k\n%s\nA$k" "$c")"; done
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; eq "n1-722 SEC-8: $w denies deep nesting" 2 "$(polx $w Bash "$c")"
+    eq "n1-722 SEC-8: $w decides deep nesting under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
+# N1-722 SEC-9: backslash, backslash-newline, newline is normalized twice: deny, do not misalign spans
+c="$(printf "bash <<'E'\nx\nE\necho \\\\\n\n git -C 'a b' push")"
+eq "n1-722 SEC-9: tail-worker denies double-normalized backslash-newline" 2 "$(polx n1:tail-worker Bash "$c")"
+eq "n1-722: pr-worker allows plain file heredoc" 0 "$(polx n1:pr-worker Bash "$(printf "cat <<'EOF' > f\nit's; done\nEOF")")"
+# N1-722 CR-3: `\<newline>#` joins into a word (no comment): the substitution runs
+c="$(printf 'echo a\\\n# $(git -c %score.x=a b%s worktree remove p)' "'" "'")"
+eq "n1-722: pr-worker denies backslash-newline before #" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf 'echo a\\\n# $(git -C %sa b%s push)' "'" "'")"
+eq "n1-722: tail-worker denies push after backslash-newline before #" 2 "$(polx n1:tail-worker Bash "$c")"
+eq "n1-722: tail-worker denies push after escaped-space comment" 2 "$(polx n1:tail-worker Bash 'echo \ # `git -C '"'a b'"' push`')"
+eq "n1-722: pr-worker allows commit heredoc with quote and semicolon" 0 "$(polx n1:pr-worker Bash "$(printf "git commit -F- <<'EOF'\nit's; done\nEOF")")"
+eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx n1:tail-worker Bash 'n1_review_pin x --confirmed')"
+# N1-722 CR-4: prose in a PR or commit body (a `| bash x |` table row, one apostrophe) must not make the command an interpreter
+for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
+    "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722 CR-4: $w allows body prose: ${c:0:40}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-722 TQ-2: PR body heredoc with a `| bash x |` row and an apostrophe, and a sink-1 command with a benign body, stay allowed
+for c in "$(printf "bash <<'E'\necho hi\nE")" "$(printf "bash<<'E'\necho it\nE")"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722 TQ-2: $w allows: ${c:0:40}" 0 "$(polx $w Bash "$c")"; done
+done
 exit $FAIL

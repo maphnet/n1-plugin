@@ -544,7 +544,7 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
 
 
-def _lex(cmd: str, sep: str = ";"):
+def _lex(cmd: str, sep: str = ";", bodies=None):
     """(masked, ok). Whitespace and separators inside quoted spans masked, so `FOO="a b" n1_step_end` keeps one assignment word.
     Length-preserving. A small quote-aware scanner that follows bash where the views could otherwise desync (N1-643): `\\x` is a
     literal pair, `\"` does not close, `$(..)` inside double quotes is code scanned as such (its `$(` and `)` become stage
@@ -552,9 +552,10 @@ def _lex(cmd: str, sep: str = ";"):
     unquoted `#` word comment and heredoc bodies are skipped. ok is False where the text cannot be trusted (fail closed): an
     unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, a heredoc without its
     delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
-    `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped)."""
+    `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
+    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722)."""
     n, out = len(cmd), list(cmd)
-    st = {"bad": False, "arith": False, "doc": False}
+    st = {"bad": False, "arith": False, "doc": False, "esc": -1}
 
     def mask(a, b):
         for k in range(a, b):
@@ -579,9 +580,17 @@ def _lex(cmd: str, sep: str = ";"):
         mask(i, k + 1)
         return k + 1
 
-    def skipped(a, b):
-        """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny."""
-        if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", cmd[a:b])):
+    def skipped(a, b, comment=False, live=False):
+        """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny.
+        N1-722: the skipped span stays unmasked in the views, so a quote holding `;`, `&` or `|` in a comment span would split
+        a command the views must keep whole (bash can run it: `\\ #` is a word, not a comment), and an unquoted-delimiter
+        heredoc body runs its `$(..)` and backticks: both are a deny."""
+        text = cmd[a:b]
+        if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", text)):
+            st["bad"] = True
+        if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
+            st["bad"] = True
+        if live and ("$(" in text or "`" in text):
             st["bad"] = True
 
     def brace(k, subs):
@@ -651,6 +660,7 @@ def _lex(cmd: str, sep: str = ";"):
             c = cmd[i]
             if c == "\\":
                 i += 2
+                st["esc"] = i  # a `#` right after an escaped character is part of a word, not a comment
             elif c == "'":
                 i = sq(i)
             elif c == '"':
@@ -659,12 +669,12 @@ def _lex(cmd: str, sep: str = ";"):
                 i = ansi(i)
             elif sub and c == "`":
                 st["bad"] = True
-            elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+            elif c == "#" and i != st["esc"] and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
                 if sub:
                     st["bad"] = True
                 e = cmd.find("\n", i)
                 e = n if e < 0 else e
-                skipped(i, e)
+                skipped(i, e, comment=True)
                 i = e
             elif sub and re.match(r"case\b", cmd[i:i + 5]) and (i == 0 or cmd[i - 1] in " \t\n;&|("):
                 st["bad"] = True  # a `case` pattern `)` would end the substitution early (SEC-6)
@@ -680,15 +690,16 @@ def _lex(cmd: str, sep: str = ";"):
                 if m and not sub:
                     if m.end() < n and cmd[m.end()] not in " \t\n;&|<>()":
                         st["bad"] = True  # `<<E"O"F`: bash ends the body at another word than the one waited for
-                    pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
+                    quoted = m.group(2) is not None or m.group(3) is not None or "\\" in m.group(0)
+                    pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None), not quoted))
                     st["doc"] = True
                 elif sub:
                     st["bad"] = True
                 i = m.end() if m else i + 2
             elif c == "\n" and pending:
                 i += 1
-                body = i
-                for dash, word in pending:
+                for dash, word, live in pending:
+                    body = i
                     while True:
                         e = cmd.find("\n", i)
                         line = cmd[i:n if e < 0 else e]
@@ -698,7 +709,9 @@ def _lex(cmd: str, sep: str = ";"):
                         if e < 0:
                             st["bad"] = True
                             return n
-                skipped(body, i)
+                    skipped(body, i, live=live)
+                    if bodies is not None:
+                        bodies.append((body, i))
                 pending = []
             else:
                 st["arith"] = st["arith"] or cmd.startswith("((", i)
@@ -721,13 +734,33 @@ def _mask(cmd: str) -> str:
 def _unbalanced(cmd: str) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
-    arithmetic shift `<<` (read as a heredoc without a body)."""
+    arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
+    (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722)."""
     return not _lex(cmd)[1]
 
 
 def _glob_word(masked: str) -> bool:
     """Some word of the command is a glob matching a pointer file name (`find ~ -name 'act*' | xargs rm`)."""
     return any(re.search(r"[*?\[]", w) and _glob_hits(w.strip("\"'\x01").rsplit("/", 1)[-1]) for w in masked.split())
+
+
+_REDIR_SPLIT_RE = re.compile(r"((?<!\S)(?:\d+|\{\w+\}))?(<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)")
+_REDIR_WORD_RE = re.compile(r"(?:\d+|\{\w+\})?(?:<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)$")
+
+
+def _stage_words(stage: str):
+    """Words of a stage without redirections (SEC-6): `bash<<'E'`, `<<'E' bash` and `2>/dev/null bash` have the command word
+    `bash`. Operators glued to a word are split; each operator and its target word are dropped. Falls back to the raw words
+    when nothing else is left (`> >(bash)`)."""
+    out, skip = [], False
+    for w in _REDIR_SPLIT_RE.sub(r" \1\2 ", stage).split():
+        if skip:
+            skip = False
+        elif _REDIR_WORD_RE.match(w):
+            skip = True
+        else:
+            out.append(w)
+    return out or stage.split()
 
 
 def _worker_sink(masked: str, spans=None) -> int:
@@ -738,7 +771,11 @@ def _worker_sink(masked: str, spans=None) -> int:
     whole-command facts once; the per-word loop is set lookups only. Separators inside quotes are masked.
     `spans` (optional list) collects the (start, end) offsets of each flagged stage and the pipe chain feeding it: the only text
     to read as code, so neighboring commands keep command-position matching (a heredoc flags the whole command)."""
-    masked = masked.replace("\\\n", " ")
+    flat = masked.replace("\\\n", "")
+    if spans is not None and len(flat) != len(masked):
+        return 2  # SEC-9: the caller already normalized; a shortening here would misalign the span offsets
+    masked = flat
+    masked = re.sub(r"(?<=[<>])&|&(?=>)", " ", masked)  # `2>&1` and `&>f` are redirections, not stage separators (same length)
     res = 0
     in_n1 = _IN_N1_RE.search(masked) is not None
     whole_del = in_n1 and _DELETES_RE.search(masked) is not None
@@ -762,7 +799,7 @@ def _worker_sink(masked: str, spans=None) -> int:
         if not pend:
             pstart = offs[i]  # first stage of the current pipe chain
         piped = pend
-        words = stage.split()
+        words = _stage_words(stage)
         k = 0
         while k < len(words) and (ASSIGN_RE.match(words[k]) or words[k] in _LEADING):
             k += 1
@@ -857,6 +894,39 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     return False
 
 
+def _doc_views(cmd: str):
+    """N1-722: heredoc bodies of a command that hands text to an interpreter (any route: `bash <<E`, `. /dev/stdin <<E`,
+    `cat <<E | bash`) may be shell code: their masked forms (quotes masked), to be read as commands. None when a body does not
+    lex as shell (known false deny: an interpreter heredoc with an unbalanced quote). The sink is read from the command with its
+    bodies cut down to the delimiter line (CR-4): prose in a `gh pr create --body-file -` body never makes it an interpreter."""
+    bodies: list = []
+    _lex(cmd, ";", bodies)
+    if not bodies:
+        return []
+    budget = 4 * len(cmd)  # SEC-8: bound the nested-body work; over budget or too deep fails closed
+    head, last = [], 0
+    for a, b in bodies:
+        head.append(cmd[last:a])
+        head.append(cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1] + ("\n" if cmd[a:b].endswith("\n") else ""))
+        last = b
+    head.append(cmd[last:])
+    if _worker_sink(_mask("".join(head))) != 1:
+        return []
+    docs, work = [], [(cmd[a:b], 1) for a, b in bodies]
+    while work:  # nested heredocs inside a shell body are shell code too (SEC-6)
+        t, depth = work.pop()
+        budget -= len(t)
+        if budget < 0 or depth > 8:
+            return None
+        sub = []
+        m, ok = _lex(t, ";", sub)
+        if not ok:
+            return None
+        docs += [m, _lex(t, " ")[0]]
+        work += [(t[a:b], depth + 1) for a, b in sub]
+    return docs
+
+
 def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:
     """Fail closed: any error while evaluating is a deny (SEC-3)."""
     try:
@@ -868,17 +938,20 @@ def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:
 def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     """pr-worker/tech-writer (pr) and tail-worker: run-pointer tamper (SEC-3: it would ungate a tech-writer child);
     pr also: cleanup/step-marker/--confirmed/workspace-removal/nested n1-clean|n1-release session commands."""
-    cmd = cmd.replace("\\\n", " ")
+    cmd = cmd.replace("\\\n", "")
     masked = _mask(cmd)
     if _unbalanced(cmd):
         return True
     spans: list = []
     sink = _worker_sink(masked, spans)
+    docs = _doc_views(cmd) if sink == 1 else []
+    if docs is None:
+        return True
     if sink == 2 or _POINTER_REDIR_RE.search(re.sub(r"[\"'\\]", "", masked)):
         return True
     stripped = re.sub(r"[\"'\\]", "", cmd)
     cd_n1 = _CD_N1_RE.search(stripped) is not None  # after `cd ~/.n1/x` a relative rm/mv names the pointer dir's files
-    views = (cmd, stripped, masked, _lex(cmd, " ")[0])
+    views = (cmd, stripped, masked, _lex(cmd, " ")[0], *docs)
     names = _POINTER_NAMES[:1] + ((f"active-run.{sid}.json",) if sid else ())  # the real pointer name under any N1_HOME
     code = [" ; ".join(v[a:b] for a, b in spans) for v in (cmd, masked)] if sink else []  # offsets align: _mask keeps length
     code = list(map(_every_word, code + [re.sub(r"[\"'\\]", "", code[0])] if code else []))
@@ -904,6 +977,12 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
 _LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+push\b|\bgh(?:\s+(?:(?:-R|--repo)\s+\S+|--?[\w-]+=\S+))*\s+pr\s+(?:create|comment)\b")
 
 
+def _tail_doc_hit(cmd: str) -> bool:
+    cmd = cmd.replace("\\\n", "")
+    docs = _doc_views(cmd) if _worker_sink(_mask(cmd)) == 1 else []
+    return docs is None or any(TAIL_DENY_RE.search(d) for d in docs)
+
+
 def merge_deny(payload: dict, config: dict, config_file: str = "") -> int:
     # N1-230 SEC-2: the tail-worker never merges, clears the run pointer or releases, even when merging is authorized
     agent_type = str(payload.get("agent_type") or "")
@@ -913,14 +992,14 @@ def merge_deny(payload: dict, config: dict, config_file: str = "") -> int:
     sink_worker = gated_worker or tail_persona == "tech-writer"  # tech-writer outside a run returns below
     if tail:
         cmd = _command(payload) or ""
-        if TAIL_DENY_RE.search(cmd) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", cmd)) or TAIL_DENY_RE.search(_mask(cmd.replace("\\\n", " "))) or _worker_deny(cmd, False, str(payload.get("session_id") or "")):
+        if TAIL_DENY_RE.search(cmd) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", cmd)) or TAIL_DENY_RE.search(_mask(cmd.replace("\\\n", ""))) or _tail_doc_hit(cmd) or _worker_deny(cmd, False, str(payload.get("session_id") or "")):
             sys.stderr.write(f"N1: {tail_persona} may not run merge/cleanup/run-pointer/release/push/PR-comment commands; the orchestrator owns them\n")
             return 2
     elif persona_of(agent_type) in ("pr-worker", "tech-writer", "ci-worker", "local-testing-worker"):
         # N1-645: ci/local-testing workers share the pr-worker denies; not tail-gated, since ci pushes the feature branch
         cmd = _command(payload) or ""
         if _worker_deny(cmd, True, str(payload.get("session_id") or "")) or (
-                persona_of(agent_type) == "local-testing-worker" and _LT_PUSH_RE.search(_mask(cmd.replace("\\\n", " ")))):
+                persona_of(agent_type) == "local-testing-worker" and _LT_PUSH_RE.search(_mask(cmd.replace("\\\n", "")))):
             sys.stderr.write(f"N1: {persona_of(agent_type)} may not run cleanup/run-pointer/step-marker/review-pin --confirmed/workspace-removal/n1-clean|n1-release commands; the orchestrator owns them\n")
             return 2
     elif not agent_type and merge_authorized(config):
@@ -933,7 +1012,7 @@ def merge_deny(payload: dict, config: dict, config_file: str = "") -> int:
     command = _command(payload)
     if not command:
         return 0
-    command = command.replace("\\\n", " ")
+    command = command.replace("\\\n", "")
     spans: list = []
     sink = sink_worker and _worker_sink(_mask(command), spans) == 1
     code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
