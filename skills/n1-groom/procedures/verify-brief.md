@@ -26,11 +26,11 @@ You verify a batch of tracker tickets for a backlog grooming session. You are re
 5. Evidence of impact: does the problem or need still exist on the default branch?
 6. Gated measurement: if the ticket waits for data or a date, its due date (`YYYY-MM-DD`).
 7. Stop-list class: `security`, `architecture`, `public-api` or `none`.
-8. Unattended fit: `yes` when an unattended pipeline run can finish it without a human decision, else `no`.
+8. Unattended fit: judged apart from Class. A stop-list class alone is never a reason for `no`; the n1-queue --plan pre-scan asks about it. `yes` when an unattended pipeline run can finish it without a human decision; `no` for live probes, open design choices or missing information.
 9. Size: `S`, `M` or `L`.
 10. Touched files: repository paths the work will change, comma-separated.
 11. Summary: what the ticket asks for and why it matters, in plain English for a reader who does not know the code.
-12. Fit reason: why an unattended run can or cannot finish it.
+12. Fit reason: why an unattended run can or cannot finish it. For `no`, the reason is never the class alone.
 
 ## Verdicts
 

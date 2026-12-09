@@ -170,6 +170,7 @@ for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
 
 # --- 04-approve.md
 A=$G/steps/04-approve.md
+has "brief: stop-list class alone is never a reason for no" 'never a reason for' $G/procedures/verify-brief.md
 has "approval table header" '| # | Ticket | Title | Action |' $A
 lacks "approval table has no Why or Evidence column" '| Why | Evidence |' $A
 for l in 'What:' 'Why this action:' 'Fit:' 'Evidence:'; do has "detail block has $l" "$l" $A; done
