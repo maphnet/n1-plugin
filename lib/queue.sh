@@ -2485,9 +2485,9 @@ _n1_queue_mail() {
     esac
     type=$(_n1_queue_mail_type "$ev" "$out" "$reason")
     [ -n "$type" ] || return 0
-    # N1-761: with a PR known for this ticket in this run the runner's merged mail is the one finished mail.
-    if [ "$ev" = ticket_finished ] && [ "$out" = closed ] \
-        && _n1_queue_pr_logged "$1" "$(printf '%s' "$2" | jq -r '.run_id // empty' 2>/dev/null)" "$t"; then return 0; fi
+    # N1-761: a closed event carrying a pr (n1_queue_finish_event reads it from overview.md) is not mailed: the
+    # runner's merged mail is the one finished mail, whatever the arrival order.
+    [ "$ev" = ticket_finished ] && [ "$out" = closed ] && [ -n "$pr" ] && return 0
     if [ "$ev" = escalated ]; then
         # N1-241 dedupe, as the watch: one mail per ticket+outcome+untruncated reason.
         key="$t"$'\t'"$out"$'\t'"$full"
@@ -2557,13 +2557,6 @@ _n1_queue_finished_logged() {
         'fromjson? | select(.run_id == $r and .event == "ticket_finished" and .ticket == $t and .outcome == $o)' "$1" >/dev/null 2>&1
 }
 
-_n1_queue_pr_logged() {
-    # Usage: _n1_queue_pr_logged <events.jsonl> <run_id> <ticket> — N1-761: exit 0 when <events.jsonl> holds a line
-    # with this run id and ticket that carries a non-empty pr.
-    [ -n "$2" ] && [ -f "$1" ] && jq -R -e --arg r "$2" --arg t "$3" \
-        'fromjson? | select(.run_id == $r and .ticket == $t and ((.pr // "") != ""))' "$1" >/dev/null 2>&1
-}
-
 _n1_queue_answer_relayed() {
     # Usage: _n1_queue_answer_relayed <events.jsonl> <run_id> <ticket> — N1-676: exit 0 when this run logged an
     # answer_delivered for <ticket> after its last escalated (an answer relayed through n1_queue_answer).
@@ -2608,7 +2601,7 @@ n1_queue_finish_event() {
     [ -e "$d/.chained-$t" ] && return 0
     _n1_queue_finished_logged "$d/events.jsonl" "$run" "$t" closed && return 0
     n1_queue_event "$d/events.jsonl" "$(n1_read_frontmatter "$qmd" queue_id 2>/dev/null)" "$run" ticket_finished \
-        ticket="$t" outcome=closed session="${N1_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+        ticket="$t" outcome=closed pr="$(n1_queue_child_pr_url "${N1_HOME:-}/memory/$t/overview.md")" session="${N1_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
     return 0
 }
 
