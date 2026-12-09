@@ -2455,11 +2455,14 @@ n1_queue_mail_retry() {
     # Usage: n1_queue_mail_retry <queue_dir> — N1-759: one runner tick of mail retries. Re-sends each .mail-pending
     # row below _N1_QUEUE_MAIL_RETRY_CAP through _n1_queue_mail (synchronously, attempt + 1); a send that fails again
     # re-adds its row. Rows at the cap stay as hint-only rows for _n1_queue_mail_hint. Always rc 0.
-    # ponytail: a background send failing between the mv and the write-back lands in the fresh pending file; a
+    # ponytail: a tick killed mid-loop leaves .mail-pending.work, merged back at the next tick (its in-flight row can
+    # be mailed twice); a background send failing between the mv and the write-back lands in the fresh pending file; a
     # timed-out send that was delivered can be mailed twice. Both bounded by the cap.
     local dir="$1" f="$1/.mail-pending" w n json
+    w="$f.work"
+    # A work file left by a tick the runner TERM trap interrupted: put its rows back before this tick.
+    if [ -f "$w" ]; then cat "$w" >> "$f" 2>/dev/null && rm -f "$w"; fi
     [ -s "$f" ] || return 0
-    w="$f.work.$$"
     mv "$f" "$w" 2>/dev/null || return 0
     awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap' "$w" >> "$f" 2>/dev/null
     while IFS=$'\t' read -r n json; do

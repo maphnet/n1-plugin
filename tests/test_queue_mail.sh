@@ -226,6 +226,18 @@ test_runner_retry_wiring() {
         "$(grep -c 'n1_queue_mail_retry "\$N1_QUEUE_DIR"' "$REPO_ROOT/scripts/n1-queue-run.sh")"
 }
 
+test_retry_recovers_work_file() {
+    local q; q=$(newq wk1 term_main)
+    reset_stub
+    local j='{"ts":"2026-01-01T00:00:00Z","event":"worker_owed","ticket":"T-9","run_id":"R1"}'
+    printf '1\t%s\n' "$j" > "$q/.mail-pending.work"
+    retry "$q"
+    assert_eq "work file: interrupted row retried" 1 "$(calls)"
+    assert_eq "work file: removed" no "$([ -e "$q/.mail-pending.work" ] && echo yes || echo no)"
+    assert_eq "work file: pending empty after delivery" no "$(nonempty "$q/.mail-pending")"
+    reset_stub
+}
+
 test_escalation_dedupe() {
     reset_stub
     local q; q=$(newq dd1 term_main)
@@ -391,6 +403,7 @@ test_non_waking_no_retry
 test_escalated_not_pending
 test_retry_cap
 test_runner_retry_wiring
+test_retry_recovers_work_file
 test_escalation_dedupe
 test_failed_escalation_retries
 test_record_fail_closed
