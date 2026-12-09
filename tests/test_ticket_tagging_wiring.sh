@@ -66,6 +66,32 @@ else echo "FAIL: helper label pipeline differs from reference ('$pipe')"; FAIL=1
     echo "PASS: n1_tag_label sanitizes and honors enabled"
 ) || FAIL=1
 
+# N1-765: § Resolve TARGET_REPO selects the config of the repo the ticket's work lives in; never the current one for another repo.
+check "Resolve has TARGET_REPO input" "^TARGET_REPO='" "$R"
+check "Resolve never falls back to the current service" 'Never fall back to the current project' "$R"
+check "header names the other-repo exception" 'work lives in another repo' "$R"
+block=$(awk '/^## § Resolve$/{r=1} r && /^```bash$/{b=1; next} b && /^```$/{exit} b' "$R" | grep -v 'preamble\.sh' | grep -v "^TARGET_REPO=")
+RT=$(mktemp -d)
+mkdir -p "$RT/.n1/cur" "$RT/.n1/app-ui" "$RT/.n1/orch"
+printf '{"ticketTagging":{"enabled":true,"service":"Assistant"}}' > "$RT/.n1/cur/config.json"
+printf '{"ticketTagging":{"enabled":true,"service":"app-ui"}}' > "$RT/.n1/app-ui/config.json"
+printf '{"repoPath":"/x"}' > "$RT/.n1/orch/config.json"
+resolve() { # <target> -> "<service>|<label>"
+    (
+        export HOME="$RT"; source lib/config.sh
+        n1_home() { printf '%s\n' "$RT/.n1/cur"; }
+        n1_config_file() { printf '%s\n' "$RT/.n1/cur/config.json"; }
+        TARGET_REPO=$1; out=$(eval "$block" 2>/dev/null)
+        printf '%s|%s' "$(sed -n 's/^TAGGING_SERVICE=//p' <<< "$out")" "$(sed -n 's/^TAGGING_LABEL=//p' <<< "$out")"
+    )
+}
+for pair in '=Assistant|assistant' 'cur=Assistant|assistant' 'app-ui=app-ui|app-ui' 'orch=|' 'missing=|' '../cur=|'; do
+    target=${pair%%=*}; want=${pair#*=}; got=$(resolve "$target")
+    if [ -n "$block" ] && [ "$got" = "$want" ]; then echo "PASS: Resolve TARGET_REPO='$target' -> '$want'"
+    else echo "FAIL: Resolve TARGET_REPO='$target' -> '$got' (want '$want')"; FAIL=1; fi
+done
+rm -rf "$RT"
+
 # Create site: n1-ticket.
 f=skills/n1-ticket/steps/02-create.md
 check "$f resolves via ticket-tagging" 'ticket-tagging\.md` § Resolve' "$f"

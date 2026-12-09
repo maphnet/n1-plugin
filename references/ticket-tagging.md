@@ -1,19 +1,33 @@
 # Procedure: Ticket Tagging
 
-Applies to every tracker create call N1 makes: n1-ticket, n1-refine children, n1-start brain-dump creation and investigation follow-ups, n1-finish telemetry follow-ups, follow-up filing (`followup-filing.md` § File), and n1-run or ad hoc creation (`ticket-scope.md` § Create-call parameters). Creation only: an adopted ticket (n1-refine Adopt) or any existing ticket is never re-tagged or labeled with the service label. The readiness label and the `need-refine` label (both § Readiness label) are the only N1 label writes to an existing ticket.
+Applies to every tracker create call N1 makes: n1-ticket, n1-refine children, n1-start brain-dump creation and investigation follow-ups, n1-finish telemetry follow-ups, follow-up filing (`followup-filing.md` § File), and n1-run or ad hoc creation (`ticket-scope.md` § Create-call parameters). A ticket whose work lives in another repo gets that repo's tagging or none, never the current project's (§ Resolve `TARGET_REPO`). Creation only: an adopted ticket (n1-refine Adopt) or any existing ticket is never re-tagged or labeled with the service label. The readiness label and the `need-refine` label (both § Readiness label) are the only N1 label writes to an existing ticket.
 
 ## § Resolve
 
-Run once before building the create call(s):
+Run before building the create call(s), once per distinct `TARGET_REPO`:
 
 ```bash
 source ~/.n1/preamble.sh
-TAGGING_ENABLED=$(n1_config_val '.ticketTagging.enabled')
-TAGGING_SERVICE=$(n1_config_val '.ticketTagging.service')
+TARGET_REPO='<repo slug, or empty for the current repo>'
+TAG_CFG=$(n1_config_file)
+if [ -n "$TARGET_REPO" ] && [ "$TARGET_REPO" != "$(basename "$(n1_home)")" ]; then
+    case "$TARGET_REPO" in
+        *[!a-z0-9._-]*|.|..) TAG_CFG=/dev/null/none; echo "> Warning: Unknown repo '$TARGET_REPO': ticket not tagged" ;;
+        *) TAG_CFG="$HOME/.n1/$TARGET_REPO/config.json" ;;
+    esac
+fi
+TAGGING_ENABLED=$(n1_config_val '.ticketTagging.enabled' "$TAG_CFG")
+TAGGING_SERVICE=$(n1_config_val '.ticketTagging.service' "$TAG_CFG")
 TAGGING_LABEL=$(printf '%s' "$TAGGING_SERVICE" | tr '[:upper:]' '[:lower:]' | tr -s ' \t' '-' | tr -cd 'a-z0-9._-' | sed 's/^[-._]*//; s/[-._]*$//')
 [ "$TAGGING_ENABLED" = true ] || TAGGING_LABEL=
 printf 'TAGGING_ENABLED=%s\nTAGGING_SERVICE=%s\nTAGGING_LABEL=%s\nEDIT_OP=%s\n' "$TAGGING_ENABLED" "$TAGGING_SERVICE" "$TAGGING_LABEL" "$(n1_config_val '.tracker.operations.editTicket')"
 ```
+
+`TARGET_REPO` is the `~/.n1/<slug>` directory name of the repo the ticket's work lives in, the same value as `relatedProjects.projects[].slug`. Callers that create tickets for one repo only (n1-ticket, follow-ups, n1-finish, n1-start, ad hoc) leave it empty. Write the value into the single-quoted assignment only when it matches `[a-z0-9._-]+`; otherwise write `invalid`.
+
+- Empty, or equal to the current project's slug: the current project's `ticketTagging`, as before.
+- Another repo: that repo's `~/.n1/<slug>/config.json` `ticketTagging`. A missing file, an absent or disabled `ticketTagging`, or an invalid value leaves the ticket untagged: no prefix, no `**Service:**` line, no label. Never fall back to the current project's service for another repo's ticket.
+- `EDIT_OP` always comes from the current project: the tracker is the same.
 
 Read every value from the output. Tagging is active only when `TAGGING_ENABLED` is `true` and `TAGGING_SERVICE` is non-empty. When active:
 
@@ -26,7 +40,7 @@ Otherwise `summary` = title as-is, no `**Service:**` line, no label.
 
 ## § Label after create
 
-Run after the create call succeeds and the new key is known, before any assign, link or marker step. Skip when `TAGGING_LABEL` is empty.
+Run after the create call succeeds and the new key is known, before any assign, link or marker step. Use the `TAGGING_LABEL` of the § Resolve run for this ticket's `TARGET_REPO`; skip when it is empty.
 
 - **Jira, create op (`tracker.operations.createIssue`) starts with `jcm_`** (jc-mcp; its create call has no labels parameter): if `EDIT_OP` is empty, emit `> Warning: Could not label <KEY> with <TAGGING_LABEL>: tracker.operations.editTicket is not configured` and continue. Otherwise call `mcp__<TRACKER_MCP>__<EDIT_OP>` with `issueKey: <KEY>` and `update: {"labels":[{"add":"<TAGGING_LABEL>"}]}`. Never pass labels under `fields`: `fields` replaces the whole label list, and `fields` plus `update` on the same field is rejected. A tool error or an `ok:false` response (for example a declined write confirmation) is a failure: emit `> Warning: Could not label <KEY> with <TAGGING_LABEL>: <error or message>` and continue. No retry, no rollback, never block; the label result never changes what later steps do (same as the assign step).
 - **YouTrack:** no label operation. Emit `> Warning: Service label skipped: YouTrack has no label operation (prefix and **Service:** line still applied)` once per run, not per ticket, and continue.
