@@ -18,6 +18,9 @@ export FAKE="$T/fake"; mkdir -p "$FAKE/bin"
 cat > "$FAKE/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/gh-calls"
+# Real gh: flags must precede "--"; exactly one positional after it.
+[ $# -eq 8 ] && [ "$1 $2 $3 $5 $7" = "pr view --json --jq --" ] && [[ "$8" == https://* ]] \
+  || { echo "fake gh: bad argv: $*" >&2; exit 1; }
 [ -n "${FAKE_GH_FAIL:-}" ] && exit 1
 echo "${FAKE_GH_STATE:-MERGED} ${FAKE_GH_BASE:-main}"
 EOF
@@ -63,7 +66,7 @@ run() {
 CASE=merged; reset; ov T-1; run
 eq "merged: one set" 1 "$(sets)"
 eq "merged: args" "worktree set --worktree path:/wt/x --comment $NOTICE --unread" "$(grep '^worktree set' "$FAKE/calls")"
-eq "merged: gh gets pr_url" "pr view -- https://github.com/o/r/pull/7 --json state,baseRefName --jq .state + \" \" + .baseRefName" "$(cat "$FAKE/gh-calls")"
+eq "merged: gh gets pr_url" "pr view --json state,baseRefName --jq .state + \" \" + .baseRefName -- https://github.com/o/r/pull/7" "$(cat "$FAKE/gh-calls")"
 
 CASE=open; reset; ov T-1; run FAKE_GH_STATE=OPEN
 eq "open: no set" 0 "$(sets)"
@@ -72,6 +75,18 @@ eq "closed: no set" 0 "$(sets)"
 
 CASE=gh-fail; reset; ov T-1; run FAKE_GH_FAIL=1
 eq "gh failure: no orca call" 0 "$(wc -l < "$FAKE/calls")"
+
+CASE=gh-fail-debug; reset; ov T-1
+env FAKE_GH_FAIL=1 N1_PRECHECK_DEBUG=1 bash "$SCRIPT" >"$T/out" 2>"$T/err"; rc=$?
+eq "gh failure debug: rc 1" 1 "$rc"; eq "gh failure debug: no stdout" "" "$(cat "$T/out")"
+grep -q 'gh failed for T-1' "$T/err" && ok "gh failure debug: stderr diagnostic" || no "gh failure debug: stderr diagnostic" "missing"
+
+CASE=bad-pr_url; reset; ov T-1; sed -i 's|^pr_url:.*|pr_url: --web|' "$N1_HOME/memory/T-1/overview.md"; run
+eq "bad pr_url: no gh call" 0 "$(wc -l < "$FAKE/gh-calls")"
+
+CASE=orca-list-fail; reset; ov T-1; wtlist u/T-1; printf '#!/usr/bin/env bash\nexit 1\n' > "$FAKE/bin/bad-orca"; chmod +x "$FAKE/bin/bad-orca"
+run ORCA_CLI_COMMAND="$FAKE/bin/bad-orca"
+eq "orca list fail: no set" 0 "$(sets)"
 
 CASE=no-pending; reset; ov T-1; sed -i '/^awaiting:/d' "$N1_HOME/memory/T-1/overview.md"; run
 eq "no Pending: no gh call" 0 "$(wc -l < "$FAKE/gh-calls")"
@@ -119,10 +134,9 @@ eq "script-dir N1_HOME: one set" 1 "$(sets)"
 CASE=exec-bit; [ -x "$SCRIPT" ] && ok "script executable" || no "script executable" "missing +x"
 
 # Static guard: no forbidden writes in the script.
-for pat in -- '--workspace-status' 'sed -i' 'git ' 'mktemp'; do
-    [ "$pat" = -- ] && continue
+for pat in '--workspace-status' 'sed -i' 'git ' 'mktemp'; do
     if grep -q -- "$pat" "$SCRIPT"; then no "static: no '$pat'" "found"; else ok "static: no '$pat'"; fi
 done
-if sed -e 's/#.*//' -e 's|[0-9]*>/dev/null||g' -e 's/2>&1//g' "$SCRIPT" | grep -q '>'; then no "static: no file redirection" "found"; else ok "static: no file redirection"; fi
+if sed -e 's/#.*//' -e 's|[0-9]*>/dev/null||g' -e 's/2>&1//g' -e 's/>&2//g' "$SCRIPT" | grep -q '>'; then no "static: no file redirection" "found"; else ok "static: no file redirection"; fi
 
 exit $FAIL

@@ -31,7 +31,12 @@ for ov in "$home"/memory/*/overview.md; do
     [ -n "$pr_url" ] && [ -n "$branch" ] || continue
     [ -n "$pr" ] || pr="${pr_url##*/pull/}"
     [[ "$pr" =~ ^[0-9]+$ ]] || continue
-    out=$(timeout 8 gh pr view -- "$pr_url" --json state,baseRefName --jq '.state + " " + .baseRefName' 2>/dev/null) || continue
+    [[ "$pr_url" =~ ^https://[^/]+/[^/]+/[^/]+/pull/[0-9]+$ ]] || continue
+    # Flags first, then the end-of-options marker and the single positional (gh rejects flags after "--").
+    out=$(timeout 8 gh pr view --json state,baseRefName --jq '.state + " " + .baseRefName' -- "$pr_url" 2>&1) || {
+        [ -z "${N1_PRECHECK_DEBUG:-}" ] || echo "n1-orca-finish-precheck: gh failed for $tid: $out" >&2   # opt-in diagnostic; default stays silent
+        continue
+    }
     read -r state base <<< "$out"
     [ "$state" = MERGED ] || continue
     [[ "$base" =~ ^(queue|story)/[A-Za-z0-9._-]+$ ]] && continue   # session-start owns the integration-branch message
