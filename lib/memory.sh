@@ -165,7 +165,7 @@ _n1_title_words() {
 
 # n1_memory_title_mismatch <memory_dir> <fresh_title>
 # Ticket-ID reuse predicate (NP-235, N1-56). rc 0 (stale) when <memory_dir>/overview.md exists and
-# fewer than 60% of <fresh_title>'s words (3+ chars) appear in the stored ticket.md (fallback:
+# fewer than 50% of <fresh_title>'s words (3+ chars) appear in the stored ticket.md **Title:** line (fallback: whole ticket.md,
 # overview H1). rc 1 otherwise, including any empty/missing input (fail open to "related").
 # Read-only; the title is data only (printf into the word extractor, never evaluated).
 n1_memory_title_mismatch() {
@@ -175,16 +175,18 @@ n1_memory_title_mismatch() {
     fwords=$(printf '%s\n' "$fresh" | _n1_title_words)
     [ -n "$fwords" ] || return 1
     if [ -s "$dir/ticket.md" ]; then
-        stored=$(_n1_title_words < "$dir/ticket.md")
+        # CR-2: compare against the stored **Title:** line only; the body inflates the hit rate.
+        stored=$({ grep -m1 '^\*\*Title:\*\*' "$dir/ticket.md" || true; } | _n1_title_words)
+        [ -n "$stored" ] || stored=$(_n1_title_words < "$dir/ticket.md")
     else
         stored=$({ grep -m1 '^# ' "$ov" || true; } | _n1_title_words)
     fi
     [ -n "$stored" ] || return 1
     total=$(printf '%s\n' "$fwords" | wc -l)
     hits=$(LC_ALL=C comm -12 <(printf '%s\n' "$fwords") <(printf '%s\n' "$stored") | wc -l)
-    # ponytail: containment >= 0.6 calibrated on 16 N1 tickets (0 self false-archives, some unrelated
+    # ponytail: containment >= 0.5 against the title line (was 0.6 against the whole ticket.md; calibrated on 16 N1 tickets) (0 self false-archives, some unrelated
     # pairs kept as related = safe direction); tune this ratio if reuse detection misfires.
-    [ $(( hits * 10 )) -ge $(( total * 6 )) ] && return 1
+    [ $(( hits * 10 )) -ge $(( total * 5 )) ] && return 1
     return 0
 }
 

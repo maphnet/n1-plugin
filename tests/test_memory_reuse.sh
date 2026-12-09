@@ -36,7 +36,12 @@ assert_eq "raw NP-235 summary is related to its own ticket.md" "" \
     "$(n1_memory_reuse_check "$M/NP-235" "archive tickt memory if the same ticket bu with new ticket description")"
 assert_eq "related memory left in place" "yes" "$([ -f "$M/NP-235/ticket.md" ] && echo yes || echo no)"
 
-# 2. Boundary: exactly 0.6 containment (3/5) → related
+# 2a. CR-2: new title's words only in the old description, not the old title → archived
+assert_eq "words only in old body do not make it related" "$M/NP-235-old" \
+    "$(n1_memory_reuse_check "$M/NP-235" "Detect different mismatch stale instead continuation")"
+mv "$M/NP-235-old" "$M/NP-235"
+
+# 2. Boundary: 0.6 containment (3/5) → related (threshold is 0.5)
 assert_eq "containment 0.6 is related" "" "$(n1_memory_reuse_check "$M/NP-235" "archive memory ticket zebra yak")"
 
 # 3. Unrelated title sharing generic words (3/8 = 0.375) → archived to <ID>-old, contents preserved
