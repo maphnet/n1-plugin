@@ -57,7 +57,7 @@ Otherwise, `STEP` is not `planned` (queue.md is missing, or another step): print
    ```bash
    source ~/.n1/preamble.sh
    source "$N1_ROOT/lib/queue.sh"
-   rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt"
+   rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"
    n1_desc_mark queue "<KEY>" "<QUEUE_ID>" || echo MARK-FAILED
    ```
    Then call `mcp__<TRACKER_MCP>__<READ_OP>` for the ticket again as the very next tracker call. Step 1's fetch came before the mark and was not captured. The capture hook (`hooks/desc-capture.sh`) writes the fresh title and description to those same paths. Never write them yourself (NP-203 SEC-1). The hook consumes the mark on any read of the ticket, even a failed one, so re-run this bash call before retrying the read. Compare their hash with the saved Desc Checksum from step 4's read:

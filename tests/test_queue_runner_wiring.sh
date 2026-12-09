@@ -259,7 +259,7 @@ test_list_input_wiring() {
     assert_eq "tag-service: reading stops once maxTickets are kept (N1-679)" "yes" "$(hasF 'stop reading once `n1_queue_val maxTickets` tickets are kept' "$im")"
     assert_eq "tag-service: per-result order is mark, read, filter (N1-679)" "yes" "$(hasF 'Order per result: key validation, already-run check, mark, `READ_OP`, service filter' "$im")"
     assert_eq "tag-service: with a service the mark runs per result (N1-679)" "yes" "$(hasF 'with a service, run it per result immediately before that result'"'"'s `READ_OP`' "$im")"
-    assert_eq "tag-service: dropped ticket desc files removed (N1-679)" "yes" "$(hasF 'run `rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt"` for it' "$im")"
+    assert_eq "tag-service: dropped ticket desc files removed (N1-679, N1-746)" "yes" "$(hasF 'run `rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"` for it' "$im")"
     assert_eq "tag-service: Excluded list names other service (N1-679)" "yes" "$(hasF 'not found, other service)' "$im")"
     assert_eq "tag-service: item 3a hands tag mode the service values (N1-679)" "yes" "$(hasF 'Tag mode passes the three service values to intake.md Tag mode instead of 3b' "$in")"
     assert_eq "tag-service: stale Jira check searches by key and category or TODO_STATUS (N1-688)" "yes" "$(hasF 'JQL `key = <KEY> AND (statusCategory = "To Do" OR status = "<TODO_STATUS>")`' "$rm_")"
@@ -323,6 +323,18 @@ test_list_input_wiring() {
     assert_eq "goal-input: argument-hint lists --goal" "yes" "$(sed -n '4p' "$s/SKILL.md" | grep -qF '[--story <ID>] [--goal <text>] [--plan]' && echo yes || echo no)"
     assert_eq "goal-input: Input section parses --goal" "yes" "$(hasF '`--goal "<text>"` (goal mode: rank To Do tickets, user approves; no input, prose only or no text uses the default goal in steps/goal.md)' "$s/SKILL.md")"
     assert_eq "goal-input: tracker gate reads batchRead and its server (N1-701)" "yes" "$(hasF "BATCH_OP=\$(n1_config_val '.tracker.operations.batchRead'); BATCH_MCP=\$(n1_config_val '.tracker.versionMcp'); BATCH_MCP=\${BATCH_MCP:-\$TRACKER_MCP}" "$s/SKILL.md")"
+    # N1-746: intake and preview read the latest comments from the capture hook's file.
+    local pv="$s/steps/preview.md"
+    assert_eq "comments: intake mark clears the comments file (N1-746)" "yes" "$(hasF 'rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"' "$im")"
+    assert_eq "comments: intake names the hook-written comments file (N1-746)" "yes" "$(hasF 'its newest 3 comments to `<QUEUE_DIR>/desc/<KEY>.comments`' "$im")"
+    assert_eq "comments: blocker grep reads description and comments (N1-746)" "yes" "$(hasF 'for F in "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"; do [ -f "$F" ] && n1_queue_desc_blockers '"'"'<KEY>'"'"' < "$F"; done' "$im")"
+    assert_eq "comments: blocker grep notes the no-latest-wins limit (N1-746)" "yes" "$(hasF 'The grep has no latest-wins' "$im")"
+    assert_eq "comments: comments keep a vague-title ticket (N1-746)" "yes" "$(hasF 'elif [ -s "<QUEUE_DIR>/desc/<KEY>.comments" ]; then echo OK' "$im")"
+    assert_eq "comments: duplicate TEXT includes latest comments (N1-746)" "yes" "$(hasF '`TEXT` = candidate title + description + latest comments' "$im")"
+    assert_eq "comments: preview Touches use latest comments (N1-746)" "yes" "$(hasF 'taken from its title, description and latest comments' "$pv")"
+    assert_eq "comments: preview stop-list scan uses latest comments (N1-746)" "yes" "$(hasF 'its title, description and latest comments (`<QUEUE_DIR>/desc/<KEY>.comments`' "$pv")"
+    assert_eq "comments: preview refetch clears the comments file (N1-746)" "yes" "$(hasF 'rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"' "$pv")"
+    assert_eq "comments: preview reads comments per ticket-comments.md (N1-746)" "yes" "$(hasF '<N1_ROOT>/references/ticket-comments.md' "$pv")"
 }
 
 # N1-298: --story <Epic> expands each child into its Sub-tasks; --story <Story> is unchanged.
