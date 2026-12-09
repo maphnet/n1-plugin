@@ -591,10 +591,10 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
         if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", text)):
             st["bad"] = True
         if comment or live:  # words as bash resolves them: quotes and backslashes gone, split at separators, `{a,b}` parts (SEC-1)
-            plain = re.sub(r"[\"'\\]", "", text)
-            if re.search(r"\[[^\]]*\[[:=.]", plain) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
+            plain = re.sub(r"[\"']", "", text)  # backslashes kept so an escaped separator stays inside its word
+            if re.search(r"\[[^\]]*\[[:=.]", plain.replace("\\", "")) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
                     re.search(r"[*?\[]", w) and (re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", w) or _glob_hits(w.rsplit("/", 1)[-1], names))
-                    for w in re.split(r"[\s;&|()<>=]+", plain)):
+                    for w in (x.replace("\\", "") for x in re.findall(r"(?:\\.|[^\s;&|()<>=\\])+", plain))):
                 st["bad"] = True
         if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
             st["bad"] = True
