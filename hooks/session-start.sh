@@ -261,7 +261,7 @@ if [ "$(n1_config_val '.ticketTagging.enabled' "$CONFIG_FILE")" = true ] && [ -n
     [ -z "$tag_label" ] || tag_label_clause=", and adds label ${tag_label} after create (${N1_ROOT_DIR}/references/ticket-tagging.md section Label after create)"
     context="${context}
 
-TICKET TAGGING: every tracker create call titles the ticket \"${tag_service} | <title>\" (skip when the title already starts with \"${tag_service} |\"), prepends \"**Service:** ${tag_service}\" to the description${tag_label_clause}. Rule: ${N1_ROOT_DIR}/references/ticket-tagging.md section Resolve."
+TICKET TAGGING: every tracker create call for work in this repo titles the ticket \"${tag_service} | <title>\" (skip when the title already starts with \"${tag_service} |\"), prepends \"**Service:** ${tag_service}\" to the description${tag_label_clause}. A ticket whose work lives in another repo never gets this prefix, line or label: resolve it with TARGET_REPO. Rule: ${N1_ROOT_DIR}/references/ticket-tagging.md section Resolve."
 fi
 
 if command -v jq >/dev/null 2>&1; then

@@ -22,6 +22,8 @@ has "enabled: line present" 1 "$C" 'TICKET TAGGING:'
 has "enabled: title prefix" 1 "$C" 'My Service | <title>'
 has "enabled: Service line" 1 "$C" '**Service:** My Service'
 has "enabled: label value" 1 "$C" 'adds label my-service'
+has "enabled: scoped to this repo" 1 "$C" 'every tracker create call for work in this repo'
+has "enabled: other-repo exception" 1 "$C" 'whose work lives in another repo never gets this prefix, line or label'
 
 C=$(ctx '{"ticketTagging":{"enabled":false,"service":"My Service"}}')
 has "disabled: no line" 0 "$C" 'TICKET TAGGING:'

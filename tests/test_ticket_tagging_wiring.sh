@@ -162,6 +162,7 @@ check "architecture names the readiness label" 'n1-ready' references/architectur
 for f in README.md references/architecture.md; do
     check "$f points at ticket-tagging.md" 'references/ticket-tagging\.md' "$f"
     check "$f mentions the service label" 'service label' "$f"
+    check "$f names the other-repo exception" 'work lives in another repo' "$f"
 done
 
 exit $FAIL
