@@ -404,8 +404,15 @@ for c in "$(printf "bash <<'E'\nn1_review_pin 'x;' --confirmed\nE")" "$(printf "
     eq "n1-722: pr-worker denies heredoc shell body: ${c:0:50}" 2 "$(polx n1:pr-worker Bash "$c")"
 done
 for c in "$(printf "bash <<'E'\ngit -C 'a b' push\nE")" "$(printf "cat <<'E' | bash\ngit -C 'a b' push\nE")" \
-    "$(printf "cat <<'E' | bash\ngit -C 'a b' push\nE")"; do
+    "$(printf ". /dev/stdin <<'E'\ngit -C 'a b' push\nE")"; do
     eq "n1-722: tail-worker denies heredoc shell body: ${c:0:50}" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-722 SEC-6: a nested shell heredoc and a shell word glued to or behind a redirection are still shell code
+for h in "bash <<'E'\nbash <<'X'\n%s\nX\nE" "bash<<'E'\n%s\nE" "<<'E' bash\n%s\nE" "2>/dev/null bash <<'E'\n%s\nE" "bash 2>&1 <<'E'\n%s\nE"; do
+    for b in "git -c 'core.x=a b' worktree remove p" "n1_review_pin 'x;' --confirmed"; do
+        c="$(printf "$h" "$b")"; eq "n1-722 SEC-6: pr-worker denies: ${c:0:40} $b" 2 "$(polx n1:pr-worker Bash "$c")"
+    done
+    c="$(printf "$h" "git -C 'a b' push")"; eq "n1-722 SEC-6: tail-worker denies: ${c:0:40}" 2 "$(polx n1:tail-worker Bash "$c")"
 done
 eq "n1-722: pr-worker allows plain file heredoc" 0 "$(polx n1:pr-worker Bash "$(printf "cat <<'EOF' > f\nit's; done\nEOF")")"
 # N1-722 CR-3: `\<newline>#` joins into a word (no comment): the substitution runs
@@ -420,5 +427,10 @@ eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx 
 for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
     "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-722 CR-4: $w allows body prose: ${c:0:40}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-722 TQ-2: PR body heredoc with a `| bash x |` row and an apostrophe, and a sink-1 command with a benign body, stay allowed
+for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash x | ok |\nit doesn't regress\nEOF")" \
+    "$(printf "bash <<'E'\necho hi\nE")" "$(printf "bash<<'E'\necho it\nE")"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722 TQ-2: $w allows: ${c:0:40}" 0 "$(polx $w Bash "$c")"; done
 done
 exit $FAIL

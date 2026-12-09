@@ -744,6 +744,25 @@ def _glob_word(masked: str) -> bool:
     return any(re.search(r"[*?\[]", w) and _glob_hits(w.strip("\"'\x01").rsplit("/", 1)[-1]) for w in masked.split())
 
 
+_REDIR_SPLIT_RE = re.compile(r"((?<!\S)\d+)?(<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)")
+_REDIR_WORD_RE = re.compile(r"\d*(?:<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)$")
+
+
+def _stage_words(stage: str):
+    """Words of a stage without redirections (SEC-6): `bash<<'E'`, `<<'E' bash` and `2>/dev/null bash` have the command word
+    `bash`. Operators glued to a word are split; each operator and its target word are dropped. Falls back to the raw words
+    when nothing else is left (`> >(bash)`)."""
+    out, skip = [], False
+    for w in _REDIR_SPLIT_RE.sub(r" \1\2 ", stage).split():
+        if skip:
+            skip = False
+        elif _REDIR_WORD_RE.match(w):
+            skip = True
+        else:
+            out.append(w)
+    return out or stage.split()
+
+
 def _worker_sink(masked: str, spans=None) -> int:
     """Restricted workers only. 0 nothing; 1 the command hands text to another interpreter (| bash, |& bash, bash <<<,
     source <(..), >(bash), eval $(..), find -exec, python -c or a heredoc, git alias !cmd, case arms): read every word as a
@@ -753,6 +772,7 @@ def _worker_sink(masked: str, spans=None) -> int:
     `spans` (optional list) collects the (start, end) offsets of each flagged stage and the pipe chain feeding it: the only text
     to read as code, so neighboring commands keep command-position matching (a heredoc flags the whole command)."""
     masked = masked.replace("\\\n", "")
+    masked = re.sub(r"(?<=[<>])&|&(?=>)", " ", masked)  # `2>&1` and `&>f` are redirections, not stage separators (same length)
     res = 0
     in_n1 = _IN_N1_RE.search(masked) is not None
     whole_del = in_n1 and _DELETES_RE.search(masked) is not None
@@ -776,7 +796,7 @@ def _worker_sink(masked: str, spans=None) -> int:
         if not pend:
             pstart = offs[i]  # first stage of the current pipe chain
         piped = pend
-        words = stage.split()
+        words = _stage_words(stage)
         k = 0
         while k < len(words) and (ASSIGN_RE.match(words[k]) or words[k] in _LEADING):
             k += 1
@@ -888,12 +908,14 @@ def _doc_views(cmd: str):
     head.append(cmd[last:])
     if _worker_sink(_mask("".join(head))) != 1:
         return []
-    docs = []
-    for a, b in bodies:
-        m, ok = _lex(cmd[a:b])
+    docs, work = [], [cmd[a:b] for a, b in bodies]
+    while work:  # nested heredocs inside a shell body are shell code too (SEC-6)
+        t, sub = work.pop(), []
+        m, ok = _lex(t, ";", sub)
         if not ok:
             return None
-        docs += [m, _lex(cmd[a:b], " ")[0]]
+        docs += [m, _lex(t, " ")[0]]
+        work += [t[a:b] for a, b in sub]
     return docs
 
 
