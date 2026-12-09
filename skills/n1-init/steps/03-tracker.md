@@ -105,7 +105,7 @@ Set config (jc-mcp):
 }
 ```
 
-`getChangelog` turns on the ticket watch (`skills/n1-start/procedures/ticket-watch.md`); `watch.enabled` (default true) turns it off.
+`getChangelog` (defaulted by `lib/config.sh` for jc-mcp, N1-749) turns on the ticket watch (`skills/n1-start/procedures/ticket-watch.md`); `watch.enabled` (default true) turns it off.
 
 `batchRead` (`jcm_getIssues`) is defaulted by `lib/config.sh` for jc-mcp (N1-749), so n1-queue goal mode reads pool descriptions in one call (`skills/n1-queue/steps/goal.md` § Batch read) unless a config value overrides it.
 

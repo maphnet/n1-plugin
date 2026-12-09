@@ -153,7 +153,7 @@ Removes the git worktree for a ticket after work is done or abandoned. Use when 
 
 Existing Atlassian MCP configs keep working unchanged; `/n1:n1-init reconfigure` re-walks the tracker section to switch a project to jc-mcp.
 
-Tracker routing is config-driven via `~/.n1/<project>/config.json` (auto-derived from repo name at runtime) — all MCP tool names are mapped through operations presets populated by `n1-init`.
+Tracker routing is config-driven via `~/.n1/<project>/config.json` (auto-derived from repo name at runtime) — all MCP tool names are mapped through operations presets populated by `n1-init` (jc-mcp configs need none: `lib/config.sh` defaults the `jcm_*` tool names).
 
 Created tickets can optionally be tagged with a service name. When `ticketTagging.enabled` is set (off by default; configured by `n1-init`), tickets N1 creates (n1-ticket, n1-refine children, n1-start brain-dump and investigation follow-ups, filed follow-ups, and free-form creates in an N1 session, via a session-start `TICKET TAGGING` line) get a `{service} | <title>` summary prefix, a `**Service:** <service>` line in the description, and on Jira with jc-mcp a lowercase service label (for example `my-service`) for JQL and board filters. YouTrack gets the prefix and the line only. Existing and adopted tickets are never re-tagged. The rule lives in `references/ticket-tagging.md`.
 
