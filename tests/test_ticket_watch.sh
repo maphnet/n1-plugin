@@ -21,10 +21,12 @@ assert_eq "watch.enabled defaults true" "true" "$(n1_watch_val enabled)"
 cfg "$CFG_ON"
 assert_eq "on: unseeded -> nothing" "" "$(n1_tw_on "$ID")"
 assert_eq "on: seed mode ignores missing cursor" "$ON_JC" "$(n1_tw_on "$ID" seed)"
-cfg '{"tracker":{"mcp":"atl","versionMcp":"jc","operations":{"getChangelog":"jcm_getIssueChangelog"}}}'
-assert_eq "on: versionMcp wins over tracker.mcp" "$ON_JC" "$(n1_tw_on "$ID" seed)"
-cfg '{"tracker":{"mcp":"jc","operations":{}}}'
-assert_eq "on: getChangelog unmapped -> off" "" "$(n1_tw_on "$ID" seed)"
+cfg '{"tracker":{"mcp":"jc"}}'
+assert_eq "on: tracker.mcp alone turns the watch on (N1-754)" "$ON_JC" "$(n1_tw_on "$ID" seed)"
+cfg '{"tracker":{"mcp":"atl","versionMcp":"other","operations":{}}}'
+assert_eq "on: stale versionMcp/operations ignored, tracker.mcp used" "$(printf 'atl\tjcm_getIssueChangelog')" "$(n1_tw_on "$ID" seed)"
+cfg '{"tracker":{"operations":{"getChangelog":"jcm_getIssueChangelog"}}}'
+assert_eq "on: no tracker.mcp -> off" "" "$(n1_tw_on "$ID" seed)"
 cfg '{"watch":{"enabled":false},"tracker":{"mcp":"jc","operations":{"getChangelog":"jcm_getIssueChangelog"}}}'
 assert_eq "on: watch.enabled=false -> off" "" "$(n1_tw_on "$ID" seed)"
 

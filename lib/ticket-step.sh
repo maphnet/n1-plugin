@@ -47,22 +47,21 @@ n1_ticket_intake() {
 }
 
 _n1_ticket_write_url() {
-    # Writes overview.md ticket_url from $N1_HOME/memory/$ID/instance-url.txt (the tracker's base_url, written by the model with the
-    # file-write mechanism) and tracker.type. Absent file, unknown type or a URL with shell/space characters: write nothing.
-    local f="$N1_HOME/memory/$ID/instance-url.txt" base ttype path
+    # Writes overview.md ticket_url (<base>/browse/<ID>) from $N1_HOME/memory/$ID/instance-url.txt (the tracker's base_url, written by the
+    # model with the file-write mechanism) when tracker.mcp is set. Absent file, no tracker or a URL with shell/space characters: write nothing.
+    local f="$N1_HOME/memory/$ID/instance-url.txt" base
     [ -f "$f" ] || return 0
     base=$(head -n1 "$f" | tr -d '\r'); base="${base%/}"; rm -f "$f"
     case "$base" in http://*|https://*) ;; *) return 0 ;; esac
     case "$base" in *[[:space:]\'\"\$\`\\]*) return 0 ;; esac
-    ttype=$(n1_config_val ".tracker.type")
-    case "$ttype" in youtrack) path=issue ;; jira) path=browse ;; *) return 0 ;; esac
-    n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "ticket_url" "$base/$path/$ID"
+    [ -n "$(n1_config_val ".tracker.mcp")" ] || return 0
+    n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "ticket_url" "$base/browse/$ID"
 }
 
 n1_ticket_persist() {
     # Usage: n1_ticket_persist '<type override or empty>' — after the final <ID>: ticket.md dependency check, return signals,
     # overview.md frontmatter (tier, type, type_matched_by, variant, story, original_status, story_convert), ticket context.
-    # Prints TIER= (return's tier:, default standard), SESSION_NAME=, the four assign config values and any n1_assign_gap_warn line.
+    # Prints TIER= (return's tier:, default standard), SESSION_NAME=, ASSIGN_TO_CREATOR= and the fixed jc-mcp GET_USER_OP/ASSIGN_OP/READ_OP (empty without tracker.mcp).
     local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY CLOUD_ID LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
     local SIGNAL_LINE PAIRS MAX SESSION_NAME SC TIER TYPE ASSIGN_TO_CREATOR GET_USER_OP ASSIGN_OP READ_OP
     _n1_ticket_parse "${1:-}"
@@ -86,9 +85,9 @@ n1_ticket_persist() {
     _n1_ticket_write_url
     n1_write_context
     echo "TIER=$TIER"; echo "SESSION_NAME=$SESSION_NAME"
-    ASSIGN_TO_CREATOR=$(n1_config_val ".tracker.assignToCreator"); GET_USER_OP=$(n1_config_val ".tracker.operations.getCurrentUser"); ASSIGN_OP=$(n1_config_val ".tracker.operations.assign"); READ_OP=$(n1_config_val ".tracker.operations.readTicket")
+    ASSIGN_TO_CREATOR=$(n1_config_val ".tracker.assignToCreator"); GET_USER_OP=""; ASSIGN_OP=""; READ_OP=""
+    [ -z "$(n1_config_val ".tracker.mcp")" ] || { GET_USER_OP=jcm_getCurrentUser; ASSIGN_OP=jcm_editIssue; READ_OP=jcm_getIssue; }   # N1-754 D3
     printf 'ASSIGN_TO_CREATOR=%s\nGET_USER_OP=%s\nASSIGN_OP=%s\nREAD_OP=%s\n' "$ASSIGN_TO_CREATOR" "$GET_USER_OP" "$ASSIGN_OP" "$READ_OP"
-    n1_assign_gap_warn
     return 0
 }
 

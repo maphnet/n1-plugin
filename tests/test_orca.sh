@@ -127,7 +127,7 @@ hasnt "H13: no link outside an Orca worktree" "reference add" "$(calls)"
 reset; (cd "$WO" && n1_orca_link "-x")
 hasnt "H13b: option-like reference dropped" "reference add" "$(calls)"
 
-echo '{"tracker":{"type":"jira"}}' > "$N1_HOME/config.json"
+echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
 reset; OUT=$(n1_orca_handoff X-1 task create)
 eq "H14 (AC1): create handoff ok" "handoff:ok X-1 term-42" "$OUT"
 has "H14 (AC1): one named workspace with the Jira reference and a resume prompt" \
@@ -138,9 +138,9 @@ hasnt "H14b (N1-335): no --reference when Jira is not connected" "--reference" "
 reset; OUT=$(FAKE_ORCA_JIRA_PROBE_FAIL=1 n1_orca_handoff X-1 task create)
 eq "H14c (N1-335): failing probe -> create still ok" "handoff:ok X-1 term-42" "$OUT"
 hasnt "H14c (N1-335): no --reference when the probe fails" "--reference" "$(calls)"
-echo '{"tracker":{"type":"youtrack"}}' > "$N1_HOME/config.json"
+echo '{"tracker":{"type":"jira"}}' > "$N1_HOME/config.json"   # stale type without mcp: no tracker
 reset; (n1_orca_handoff X-1 "" create >/dev/null)
-hasnt "H15: no --reference for non-Jira trackers" "--reference" "$(calls)"
+hasnt "H15: no --reference without tracker.mcp" "--reference" "$(calls)"
 has "H15: prompt without --type always carries --no-handoff" "--prompt /n1:n1-start X-1 --no-handoff --json" "$(calls)"
 reset; eq "H16: invalid ID rejected" "handoff:failed (invalid ticket id)" "$(n1_orca_handoff 'X-1; rm -rf /' "" create)"
 hasnt "H16: no create call for an invalid ID" "worktree create" "$(calls)"

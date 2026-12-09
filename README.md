@@ -8,7 +8,7 @@ N1 is a Claude Code plugin that orchestrates the full development cycle using 14
 
 - [Claude Code](https://claude.ai/code) 2.1+
 - `git`, `gh` (GitHub CLI), `jq`, and `python3` on PATH
-- Optional: Jira (jc-mcp, default, or the Atlassian MCP) or YouTrack MCP for tracker integration
+- Optional: Jira via the jc-mcp MCP for tracker integration
 - Optional: Sentry MCP for error-tracking integration
 
 ## Installation
@@ -124,7 +124,7 @@ Interactive wizard:
 
 1. Analyzes your repo (stack, docker, test runner, linter)
 2. Enriches CLAUDE.md with detected conventions
-3. Configures tracker (Jira / YouTrack / None)
+3. Configures tracker (Jira via jc-mcp / None)
 4. Sets up git defaults and review policy
 5. Detects and configures error tracking (Sentry)
 6. Configures agent models (defaults or custom per-agent)
@@ -146,14 +146,12 @@ Removes the git worktree for a ticket after work is done or abandoned. Use when 
 
 | Tracker | MCP Server | Status |
 |---------|------------|--------|
-| Jira | jc-mcp (server name detected from the tool prefix) | Supported (default) |
-| Jira | `plugin_atlassian_atlassian` | Supported (alternative) |
-| YouTrack | `youtrack` | Supported |
+| Jira | jc-mcp (server name detected from the tool prefix) | Supported |
 | None | — | Works without tracker |
 
-Existing Atlassian MCP configs keep working unchanged; `/n1:n1-init reconfigure` re-walks the tracker section to switch a project to jc-mcp.
+Atlassian MCP and YouTrack are no longer supported; `/n1:n1-init tracker` switches a project to jc-mcp.
 
-Tracker routing is config-driven via `~/.n1/<project>/config.json` (auto-derived from repo name at runtime) — all MCP tool names are mapped through operations presets populated by `n1-init` (jc-mcp configs need none: `lib/config.sh` defaults the `jcm_*` tool names).
+Tracker routing is config-driven via `~/.n1/<project>/config.json` (auto-derived from repo name at runtime); `lib/config.sh` defaults the fixed `jcm_*` tool names, so `n1-init` writes no operations map.
 
 Created tickets can optionally be tagged with a service name. When `ticketTagging.enabled` is set (off by default; configured by `n1-init`), tickets N1 creates (n1-ticket, n1-refine children, n1-start brain-dump and investigation follow-ups, filed follow-ups, and free-form creates in an N1 session, via a session-start `TICKET TAGGING` line) get a `{service} | <title>` summary prefix, a `**Service:** <service>` line in the description, and on Jira with jc-mcp a lowercase service label (for example `my-service`) for JQL and board filters. YouTrack gets the prefix and the line only. A ticket whose work lives in another repo gets that repo's tagging when it is a configured N1 project with `ticketTagging`, otherwise none; never the current service. Existing and adopted tickets are never re-tagged. The rule lives in `references/ticket-tagging.md`.
 

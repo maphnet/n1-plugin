@@ -68,7 +68,7 @@ n1_config_file() {
     fi
 }
 
-# N1-749: jc-mcp tool names for tracker.operations.<op>, used when tracker.mcp ends in jc-mcp and the
+# N1-749: jc-mcp tool names for tracker.operations.<op>, used when tracker.mcp is set (any name; N1-754) and the
 # config key is missing or empty; config values win. Keep in sync with references/architecture.md § Tracker Routing.
 N1_JCM_OPS='{"readTicket":"jcm_getIssue","getComments":"jcm_getIssue","batchRead":"jcm_getIssues","getTransitions":"jcm_getTransitions","moveStatus":"jcm_transitionIssue","addComment":"jcm_addComment","search":"jcm_searchIssues","createIssue":"jcm_createIssue","getCurrentUser":"jcm_getCurrentUser","lookupUser":"jcm_lookupUser","assign":"jcm_editIssue","editTicket":"jcm_editIssue","linkIssues":"jcm_addIssueLink","getIssueLinks":"jcm_getIssueLinks","getChangelog":"jcm_getIssueChangelog","createArticle":"jcm_createArticle","getArticle":"jcm_getArticle","updateArticle":"jcm_updateArticle","createVersion":"jcm_createVersion","releaseVersion":"jcm_releaseVersion","listVersions":"jcm_listVersions"}'
 
@@ -77,7 +77,7 @@ N1_JCM_OPS='{"readTicket":"jcm_getIssue","getComments":"jcm_getIssue","batchRead
 _n1_jcm_default() {
     local mcp
     mcp=$(jq -r '.tracker.mcp // empty' "$2" 2>/dev/null) || return 0
-    case "$mcp" in *jc-mcp) ;; *) return 0 ;; esac
+    [ -n "$mcp" ] || return 0
     case "$1" in
         .tracker.versionMcp) printf '%s\n' "$mcp" ;;
         .tracker.operations.*) printf '%s' "$N1_JCM_OPS" | jq -r --arg o "${1#.tracker.operations.}" '.[$o] // empty' ;;
@@ -150,7 +150,7 @@ n1_config_ops() {
         local mcp=""
         [ "$path" != ".tracker.operations" ] || mcp=$(jq -r '.tracker.mcp // empty' "$file" 2>/dev/null || true)
         case "$mcp" in
-            *jc-mcp) # N1-749: table merged under the config map; non-empty config values win
+            ?*) # N1-749: table merged under the config map; non-empty config values win
                 jq -r --argjson d "$N1_JCM_OPS" '$d + ((.tracker.operations // {}) | with_entries(select(.value != "" and .value != null))) | to_entries | map("\(.key)=\(.value)") | join(", ")' "$file" 2>/dev/null || true ;;
             *) jq -r "${path} // {} | to_entries | map(\"\(.key)=\(.value)\") | join(\", \")" "$file" 2>/dev/null || true ;;
         esac
@@ -1743,16 +1743,3 @@ n1_owner_check() {
     return 0
 }
 
-n1_assign_gap_warn() {
-    # Usage: n1_assign_gap_warn   (no args; always returns 0, fail-open like n1_config_val)
-    local ttype atc missing=""
-    ttype=$(n1_config_val ".tracker.type")
-    case "$ttype" in ""|none) return 0 ;; esac
-    atc=$(n1_config_val ".tracker.assignToCreator")
-    [ "$atc" = "false" ] && return 0
-    [ -n "$(n1_config_val ".tracker.operations.getCurrentUser")" ] || missing="getCurrentUser"
-    [ -n "$(n1_config_val ".tracker.operations.assign")" ] || missing="${missing:+$missing and }assign"
-    [ -n "$missing" ] || return 0
-    printf 'Warning: tracker.assignToCreator is on but config lacks tracker.operations.%s; tickets will not be assigned. Run /n1:n1-init to add it, or set tracker.assignToCreator to false.\n' "$missing"
-    return 0
-}

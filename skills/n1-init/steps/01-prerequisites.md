@@ -26,13 +26,13 @@ Check for N1 configuration in priority order:
      - **If no missing keys:** Check whether the user's invocation includes the word "reconfigure" (e.g., `/n1-init reconfigure`) or other arguments (free text after the command name; intent text only, never put it into a bash command).
        - **If "reconfigure" is present:** Continue to **Analyze Repository**, then walk all config sections using their "On reconfiguration" sub-flows.
        - **If other arguments are present:** run the **Setting Arguments** routing below and do not print the status summary.
-       - **If there are no arguments:** Run the **Post-Deploy Verification Gap Check** and then the **Operation Gap Check** below before printing status. Then print the status summary and **STOP** — do not ask any questions:
+       - **If there are no arguments:** Run the **Post-Deploy Verification Gap Check** below before printing status. Then print the status summary and **STOP** — do not ask any questions:
 
          ```
          N1 is configured for this project.
 
            State: <$N1_HOME path>
-           Tracker: <tracker.type> (<tracker.projectKey>) | None
+           Tracker: <tracker.mcp> (<tracker.projectKey>) | None
            PR mode: <git.prMode>
            Local testing: <localTesting.enabled> (<n1_resolve_local_testing_mode output: live, smoke or none>)
 
@@ -78,7 +78,7 @@ Used when the config has no missing keys and `/n1-init` received arguments other
 |---|---|---|
 | Local testing | `localTesting`, `autoLive`, auto live, local testing, `startCommand`, `teardownCommand`, smoke | **Local Testing Configuration** "On reconfiguration" (the menu includes the Auto live option) |
 | PR mode and branches | `git`, `prMode`, pr mode, `defaultBranch`, `branchPattern` | **Git Configuration** and **PR Mode Configuration** "On reconfiguration" |
-| Tracker | `tracker`, jira, youtrack, knowledge base | **Tracker Setup** (whole step; it has no reconfigure variant), then **Knowledge Base Configuration** "On reconfiguration" only when the arguments mention knowledge base |
+| Tracker | `tracker`, jira, jc-mcp, knowledge base | **Tracker Setup** (whole step; it has no reconfigure variant), then **Knowledge Base Configuration** "On reconfiguration" only when the arguments mention knowledge base |
 | Assign to creator | `assignToCreator` | **Assign to Creator Configuration** "On reconfiguration" |
 | Ticket tagging | `ticketTagging`, tagging | **Ticket Tagging Configuration** "On reconfiguration" |
 | Observability | `observability`, logs, sentry | **Observability Configuration** "On reconfiguration" |
@@ -113,171 +113,6 @@ For each missing key, run that key's **fresh-setup** flow (the primary section, 
 Skip keys that are already present in the config. Preserve all existing keys and their values untouched.
 
 After all missing sections are processed, merge results into the existing `config.json` at the top level and show the summary (same format as **Confirm**, but listing only the added sections).
-
-### Operation Gap Check
-
-Runs when the config has all expected top-level keys but may be missing operations added in newer versions. Only applies when `tracker.type` is `"jira"` or `"youtrack"` (skip for `"none"` or absent tracker). Skip the whole check when `TRACKER_MCP` ends in `jc-mcp`: `lib/config.sh` supplies every jc-mcp operation name (N1-749), so a jc-mcp config needs no `operations` map and nothing is backfilled. `addToSprint` stays a manual setting there.
-
-Detect the following gaps using `jq`:
-
-```bash
-CFG="$N1_HOME/config.json"
-TRACKER_TYPE=$(jq -r '.tracker.type // empty' "$CFG")
-TRACKER_MCP=$(jq -r '.tracker.mcp // empty' "$CFG")
-HAS_GET_ISSUE_LINKS=$(jq -r '.tracker.operations.getIssueLinks // empty' "$CFG")
-HAS_VERSION_MCP=$(jq -r '.tracker.versionMcp // empty' "$CFG")
-ASSIGN_TO_CREATOR=$(jq -r '.tracker.assignToCreator | if . == null then "true" else tostring end' "$CFG")
-HAS_GET_USER=$(jq -r '.tracker.operations.getCurrentUser // empty' "$CFG")
-HAS_ASSIGN=$(jq -r '.tracker.operations.assign // empty' "$CFG")
-READ_OP=$(jq -r '.tracker.operations.readTicket // empty' "$CFG")
-HAS_ADD_TO_SPRINT=$(jq -r '.tracker.operations.addToSprint // empty' "$CFG")
-HAS_GET_CHANGELOG=$(jq -r '.tracker.operations.getChangelog // empty' "$CFG")
-HAS_BATCH_READ=$(jq -r '.tracker.operations.batchRead // empty' "$CFG")
-```
-
-**Gap: `tracker.operations.getIssueLinks` missing**
-
-Applies when `HAS_GET_ISSUE_LINKS` is empty and `TRACKER_TYPE` is `"jira"` or `"youtrack"`.
-
-- **If Jira and `tracker.versionMcp` is also missing:** Inform the user:
-  ```
-  Config is missing tracker.operations.getIssueLinks (added in N1 3.x).
-  This operation also requires tracker.versionMcp (the jc-mcp server name).
-  Without it, linked-issue data will be silently omitted from story analysis.
-
-  1 — Add getIssueLinks (I will provide my versionMcp server name)
-  2 — Skip
-  ```
-  - **If 1:** Ask: **"What is your jc-mcp MCP server name? (e.g. jc-mcp)"**. Set `tracker.versionMcp` and `tracker.operations.getIssueLinks`:
-    ```bash
-    jq --arg vmcp "$VERSION_MCP" \
-       '.tracker.versionMcp = $vmcp | .tracker.operations.getIssueLinks = "jcm_getIssueLinks"' \
-       "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-    ```
-    Log: "Added tracker.versionMcp and tracker.operations.getIssueLinks."
-  - **If 2:** Continue.
-
-- **If Jira and `tracker.versionMcp` is already present:** Inform the user:
-  ```
-  Config is missing tracker.operations.getIssueLinks (added in N1 3.x).
-  Without it, linked-issue data will be silently omitted from story analysis.
-
-  1 — Add getIssueLinks
-  2 — Skip
-  ```
-  - **If 1:** Patch:
-    ```bash
-    jq '.tracker.operations.getIssueLinks = "jcm_getIssueLinks"' \
-       "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-    ```
-    Log: "Added tracker.operations.getIssueLinks."
-  - **If 2:** Continue.
-
-- **If YouTrack:** Inform the user:
-  ```
-  Config is missing tracker.operations.getIssueLinks (added in N1 3.x).
-  Without it, linked-issue data will be silently omitted from story analysis.
-
-  1 — Add getIssueLinks
-  2 — Skip
-  ```
-  - **If 1:** Patch:
-    ```bash
-    jq '.tracker.operations.getIssueLinks = "get_issue_links"' \
-       "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-    ```
-    Log: "Added tracker.operations.getIssueLinks."
-  - **If 2:** Continue.
-
-**Gap: `getCurrentUser` and/or `assign` missing**
-
-Applies when `ASSIGN_TO_CREATOR` is not `false`, `TRACKER_TYPE` is `"jira"` or `"youtrack"`, and `HAS_GET_USER` or `HAS_ASSIGN` is empty. (Without them, n1-start and n1-ticket cannot assign tickets and now print a warning.)
-
-Infer the operation names deterministically (never guess):
-
-| Condition | getCurrentUser | assign |
-|---|---|---|
-| `TRACKER_TYPE` is `youtrack` | `get_current_user` | `change_issue_assignee` |
-| `TRACKER_TYPE` is `jira` and `READ_OP` starts with `jcm_` (jc-mcp) | `jcm_getCurrentUser` | `jcm_editIssue` |
-| `TRACKER_TYPE` is `jira` and `READ_OP` is `getJiraIssue` (Atlassian) | `atlassianUserInfo` | `editJiraIssue` |
-| anything else | cannot infer | cannot infer |
-
-- **If a row matched:** set `G` and `A` to that row's names, list only the missing ones in `<missing>`, and inform the user:
-  ```
-  tracker.assignToCreator is on but the config is missing tracker.operations.<missing>.
-  Without it, new and entered tickets are not assigned to you.
-
-  1 — Add <missing> (<G> / <A>) (Recommended: assignToCreator is on, so without it tickets are not assigned to you)
-  2 — Skip: works when you assign tickets by hand
-  ```
-  - **If 1:** Patch. Only empty or absent keys are filled; every other key and any present value is left untouched:
-    ```bash
-    jq --arg g "$G" --arg a "$A" \
-       '.tracker.operations.getCurrentUser |= (if . == null or . == "" then $g else . end) | .tracker.operations.assign |= (if . == null or . == "" then $a else . end)' \
-       "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-    ```
-    Log: "Added tracker.operations.<missing>."
-  - **If 2:** Continue.
-- **If no row matched:** print "Config is missing tracker.operations.<missing> and cannot infer operation names; set them manually in config.json (or set tracker.assignToCreator to false)." and continue without writing.
-
-**Gap: `tracker.operations.addToSprint` missing**
-
-Applies when `TRACKER_TYPE` is `"jira"`, `HAS_ADD_TO_SPRINT` is empty, and the tool list (load the tool if deferred, per HOST ROUTING) exposes `mcp__<server>__jcm_addToActiveSprint`, where `<server>` is `tracker.versionMcp` else `tracker.mcp`. Not exposed → skip silently. Otherwise inform the user:
-```
-Config is missing tracker.operations.addToSprint.
-Without it, tickets moved to In Progress are not added to the active sprint.
-Kanban boards are skipped safely.
-
-1 — Add addToSprint (jcm_addToActiveSprint) (Recommended: the tool list exposes jcm_addToActiveSprint on <server>)
-2 — Skip: works when the board is Kanban or sprint membership is managed by hand
-```
-- **If 1:** Patch (only when empty):
-  ```bash
-  jq '.tracker.operations.addToSprint |= (if . == null or . == "" then "jcm_addToActiveSprint" else . end)' \
-     "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-  ```
-  Log: "Added tracker.operations.addToSprint."
-- **If 2:** Continue.
-
-**Gap: `tracker.operations.getChangelog` missing**
-
-Applies when `HAS_GET_CHANGELOG` is empty. When `TRACKER_TYPE` is `"jira"` and the tool list (load the tool if deferred, per HOST ROUTING) exposes `mcp__<server>__jcm_getIssueChangelog`, where `<server>` is `tracker.versionMcp` else `tracker.mcp`, inform the user:
-```
-Config is missing tracker.operations.getChangelog.
-Without it, the ticket watch stays off.
-
-1 — Add getChangelog (jcm_getIssueChangelog) (Recommended: the tool list exposes jcm_getIssueChangelog on <server>)
-2 — Skip: works when you do not want the ticket watch
-```
-- **If 1:** Patch (only when empty):
-  ```bash
-  jq '.tracker.operations.getChangelog |= (if . == null or . == "" then "jcm_getIssueChangelog" else . end)' \
-     "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-  ```
-  Log: "Added tracker.operations.getChangelog."
-- **If 2:** Continue.
-
-Otherwise print one line, no prompt, no write: `getChangelog not mapped: <reason>; ticket watch stays off.` where `<reason>` is `tool jcm_getIssueChangelog not exposed on <server>` (Jira) or `no known changelog operation for <TRACKER_TYPE>` (other trackers).
-
-**Gap: `tracker.operations.batchRead` missing**
-
-Applies when `TRACKER_TYPE` is `"jira"`, `HAS_BATCH_READ` is empty, and the tool list (load the tool if deferred, per HOST ROUTING) exposes `mcp__<server>__jcm_getIssues`, where `<server>` is `tracker.versionMcp` else `tracker.mcp`. Not exposed → skip silently. Otherwise inform the user:
-```
-Config is missing tracker.operations.batchRead.
-Without it, n1-queue goal mode ranks tickets from titles only.
-
-1 — Add batchRead (jcm_getIssues) (Recommended: the tool list exposes jcm_getIssues on <server>)
-2 — Skip: works when goal mode may rank from titles only
-```
-- **If 1:** Patch (only when empty):
-  ```bash
-  jq '.tracker.operations.batchRead |= (if . == null or . == "" then "jcm_getIssues" else . end)' \
-     "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
-  ```
-  Log: "Added tracker.operations.batchRead."
-- **If 2:** Continue.
-
-If no gaps are found, proceed silently.
 
 ### Post-Deploy Verification Gap Check
 

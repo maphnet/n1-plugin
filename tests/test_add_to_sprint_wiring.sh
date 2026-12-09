@@ -28,8 +28,6 @@ else
 fi
 check "SKILL step-1 row mentions addToSprint" 'addToSprint if configured' skills/n1-start/SKILL.md
 check "n1-init detects server-qualified tool" '__jcm_addToActiveSprint' skills/n1-init/steps/03-tracker.md
-check "gap check gates on exposed tool" 'exposes `mcp__<server>__jcm_addToActiveSprint`' skills/n1-init/steps/01-prerequisites.md
-check "gap check patches addToSprint" 'addToSprint \|= \(if \. == null or \. == "" then "jcm_addToActiveSprint"' skills/n1-init/steps/01-prerequisites.md
 check "architecture documents addToSprint" 'addToSprint' references/architecture.md
 if grep -q "addToSprint" skills/n1-start/procedures/autonomy-headless.md; then
     echo "FAIL: autonomy-headless must not call addToSprint"; FAIL=1

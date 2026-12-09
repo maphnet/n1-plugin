@@ -1005,40 +1005,46 @@ echo '{"session_id":"s-a","source":"resume"}' | N1_HOST_FILE="$CS/host.json" CLA
 assert_eq "stale session files pruned" "" "$(ls "$N1_STATE_DIR/sessions"/s-old.* 2>/dev/null)"
 assert_eq "fresh session files kept" "2" "$(ls "$N1_STATE_DIR/sessions"/s-b.* 2>/dev/null | wc -l | tr -d ' ')"
 
-# --- session-start: TRACKER ROUTING includes versionMcp when configured ----
+# --- session-start: TRACKER ROUTING is jc-mcp only (N1-754) ----
 export N1_HOST_FILE="$T/host2.json"
 cat > "$N1_HOME/config.json" <<'EOF'
-{"tracker":{"type":"jira","mcp":"plugin_atlassian_atlassian","versionMcp":"publius-jc-mcp","operations":{"getJiraIssue":"getIssue"}}}
+{"tracker":{"mcp":"maphnet-jc-mcp","projectKey":"N1","prefix":"N1","statuses":{"done":"Done"}}}
 EOF
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
-case "$CTX" in *"publius-jc-mcp"*) assert_eq "versionMcp appears in TRACKER ROUTING" ok ok;; *) assert_eq "versionMcp appears in TRACKER ROUTING" ok "$CTX";; esac
-case "$CTX" in *"mcp__publius-jc-mcp__"*) assert_eq "versionMcp prefix in TRACKER ROUTING" ok ok;; *) assert_eq "versionMcp prefix in TRACKER ROUTING" ok "$CTX";; esac
-# without versionMcp the old NEVER directive is still present
-cat > "$N1_HOME/config.json" <<'EOF'
-{"tracker":{"type":"jira","mcp":"plugin_atlassian_atlassian","operations":{"getJiraIssue":"getIssue"}}}
-EOF
-OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
-CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
-case "$CTX" in *"NEVER use any other MCP server"*) assert_eq "no versionMcp keeps NEVER directive" ok ok;; *) assert_eq "no versionMcp keeps NEVER directive" ok "$CTX";; esac
-# N1-640: tracker tools are deferred; every tracker gets the load-schema line, only jc-mcp gets its argument names
+case "$CTX" in *"TRACKER ROUTING"*"- MCP server: maphnet-jc-mcp"*) assert_eq "tracker routing: jc-mcp server line (N1-754)" ok ok;; *) assert_eq "tracker routing: jc-mcp server line (N1-754)" ok "$CTX";; esac
+case "$CTX" in *"MUST use prefix: mcp__maphnet-jc-mcp__"*) assert_eq "tracker routing: server prefix (N1-754)" ok ok;; *) assert_eq "tracker routing: server prefix (N1-754)" ok "$CTX";; esac
+case "$CTX" in *"- Tools: jcm_addComment, jcm_addIssueLink, "*"jcm_updateArticle"*) assert_eq "tracker routing: fixed jcm tool list (N1-754)" ok ok;; *) assert_eq "tracker routing: fixed jcm tool list (N1-754)" ok "$CTX";; esac
+case "$CTX" in *"- Type:"*|*"- Operations:"*|*"Version MCP server:"*) assert_eq "tracker routing: no Type/Operations/Version lines (N1-754)" ok "$CTX";; *) assert_eq "tracker routing: no Type/Operations/Version lines (N1-754)" ok ok;; esac
+case "$CTX" in *"NEVER use any other MCP server for tracker operations, even if"*) assert_eq "tracker routing: single-server NEVER directive" ok ok;; *) assert_eq "tracker routing: single-server NEVER directive" ok "$CTX";; esac
 case "$CTX" in *"load each schema with ToolSearch select:<tool> before its first call; never guess argument names"*) assert_eq "tracker routing: load schema first (N1-640)" ok ok;; *) assert_eq "tracker routing: load schema first (N1-640)" ok "$CTX";; esac
-case "$CTX" in *"jc-mcp arguments:"*) assert_eq "tracker routing: no jc-mcp args for Atlassian MCP (N1-640)" ok "$CTX";; *) assert_eq "tracker routing: no jc-mcp args for Atlassian MCP (N1-640)" ok ok;; esac
+case "$CTX" in *"jc-mcp arguments: getIssue and getTransitions take issueKey; addComment takes issueKey and body; editIssue takes issueKey plus fields or update (assignee goes in fields.assignee); never pass issueIdOrKey"*) assert_eq "tracker routing: jc-mcp argument names (N1-640)" ok ok;; *) assert_eq "tracker routing: jc-mcp argument names (N1-640)" ok "$CTX";; esac
+case "$CTX" in *cloudId*) assert_eq "tracker routing: no cloudId text (N1-754 D6)" ok "$CTX";; *) assert_eq "tracker routing: no cloudId text (N1-754 D6)" ok ok;; esac
+case "$CTX" in *"/n1:n1-init"*) assert_eq "jc-mcp config: no n1-init message" ok "$CTX";; *) assert_eq "jc-mcp config: no n1-init message" ok ok;; esac
+# stale keys are ignored: type/operations/versionMcp do not change the block
 cat > "$N1_HOME/config.json" <<'EOF'
-{"tracker":{"type":"jira","mcp":"jc-mcp","operations":{"readTicket":"jcm_getIssue"}}}
+{"tracker":{"type":"youtrack","mcp":"jc-mcp","versionMcp":"other-jc-mcp","operations":{"readTicket":"get_issue"}}}
 EOF
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
-case "$CTX" in *"jc-mcp arguments: getIssue and getTransitions take issueKey; addComment takes issueKey and body; editIssue takes issueKey plus fields or update (assignee goes in fields.assignee); never pass cloudId or issueIdOrKey"*) assert_eq "tracker routing: jc-mcp argument names (N1-640)" ok ok;; *) assert_eq "tracker routing: jc-mcp argument names (N1-640)" ok "$CTX";; esac
-# N1-749: jc-mcp config without operations lists the defaulted map; versionMcp equal to mcp adds no Version MCP line
+case "$CTX" in *"other-jc-mcp"*|*"get_issue"*) assert_eq "tracker routing: stale keys ignored (N1-754)" ok "$CTX";; *) assert_eq "tracker routing: stale keys ignored (N1-754)" ok ok;; esac
+# any configured server name routes as jc-mcp (setup detects by __jcm_ tools, not name; N1-754)
 cat > "$N1_HOME/config.json" <<'EOF'
-{"tracker":{"type":"jira","mcp":"maphnet-jc-mcp"}}
+{"tracker":{"mcp":"jira-tools"}}
 EOF
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
-case "$CTX" in *"- Operations: readTicket=jcm_getIssue, getComments=jcm_getIssue, batchRead=jcm_getIssues, "*"listVersions=jcm_listVersions"*) assert_eq "tracker routing: jc-mcp defaulted operations (N1-749)" ok ok;; *) assert_eq "tracker routing: jc-mcp defaulted operations (N1-749)" ok "$CTX";; esac
-case "$CTX" in *"Version MCP server:"*) assert_eq "tracker routing: no duplicate Version MCP line (N1-749)" ok "$CTX";; *) assert_eq "tracker routing: no duplicate Version MCP line (N1-749)" ok ok;; esac
-case "$CTX" in *"NEVER use any other MCP server for tracker operations, even if"*) assert_eq "tracker routing: single-server NEVER directive (N1-749)" ok ok;; *) assert_eq "tracker routing: single-server NEVER directive (N1-749)" ok "$CTX";; esac
+case "$CTX" in *"MUST use prefix: mcp__jira-tools__"*) assert_eq "tracker routing: any server name (N1-754)" ok ok;; *) assert_eq "tracker routing: any server name (N1-754)" ok "$CTX";; esac
+# no tracker: neither block nor message
+echo '{"tracker":{"mcp":null}}' > "$N1_HOME/config.json"
+OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
+CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
+case "$CTX" in *"TRACKER ROUTING"*|*"/n1:n1-init to configure"*) assert_eq "no tracker: nothing printed (N1-754)" ok "$CTX";; *) assert_eq "no tracker: nothing printed (N1-754)" ok ok;; esac
+# KB line no longer reads tracker.cloudId (D6)
+echo '{"tracker":{"mcp":"jc-mcp","cloudId":"c-1"},"kb":{"enabled":true,"spaceId":"42","spaceKey":"ENG"}}' > "$N1_HOME/config.json"
+OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
+CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
+case "$CTX" in *"Space: ENG (spaceId: 42)"*) assert_eq "kb line without cloudId (N1-754)" ok ok;; *) assert_eq "kb line without cloudId (N1-754)" ok "$CTX";; esac
 export N1_HOST_FILE="$T/host.json"
 
 # --- session-start: resume recovers a dead session's idle run as abandoned (N1-486) ---
