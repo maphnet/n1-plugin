@@ -78,6 +78,15 @@ has "verify writes applied 0" 'applied 0' $V
 has "verify keeps rows on Cancel and headless" 'Cancel' $V
 has "verify saves prior verdicts" 'prior.tsv' $V
 has "brief writes 12 columns" '12 tab-separated columns' $B
+has "brief points to the comment rule" '<N1_ROOT>/references/ticket-comments.md' $B
+line_has "brief: comment citation in the Reason column" 'comment <date>: <gist>' 'REFINE, PARKED, DONE or OBSOLETE' $B
+has "brief: reason column holds the citation" 'starts the Reason column with `comment <date>: <gist>`' $B
+has "brief: evidence keeps proof-first rule" 'The Evidence column keeps its proof-first rule' $B
+has "brief: summary reflects latest comments" 'as it stands after the latest comments' $B
+has "verify step lists the N1_ROOT placeholder" '`<N1_ROOT>` = the absolute plugin root' $V
+has "comment rule: newest first" 'newest first' references/ticket-comments.md
+has "comment rule: latest wins" 'overrides the description' references/ticket-comments.md
+has "comment rule: unorderable conflict" 'cannot be read' references/ticket-comments.md
 has "brief column order ends summary, fit_reason, reason" 'files<TAB>summary<TAB>fit_reason<TAB>reason' $B
 has "brief: summary has no file paths" 'no file paths' $B
 has "brief: reason cap 300" 'at most 300 characters' $B
