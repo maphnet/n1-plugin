@@ -3138,9 +3138,9 @@ n1_queue_started_epoch() {
 n1_story_convert_decision() {
     # Usage: n1_story_convert_decision <children: has|none|unknown> <tracker_mcp>
     # N1-119: action for a Story at n1-start intake. Prints story | convert | single:no-jc-mcp.
-    # Anything but children=none keeps the Story: a failed child search never converts. N1-754: jc-mcp only.
+    # Anything but children=none keeps the Story: a failed child search never converts. N1-754: any configured server is jc-mcp.
     [ "$1" = "none" ] || { printf 'story'; return 0; }
-    case "$2" in *jc-mcp) printf 'convert' ;; *) printf 'single:no-jc-mcp' ;; esac
+    [ -n "$2" ] && printf 'convert' || printf 'single:no-jc-mcp'
 }
 
 # --- N1-440: interactive plan ids and the per-session planning pointer ---------------------------

@@ -1028,14 +1028,13 @@ EOF
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
 case "$CTX" in *"other-jc-mcp"*|*"get_issue"*) assert_eq "tracker routing: stale keys ignored (N1-754)" ok "$CTX";; *) assert_eq "tracker routing: stale keys ignored (N1-754)" ok ok;; esac
-# a non-jc-mcp server gets only the n1-init message, no routing block
+# any configured server name routes as jc-mcp (setup detects by __jcm_ tools, not name; N1-754)
 cat > "$N1_HOME/config.json" <<'EOF'
-{"tracker":{"type":"jira","mcp":"plugin_atlassian_atlassian","operations":{"readTicket":"getJiraIssue"}}}
+{"tracker":{"mcp":"jira-tools"}}
 EOF
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
-case "$CTX" in *"plugin_atlassian_atlassian"*"/n1:n1-init tracker"*) assert_eq "non-jc-mcp: message names /n1:n1-init tracker (N1-754)" ok ok;; *) assert_eq "non-jc-mcp: message names /n1:n1-init tracker (N1-754)" ok "$CTX";; esac
-case "$CTX" in *"TRACKER ROUTING"*) assert_eq "non-jc-mcp: no TRACKER ROUTING block (N1-754)" ok "$CTX";; *) assert_eq "non-jc-mcp: no TRACKER ROUTING block (N1-754)" ok ok;; esac
+case "$CTX" in *"MUST use prefix: mcp__jira-tools__"*) assert_eq "tracker routing: any server name (N1-754)" ok ok;; *) assert_eq "tracker routing: any server name (N1-754)" ok "$CTX";; esac
 # no tracker: neither block nor message
 echo '{"tracker":{"mcp":null}}' > "$N1_HOME/config.json"
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")

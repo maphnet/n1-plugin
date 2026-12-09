@@ -227,8 +227,8 @@ ${HOST_BLOCK}"
 tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")
 case "$tracker_mcp" in
     "") ;;
-    *jc-mcp)
-        # N1-754: fixed jc-mcp tool list from N1_JCM_OPS (lib/config.sh); no other tracker config keys are read
+    *)
+        # N1-754: setup records only a detected jc-mcp server (any name), so a configured server is jc-mcp; fixed jc-mcp tool list from N1_JCM_OPS (lib/config.sh); no other tracker config keys are read
         tracker_tools=$(printf '%s' "$N1_JCM_OPS" | jq -r '[.[]] | unique | join(", ")' 2>/dev/null || true)
         context="${context}
 
@@ -239,10 +239,6 @@ TRACKER ROUTING (from N1 config — authoritative, do not override):
 - Tools: ${tracker_tools}}
 - Tracker tools are deferred: load each schema with ToolSearch select:<tool> before its first call; never guess argument names.
 - jc-mcp arguments: getIssue and getTransitions take issueKey; addComment takes issueKey and body; editIssue takes issueKey plus fields or update (assignee goes in fields.assignee); never pass issueIdOrKey" ;;
-    *)
-        context="${context}
-
-TRACKER: tracker.mcp is ${tracker_mcp}, which is not a jc-mcp server. N1 supports only jc-mcp as the tracker backend; run /n1:n1-init tracker to configure a jc-mcp server. Until then do not run tracker operations." ;;
 esac
 
 tag_service=$(n1_config_val '.ticketTagging.service' "$CONFIG_FILE" | tr '\n\r' '  ' | sed 's/^ *//; s/ *$//')

@@ -16,11 +16,11 @@ assert_eq "has + jc-mcp -> story" "story" "$(d has jc-mcp)"
 assert_eq "has + no mcp -> story" "story" "$(d has '')"
 assert_eq "unknown + jc-mcp -> story" "story" "$(d unknown jc-mcp)"
 assert_eq "empty children -> story" "story" "$(d '' jc-mcp)"
-# children=none: convert only through a jc-mcp server (name ends in jc-mcp)
+# children=none: convert through any configured server (setup records only a detected jc-mcp server)
 assert_eq "none + jc-mcp -> convert" "convert" "$(d none jc-mcp)"
 assert_eq "none + prefixed jc-mcp -> convert" "convert" "$(d none maphnet-jc-mcp)"
 assert_eq "none + no mcp -> single:no-jc-mcp" "single:no-jc-mcp" "$(d none '')"
-assert_eq "none + non-jc-mcp server -> single:no-jc-mcp" "single:no-jc-mcp" "$(d none plugin_atlassian_atlassian)"
+assert_eq "none + any server name -> convert" "convert" "$(d none jira-tools)"
 d none jc-mcp >/dev/null; assert_eq "rc 0" "0" "$?"
 # caller passes no tracker type (N1-754)
 CALL=$(grep -m1 'n1_story_convert_decision' "$REPO_ROOT/skills/n1-start/procedures/ticket-story.md")
