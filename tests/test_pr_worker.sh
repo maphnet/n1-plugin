@@ -492,6 +492,14 @@ c="$(printf "B=bash; \$B <<'E'\ngit -c 'core.x=a b' worktree remove p\nE\ncat <<
 eq "n1-764: pr-worker denies shell body before unlexable decoy" 2 "$(polx n1:pr-worker Bash "$c")"
 c="$(printf "B=bash; \$B <<'E'\ngit -C 'a b' push\nE\ncat <<'F'\nit's\nF")"
 eq "n1-764: tail-worker denies shell body before unlexable decoy" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-764 CX-1: an unlexable line in any position of a shell body does not hide a denied command
+h="B=bash; \$B <<'E'\n%s\nE"
+for u in "echo '" "it's"; do
+    c="$(printf "$h" "git -c 'core.x=a b' worktree remove p"$'\n'"$u")"
+    eq "n1-764 CX-1: pr-worker denies denied line before unlexable '$u'" 2 "$(polx n1:pr-worker Bash "$c")"
+    c="$(printf "$h" "$u"$'\n'"git -C 'a b' push")"
+    eq "n1-764 CX-1: tail-worker denies push after unlexable '$u'" 2 "$(polx n1:tail-worker Bash "$c")"
+done
 # N1-764 SEC-8: deep nesting behind a variable shell fails closed fast for any sink
 c="git -C 'a b' push"; for k in $(seq 50); do c="$(printf "\$B<<A$k\n%s\nA$k" "$c")"; done; c="B=bash; $c"
 for w in n1:pr-worker n1:tail-worker; do

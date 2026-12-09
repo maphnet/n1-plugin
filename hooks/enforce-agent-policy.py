@@ -934,7 +934,11 @@ def _doc_views(cmd: str):
         if not ok:
             if sink1:
                 return None
-            continue  # N1-764: prose stays data; skip only this body so an unlexable decoy cannot drop the others' views
+            budget -= len(t)
+            for ln in t.split("\n"):  # N1-764 CX-1: an unlexable line must not hide the lexable lines around it
+                if _lex(ln, ";")[1]:
+                    docs += [_mask(ln), _lex(ln, " ")[0]]
+            continue  # prose stays data; unlexable lines are skipped, the others are read as commands
         docs += [m, _lex(t, " ")[0]]
         work += [(t[a:b], depth + 1) for a, b in sub]
     return docs
@@ -992,8 +996,11 @@ _LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+pus
 
 def _tail_doc_hit(cmd: str) -> bool:
     cmd = cmd.replace("\\\n", "")
-    docs = _doc_views(cmd)  # N1-764: lexable bodies are read as code for any sink
-    return docs is None or any(TAIL_DENY_RE.search(d) for d in docs)
+    try:  # SEC-2: fail closed like _worker_deny
+        docs = _doc_views(cmd)  # N1-764: lexable bodies are read as code for any sink
+        return docs is None or any(TAIL_DENY_RE.search(d) for d in docs)
+    except Exception:
+        return True
 
 
 def merge_deny(payload: dict, config: dict, config_file: str = "") -> int:
