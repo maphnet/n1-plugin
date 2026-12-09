@@ -567,12 +567,23 @@ n1_delivery_skip() {
     # non-empty string glob, stdin holds at least one path, and every path matches a glob.
     # Globs use bash case semantics (as lib/rules.sh): * also matches /; a glob ending in /
     # is a directory prefix (docs/ -> docs/*). Anything else fails safe to deliver.
-    local f paths globs path glob hit n=0
+    # N1-534: glob-only entries (only * / ? after a leading ./ strip, e.g. **, */, **/*) would
+    # skip every delivery; they are dropped with one stderr warning each (stdout stays the verdict).
+    local f paths globs raw kept="" path glob hit n=0 glob_only='^[*/?]+$'
     paths=$(cat)
     f=$(n1_config_file)
     if ! command -v jq >/dev/null 2>&1 || [ ! -f "$f" ]; then printf 'deliver'; return 0; fi
     # || globs="": jq exits non-zero on malformed config or a non-object .delivery; under set -e that must not abort
     globs=$(jq -r '.delivery.skipPaths | if type == "array" then .[] | strings | select(length > 0) else empty end' "$f" 2>/dev/null) || globs=""
+    while IFS= read -r raw; do
+        [ -z "$raw" ] && continue
+        if [[ "${raw#./}" =~ $glob_only ]]; then
+            printf "n1_delivery_skip: ignoring glob-only skipPaths entry '%s' (it would skip every delivery)\n" "$raw" >&2
+            continue
+        fi
+        kept+="$raw"$'\n'
+    done <<< "$globs"
+    globs="${kept%$'\n'}"
     if [ -z "$globs" ]; then printf 'deliver'; return 0; fi
     while IFS= read -r path; do
         [ -z "$path" ] && continue
