@@ -87,4 +87,9 @@ assert_eq "empty ID rejected for n1-review" "marker:failed" "$(N1_SESSION_ID=sV 
 assert_eq "unknown runId rejected" "marker:failed" "$(N1_SESSION_ID=sV n1_active_run_ensure T-1 n1-start || true)"
 assert_eq "ensure without session id is unkeyed" "marker:unkeyed" "$(n1_active_run_ensure T-1 n1-review)"
 
+# --- N1-762 skill wiring ---
+FR="$REPO_ROOT/skills/n1-finish/steps/01-resolve-target.md"
+assert_eq "n1-finish documents marker:other-run" yes "$(grep -q 'marker:other-run' "$FR" && echo yes || echo no)"
+assert_eq "n1-finish no longer keeps any existing pointer" no "$(grep -q 'It keeps an existing pointer' "$FR" && echo yes || echo no)"
+
 echo "---"; echo "PASS: $PASS  FAIL: $FAIL"; [ "$FAIL" -eq 0 ]

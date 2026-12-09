@@ -4,7 +4,7 @@
 
 ## Run marker (always first, before any merge or push)
 
-Mark this session as an N1 run so the merge-deny hook keeps gating it, on every path (PR, Step 2b, resume). It keeps an existing pointer. Must print `marker:keyed`; `marker:unkeyed` means no session id, so the hook cannot see it (report that); `marker:failed` is a **STOP** (marker not written). Every **STOP** in any step first runs `n1_active_run_clear_if n1-finish` (clears only the pointer this marker wrote; Step 6 does it on success).
+Mark this session as an N1 run so the merge-deny hook keeps gating it, on every path (PR, Step 2b, resume). It keeps the pointer for the same ticket, replaces a stale n1-finish/n1-review marker for another ticket, and keeps a pointer from another run (prints `marker:other-run`: continue and report "Reviewer Writes for <ID> will be denied while this session's run pointer is for another ticket; relay reviewer reports by hand"). Must print `marker:keyed` or `marker:other-run`; `marker:unkeyed` means no session id, so the hook cannot see it (report that); `marker:failed` is a **STOP** (marker not written). Every **STOP** in any step first runs `n1_active_run_clear_if n1-finish` (clears only the pointer this marker wrote; Step 6 does it on success).
 
 ```bash
 source ~/.n1/preamble.sh; n1_finish_mark "<ID>"
