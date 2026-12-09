@@ -553,7 +553,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None):
     unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, a heredoc without its
     delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
-    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722)."""
+    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a glob word
+    matching a pointer name in a comment or unquoted-delimiter heredoc body (N1-723)."""
     n, out = len(cmd), list(cmd)
     st = {"bad": False, "arith": False, "doc": False, "esc": -1}
 
@@ -584,9 +585,13 @@ def _lex(cmd: str, sep: str = ";", bodies=None):
         """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny.
         N1-722: the skipped span stays unmasked in the views, so a quote holding `;`, `&` or `|` in a comment span would split
         a command the views must keep whole (bash can run it: `\\ #` is a word, not a comment), and an unquoted-delimiter
-        heredoc body runs its `$(..)` and backticks: both are a deny."""
+        heredoc body runs its `$(..)` and backticks: both are a deny. N1-723: in a comment or unquoted-delimiter body a glob
+        word matching a pointer name (`act*`, `*.json`) is a deny too; quoted-delimiter bodies (PR prose) are not glob-checked."""
         text = cmd[a:b]
         if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", text)):
+            st["bad"] = True
+        if (comment or live) and any(re.search(r"[*?\[]", w) and _glob_hits(w.strip("\"'\\").rsplit("/", 1)[-1])
+                                     for w in text.split()):
             st["bad"] = True
         if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
             st["bad"] = True
@@ -735,7 +740,8 @@ def _unbalanced(cmd: str) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
     arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
-    (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722)."""
+    (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
+    a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723)."""
     return not _lex(cmd)[1]
 
 

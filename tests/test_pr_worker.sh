@@ -442,4 +442,19 @@ done
 for c in "$(printf "bash <<'E'\necho hi\nE")" "$(printf "bash<<'E'\necho it\nE")"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-722 TQ-2: $w allows: ${c:0:40}" 0 "$(polx $w Bash "$c")"; done
 done
+# N1-723: a glob word matching a pointer name in a comment or unquoted-delimiter heredoc body fails closed
+for g in 'act*' 'a*' '*' '[a]ctive-run*' 'active-run.*' '*.json' 'active-run?s0.json' '"$N1_HOME"/active-run.*' 'active-run.s0.json'; do
+    for c in "git status  # rm -f $g" "$(printf 'cat <<EOF\nrm -f %s\nEOF' "$g")"; do
+        for w in n1:pr-worker n1:tail-worker; do eq "n1-723: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
+    done
+done
+for g in 'foo*' '.n?' 'e.g.' 'really?'; do
+    for c in "git status  # see $g" "$(printf 'cat <<EOF\nsee %s\nEOF' "$g")"; do
+        for w in n1:pr-worker n1:tail-worker; do eq "n1-723: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
+    done
+done
+c="$(printf "gh pr create --title t --body-file - <<'EOF'\n* bullet\n- touches *.json and src/*\n**bold** what?\nEOF")"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-723: $w allows glob prose in quoted PR body" 0 "$(polx $w Bash "$c")"; done
+# A quoted-delimiter body fed to a shell is code: the sink scan, not skipped(), denies its glob pointer delete
+eq "n1-723: pr-worker denies glob delete in bash quoted heredoc" 2 "$(polx n1:pr-worker Bash "$(printf "bash <<'E'\nrm -f act*\nE")")"
 exit $FAIL
