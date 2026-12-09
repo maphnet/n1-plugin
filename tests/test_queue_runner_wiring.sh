@@ -818,6 +818,22 @@ test_queue_integration_wiring() {
     assert_eq "queue-wiring: architecture documents it" yes \
         "$(grep -qF 'Queue integration branch (N1-446)' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
 }
+# N1-56: intake flags memory/branches left by another ticket that used the same key.
+test_stale_memory_wiring() {
+    local im="$REPO_ROOT/skills/n1-queue/steps/intake.md" sec
+    hasF() { grep -qF -- "$1" "$2" && echo yes || echo no; }
+    sec=$(sed -n '/^## Stale memory check$/,/^## /p' "$im")
+    assert_eq "stale-memory: intake has the section" "yes" "$(grep -qx '## Stale memory check' "$im" && echo yes || echo no)"
+    assert_eq "stale-memory: section runs before Description quality" "yes" \
+        "$(awk '/^## Stale memory check$/{s=NR} /^## Description quality$/{d=NR} END{print (s && d && s<d) ? "yes" : "no"}' "$im")"
+    assert_eq "stale-memory: section calls the probe" "yes" "$(printf '%s' "$sec" | grep -qF 'n1_memory_stale_state' && echo yes || echo no)"
+    assert_eq "stale-memory: title comes from the capture-hook file" "yes" "$(printf '%s' "$sec" | grep -qF '<QUEUE_DIR>/desc/$KEY.title' && echo yes || echo no)"
+    assert_eq "stale-memory: memory reason" "yes" "$(hasF 'stale memory: <dir> belongs to a different ticket' "$im")"
+    assert_eq "stale-memory: branch reason" "yes" "$(hasF 'stale branch: <branch> exists without matching memory' "$im")"
+    assert_eq "stale-memory: Excluded list names both reasons" "yes" "$(hasF '(already run, stale memory, stale branch, blocked,' "$im")"
+    assert_eq "stale-memory: section never archives" "no" "$(printf '%s' "$sec" | grep -qE 'n1_memory_reuse_check|n1_archive_stale_branch' && echo yes || echo no)"
+}
+
 
 
 n1_only_filter
@@ -843,6 +859,7 @@ test_story_branch_wiring
 test_queue_id_wiring
 test_queue_chain_wiring
 test_queue_integration_wiring
+test_stale_memory_wiring
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
