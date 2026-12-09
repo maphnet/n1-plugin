@@ -695,6 +695,36 @@ test_wiring_multi_step() {
         "$(grep -qF '.delivery.steps' "$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md" && echo yes || echo no)"
 }
 
+# --- N1-51: SHA-bound resume wiring ----------------------------------------------
+test_wiring_resume() {
+    local step="$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md" ms
+    ms=$(section "$step" '## Multi-step execute')
+    assert_eq "N1-51 wiring: walk start binds the position" "yes" \
+        "$(grep -qF 'n1_delivery_resume "<ID>" "<SHA>"' <<<"$ms" && echo yes || echo no)"
+    assert_eq "N1-51 wiring: walk start appends to the log" "yes" \
+        "$(grep -F '== walk start' <<<"$ms" | grep -qF '>> "$N1_HOME/memory/<ID>/deploy-output.log"' && echo yes || echo no)"
+    assert_eq "N1-51 wiring: log never truncated" "0" \
+        "$(grep -cF ': > "$N1_HOME/memory/<ID>/deploy-output.log"' "$step" || true)"
+    assert_eq "N1-51 wiring: no inline deploy_next_step read" "0" \
+        "$(grep -cF 'n1_read_frontmatter "$N1_HOME/memory/<ID>/overview.md" deploy_next_step' "$step" || true)"
+    assert_eq "N1-51 wiring: resume is announced" "yes" \
+        "$(grep -qF 'Resuming at step' <<<"$ms" && echo yes || echo no)"
+    assert_eq "N1-51 wiring: discarded position is announced" "yes" \
+        "$(grep -qF 'Saved deploy position discarded' <<<"$ms" && echo yes || echo no)"
+    assert_eq "N1-51 wiring: verify failure resets explicitly" "yes" \
+        "$(grep -qF 'with `<FIRST>` set to `0`' <<<"$ms" && echo yes || echo no)"
+    assert_eq "N1-51 wiring: skip is persisted" "yes" \
+        "$(grep -qF 'n1_delivery_skipped "<ID>" <K+1>' <<<"$ms" && echo yes || echo no)"
+    assert_eq "N1-51 wiring: success reads the persisted skipped list" "yes" \
+        "$(grep -qF 'SK=$(n1_delivery_skipped "<ID>"' <<<"$ms" && echo yes || echo no)"
+    assert_eq "N1-51 wiring: success clears the SHA and skipped keys" "yes" \
+        "$(grep -qF 'deploy_next_step_sha "" || true' <<<"$ms" && grep -qF 'deploy_skipped_steps "" || true' <<<"$ms" && echo yes || echo no)"
+    assert_eq "N1-51 wiring: covered close clears the new keys" "yes" \
+        "$(grep -qF 'deploy_next_step_sha' "$REPO_ROOT/skills/n1-finish/references/covered-close.md" && grep -qF 'deploy_skipped_steps' "$REPO_ROOT/skills/n1-finish/references/covered-close.md" && echo yes || echo no)"
+    assert_eq "N1-51 docs: architecture documents the SHA binding" "yes" \
+        "$(grep -qF 'deploy_next_step_sha' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
+}
+
 # --- N1-695: 03b gates the deploy on Before deploy rows ---------------------------
 test_wiring_before_rows() {
     local step="$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md" bw rb sk ms ad
@@ -757,8 +787,10 @@ $(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<
     el=$(grep -n '^- .delivery:execute. →' "$step" | cut -d: -f1)
     assert_eq "fail-closed: lookup-failed rule precedes the routing lines" "yes" \
         "$([ -n "$pl" ] && [ -n "$el" ] && [ "$pl" -lt "$el" ] && echo yes || echo no)"
-    assert_eq "runbook branch: passes the parsed rows" "yes" \
-        "$(grep -qF 'n1_delivery_runbook "<ID>" "<SHA>" 0 "$ROWS"' <<<"$rb" && echo yes || echo no)"
+    assert_eq "runbook branch: passes the parsed rows and a keep-by-default first step" "yes" \
+        "$(grep -qF 'n1_delivery_runbook "<ID>" "<SHA>" "<FIRST>" "$ROWS"' <<<"$rb" && echo yes || echo no)"
+    assert_eq "N1-51: runbook branch never hard-codes a 0 reset" "0" \
+        "$(grep -cF 'n1_delivery_runbook "<ID>" "<SHA>" 0 ' "$step" || true)"
     assert_eq "multi-step: both resume calls pass the rows" "2" \
         "$(grep -cF 'n1_delivery_runbook "<ID>" "<SHA>" <K> "$ROWS"' <<<"$ms" || true)"
     assert_eq "repo-only: Before rows go to § Runbook" "yes" \
@@ -771,6 +803,7 @@ $(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<
 
 test_wiring
 test_wiring_multi_step
+test_wiring_resume
 test_wiring_before_rows
 test_runbook_unknown_rows
 test_wiring_covered
