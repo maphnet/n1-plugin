@@ -544,6 +544,9 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
 
 
+_SHELL_HEREDOC_RE = re.compile(r"\b(?:sh|bash|dash|zsh|ksh|source)\b[^\n]*<<(?!<)")
+
+
 def _lex(cmd: str, sep: str = ";"):
     """(masked, ok). Whitespace and separators inside quoted spans masked, so `FOO="a b" n1_step_end` keeps one assignment word.
     Length-preserving. A small quote-aware scanner that follows bash where the views could otherwise desync (N1-643): `\\x` is a
@@ -555,7 +558,7 @@ def _lex(cmd: str, sep: str = ";"):
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
     holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722)."""
     n, out = len(cmd), list(cmd)
-    st = {"bad": False, "arith": False, "doc": False}
+    st = {"bad": False, "arith": False, "doc": False, "esc": -1}
 
     def mask(a, b):
         for k in range(a, b):
@@ -660,6 +663,7 @@ def _lex(cmd: str, sep: str = ";"):
             c = cmd[i]
             if c == "\\":
                 i += 2
+                st["esc"] = i  # a `#` right after an escaped character is part of a word, not a comment
             elif c == "'":
                 i = sq(i)
             elif c == '"':
@@ -668,7 +672,7 @@ def _lex(cmd: str, sep: str = ";"):
                 i = ansi(i)
             elif sub and c == "`":
                 st["bad"] = True
-            elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+            elif c == "#" and i != st["esc"] and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
                 if sub:
                     st["bad"] = True
                 e = cmd.find("\n", i)
@@ -885,6 +889,8 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
         return True
     spans: list = []
     sink = _worker_sink(masked, spans)
+    if sink == 1 and _SHELL_HEREDOC_RE.search(masked) and re.search(r"[\"']", cmd.partition("\n")[2]) and re.search(r"[;&|]", cmd.partition("\n")[2]):
+        return True  # a heredoc body fed to a shell is code that the views split at a quoted `;` (N1-722); known false deny
     if sink == 2 or _POINTER_REDIR_RE.search(re.sub(r"[\"'\\]", "", masked)):
         return True
     stripped = re.sub(r"[\"'\\]", "", cmd)

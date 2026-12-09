@@ -377,16 +377,24 @@ done
 # N1-722: skipped text (comment, unquoted heredoc body) hiding non-pointer worker denies fails closed
 for c in "$(printf 'cat <<EOF\n$(n1_review_pin %sx;%s --confirmed)\nEOF' "'" "'")" \
     "$(printf 'cat <<-EOF\n\t`n1_review_pin %sx;%s --confirmed`\n\tEOF' "'" "'")" \
-    "echo \\ # ; n1_review_pin 'x;' --confirmed" \
-    "echo \\ # ; git -C 'a;b' worktree remove p" \
-    "echo \\ # & n1_review_pin \"x&\" --confirmed"; do
+    "$(printf "bash <<'E'\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "sh <<E\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "cat <<'A' <<B\nx\nA\n\$(date)\nB")"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
 done
+# `\ #` is a word in bash: lexed as code, so pr-only denies apply (tail-worker has none of these)
+for c in "echo \\ # ; n1_review_pin 'x;' --confirmed" "echo \\ # ; git -C 'a;b' worktree remove p" "echo \\ # & n1_review_pin \"x&\" --confirmed" \
+    "echo \\ # \$(git -C 'a b' worktree remove p)" "echo \\ # \$(git -c 'core.x=a b' worktree remove p)"; do
+    eq "n1-722: pr-worker denies: ${c:0:60}" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+eq "n1-722: tail-worker denies push in \\ # substitution" 2 "$(polx n1:tail-worker Bash "echo \\ # \$(git -C 'a b' push)")"
 for c in "$(printf 'cat <<%sEOF%s\nRun $(date) and `ls`; it%ss fine\nEOF' "'" "'" "'")" \
     "$(printf 'cat <<\\EOF\n$(date)\nEOF')" \
     "$(printf 'cat <<EOF\nplain body; it%ss ok\nEOF' "'")" \
     'git status  # what'"'"'s changed' 'git status  # step 1; step 2'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
 done
+eq "n1-722: tail-worker denies push after escaped-space comment" 2 "$(polx n1:tail-worker Bash 'echo \ # `git -C '"'a b'"' push`')"
+eq "n1-722: pr-worker allows commit heredoc with quote and semicolon" 0 "$(polx n1:pr-worker Bash "$(printf "git commit -F- <<'EOF'\nit's; done\nEOF")")"
 eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx n1:tail-worker Bash 'n1_review_pin x --confirmed')"
 exit $FAIL
