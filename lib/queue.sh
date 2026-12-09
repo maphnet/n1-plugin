@@ -595,6 +595,23 @@ n1_queue_pr_mergeable() {
     return 0
 }
 
+n1_queue_owed_reason() {
+    # Usage: n1_queue_owed_reason <n1h> <ticket> — N1-760: why an Orca worker that ended its turn after its PR (worker_owed)
+    # left the row for a human. First match wins: review.md's first verdict is not PASS (n1_review_pin refuses, so no
+    # fullAuto merge), the PR reads CONFLICTING, else the generic text. Never fails, never sleeps.
+    # ponytail: one mergeable read, no UNKNOWN retry (n1_queue_pr_mergeable sleeps up to 14 s); UNKNOWN falls to "other".
+    local v url m
+    v=$(grep -m1 '^### Verdict:' "$1/memory/$2/review.md" 2>/dev/null | tr -d '\r')
+    if [ -n "$v" ] && [ "$v" != '### Verdict: PASS' ]; then echo 'review FAIL, no reviewed-head pin'; return 0; fi
+    url=$(n1_queue_child_pr_url "$1/memory/$2/overview.md" 2>/dev/null)
+    if [[ "$url" =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$ ]]; then
+        m=$(timeout 30 gh pr view --json mergeable -q .mergeable -- "$url" </dev/null 2>/dev/null) || m=""
+        if [ "$m" = CONFLICTING ]; then echo 'PR has merge conflicts'; return 0; fi
+    fi
+    echo 'worker stopped after its PR without CI/finish'
+    return 0
+}
+
 n1_queue_checks_class() {
     # Usage: n1_queue_checks_class <pr-url> — N1-292: one `gh pr checks` read (no poll loop) printed as
     # green (all pass/skipping) | red (any fail/cancel) | pending | none | error.
@@ -1817,7 +1834,7 @@ n1_queue_retry() {
     # Flip the step first so a failed write changes nothing; restore it if the row reset then fails.
     case "$step" in halted|done) n1_write_frontmatter "$q" step run || { echo "n1-queue: could not set step run on $q" >&2; return 1; } ;; esac
     n1_queue_row_status "$q" "$num" pending "" clear || { n1_write_frontmatter "$q" step "$step" || true; return 1; }
-    rm -f "$dir/.launch-$num" "$dir/.esc-reason-$t" "$dir/.ask-$t" "$dir/.escalated-$t" "$dir/.question-$t.json" \
+    rm -f "$dir/.launch-$num" "$dir/.esc-reason-$t" "$dir/.owed-reason-$t" "$dir/.ask-$t" "$dir/.escalated-$t" "$dir/.question-$t.json" \
         || { echo "n1-queue: could not clear retry markers in $dir" >&2; return 1; }
     [ -z "$n1h" ] || n1_orca_sentinel_rm "$n1h" "$t" "$task" || { echo "n1-queue: could not remove $t's Orca identity" >&2; return 1; }
     echo "Retry queued: /n1:n1-queue --run $(n1_read_frontmatter "$q" queue_id)"
@@ -2369,7 +2386,7 @@ _n1_queue_mail_render() {
         ticket_replan) printf 'n1-queue %s: %s re-planned after an external ticket change: %s\n' "$q" "$t" "$reason" ;;
         stalled) printf 'n1-queue %s: %s may be stalled (%s)\n' "$q" "$t" "$reason" ;;
         worker_stopped) printf 'n1-queue %s: %s worker stopped, needs attention (%s)\n' "$q" "$t" "$reason" ;;
-        worker_owed) printf 'n1-queue %s: %s worker ended its turn after the PR without finishing; resume: n1-start %s\n' "$q" "$t" "$t" ;;
+        worker_owed) printf 'n1-queue %s: %s worker ended its turn after the PR without finishing%s; resume: n1-start %s\n' "$q" "$t" "${reason:+ ($reason)}" "$t" ;;
         slot_held) printf 'n1-queue %s: %s still hold the slot after their PR; %s\n' "$q" "$t" "$reason" ;;
         ticket_finished) printf 'n1-queue %s: %s finished: %s%s%s\n' "$q" "$t" "$out" "${pr:+ $pr}" "${reason:+ ($reason)}" ;;
         ticket_add_rejected) printf 'n1-queue %s: add of %s was dropped (%s)\n' "$q" "$t" "$reason" ;;
@@ -2793,8 +2810,8 @@ n1_queue_watch() {
                         # N1-393: only an errored stop needs a human; finished/other stop reasons stay silent.
                         case "$reason" in 'stopped (errored)'*)
                             printf 'n1-queue %s: %s worker stopped, needs attention (%s)\n' "$q" "$t" "$reason" ;; esac ;;
-                    worker_owed)   # N1-478: the worker ended its turn after its PR without CI watch or finish
-                        printf 'n1-queue %s: %s worker ended its turn after the PR without finishing; resume: n1-start %s\n' "$q" "$t" "$t" ;;
+                    worker_owed)   # N1-478: the worker ended its turn after its PR without CI watch or finish; N1-760: with its reason
+                        printf 'n1-queue %s: %s worker ended its turn after the PR without finishing%s; resume: n1-start %s\n' "$q" "$t" "${reason:+ ($reason)}" "$t" ;;
                     slot_held)     # N1-478: owed workers alone keep pending rows from starting
                         printf 'n1-queue %s: %s still hold the slot after their PR; %s\n' "$q" "$t" "$reason" ;;
                     ticket_finished)
@@ -2850,7 +2867,7 @@ n1_queue_status_table() {
     # it already applies; no second failure path).
     # N1-333: with step run and a dead runner pid (also after SIGKILL) an in-progress row reads runner-gone;
     # awaiting-human rows keep their state (--answer works without a runner).
-    local file="$1" events="$2" agents_json now gone=""
+    local file="$1" events="$2" agents_json now gone="" qd; qd=$(dirname "$1")
     agents_json=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null)
     now=$(date +%s)
     n1_queue_interrupted "$file" && gone=1
@@ -2894,10 +2911,22 @@ n1_queue_status_table() {
                 if [ "$status" = pr ]; then
                     pr=$(n1_queue_child_pr_url "$n1h/memory/$ticket/overview.md")
                     [ -n "$pr" ] || pr=$(_n1_queue_run_pr "$file" "$ticket")
+                    # N1-760: worker ended its turn after the PR and the runner handed the row to a human (worker_owed)
+                    if [ "$state" = pr ] && [ -s "$qd/.owed-reason-$ticket" ]; then
+                        state=owed; step=$(head -n1 "$qd/.owed-reason-$ticket"); attach="/n1:n1-start $ticket"
+                    fi
                 else
                     step=$(n1_read_frontmatter "$n1h/memory/$ticket/overview.md" step)
                     [ "$step" = escalated ] && step=$(_n1_queue_escalated_step "$n1h/memory/$ticket/overview.md")
                 fi
+                ;;
+            held)   # N1-760: what a held row waits on; (owed) when that blocker was handed to a human
+                local b; b=$(n1_queue_blocker_of "$file" "$num")
+                [ -n "$b" ] && step="waits on $b$([ -s "$qd/.owed-reason-$b" ] && echo ' (owed)')"
+                ;;
+            skip)   # N1-760: after the bounded wait the runner expires held rows to skip "blocked by <ID> (not merged)"; keep that visible
+                local sr; sr=$(n1_queue_row_reason "$file" "$num")
+                case "$sr" in "blocked by "*) step="$sr" ;; esac
                 ;;
         esac
         local cln; cln=$(sed -n 's/^- \*\*Cleanup:\*\* //p' "$n1h/memory/$ticket/overview.md" 2>/dev/null | head -1)

@@ -1517,9 +1517,13 @@ orca_settle() {
         # N1-478 AC3: once per task (the DEFERRED guard; .deferred- restores it after a restart). A pr row whose worker
         # ended its turn before its own finish (no ## Finish block) gets one watch line with the resume command.
         N1H=$(n1_queue_pending_rows "$QUEUE" pr | awk -F'\t' -v t="$T" '$2 == t { print $4 }' | tail -1)
+        # N1-760: the reason (review FAIL/no pin, conflict, other) goes into the event and mail, and the .owed-reason- marker
+        # hands the row to a human: after the bounded owed wait the runner no longer stays alive for it (owed_waiting).
         if [ -n "$N1H" ] && ! grep -q '^## Finish' "$N1H/memory/$T/overview.md" 2>/dev/null; then
-            echo "[orca] $T worker ended its turn after the PR without finishing (owed)"
-            ev worker_owed ticket="$T" reason="worker stopped after its PR without CI/finish"
+            local WHY; WHY=$(n1_queue_owed_reason "$N1H" "$T")
+            printf '%s\n' "$WHY" > "$N1_QUEUE_DIR/.owed-reason-$T"
+            echo "[orca] $T worker ended its turn after the PR without finishing (owed: $WHY)"
+            ev worker_owed ticket="$T" reason="$WHY"
         fi
         return
     fi
@@ -1549,7 +1553,7 @@ orca_settle() {
     fi
     # Last: a restart re-owes a pr row only while its sentinel still names the task, so a crash mid-chain re-runs it.
     n1_orca_sentinel_rm "$(orca_n1h_of "$T")" "$T" "$TASK"
-    rm -f "$N1_QUEUE_DIR/.ask-$T" "$N1_QUEUE_DIR/.esc-reason-$T"   # N1-309: a final row's question marker must not outlive it
+    rm -f "$N1_QUEUE_DIR/.ask-$T" "$N1_QUEUE_DIR/.esc-reason-$T" "$N1_QUEUE_DIR/.owed-reason-$T"   # N1-309: a final row's question marker must not outlive it; N1-760 owed marker too
 }
 
 # orca_merged_sweep — N1-478 AC5: an owed pr row whose PR is MERGED (the user merged it while its worker was owed) is
@@ -1629,6 +1633,18 @@ orca_idle_settle() {
     return 0
 }
 
+# owed_waiting — N1-760: the OWED tasks the runner still waits on past the owed expiry. A deferred task (dispatch released)
+# whose ticket has an .owed-reason- marker was handed to a human (worker_owed mail), so it is left out. Uses run_orca's
+# OWED/DEFERRED (dynamic scope).
+owed_waiting() {
+    local TASK T
+    for TASK in $OWED; do
+        IFS=$'\t' read -r T _ <<< "$(orca_row_of_task "$TASK")"
+        [[ "$DEFERRED" == *" $TASK "* ]] && [ -n "$T" ] && [ -f "$N1_QUEUE_DIR/.owed-reason-$T" ] && continue
+        printf '%s ' "$TASK"
+    done
+}
+
 # pr_merge_poll — N1-676 D3: every MERGE_POLL_SECS, each Plan row at status pr (worker live or not) whose Runs outcome is
 # not merged and whose attested PR URL belongs to its repo, reads MERGED and is the ticket's own (N1-624 n1_queue_pr_owned) gets one ticket_finished outcome=merged event.
 # Event only: no Runs write, no settle, no chain (chain_merged, the owed sweep and reconcile act on their own guards and
@@ -1695,7 +1711,7 @@ run_orca() {
     ORCA_LOOP=1
     # N1-268: a marker from another run (a dead runner's era) never stops this one; the current run's own marker stays
     [ "$(cat "$N1_QUEUE_DIR/.stop" 2>/dev/null)" = "$RUN_ID" ] || rm -f "$N1_QUEUE_DIR/.stop"
-    local LIVE="" LIVE_OK=0 DONE=" " STOPPED=" " SETTLED=" " OWED=" " DEFERRED=" " SEEN=" " OWED_NOTED="" FAILS=0 HELD_WAIT=0 SINCE_PARK=0 OWED_WAIT=0 ORCA_TICKS=0 HOLD_WAIT=0 HOLD_NOTED="" LAST_PRCHK=0
+    local LIVE="" LIVE_OK=0 DONE=" " STOPPED=" " SETTLED=" " OWED=" " DEFERRED=" " SEEN=" " OWED_NOTED="" FAILS=0 HELD_WAIT=0 SINCE_PARK=0 OWED_WAIT=0 ORCA_TICKS=0 HOLD_WAIT=0 HOLD_NOTED="" LAST_PRCHK=0 W=""
     local -a WORKED=() STALLED=()
     POLL=$(n1_queue_val pollSeconds)
     # N1-303: the plan pins max_concurrent; live config is read only for a plan made before it (legacy).
@@ -2026,8 +2042,13 @@ run_orca() {
                     if [ "$L" = exited ] || { [ -z "$L" ] && [ "$LIVE_OK" = 1 ]; }; then orca_settle "$TASK"; fi
                 done
                 if [ "$OWED" != " " ] && [ -z "$OWED_NOTED" ]; then
-                    OWED_NOTED=1
-                    echo "Queue $QUEUE_ID: worker(s)${OWED% } still running after their PR; not released. The runner keeps waiting; /n1:n1-queue --stop $QUEUE_ID ends it"
+                    OWED_NOTED=1; W=$(owed_waiting)
+                    # N1-760: only live (not handed-off) owed workers are "still running"; the others were mailed with a reason.
+                    if [ -n "$W" ]; then
+                        echo "Queue $QUEUE_ID: worker(s) ${W% } still running after their PR; not released. The runner keeps waiting; /n1:n1-queue --stop $QUEUE_ID ends it"
+                    else
+                        echo "Queue $QUEUE_ID: owed row(s) left for a human after their PR (/n1:n1-queue --status $QUEUE_ID); the runner stops waiting on them"
+                    fi
                 fi
             fi
             # N1-64/N1-114: held rows start only once their blocker's PR is merged (no Orca --deps).
@@ -2058,9 +2079,10 @@ run_orca() {
                 HELD_WAIT=$((HELD_WAIT + CHARGE))
             else
                 [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; echo "held rows expired (blocker not merged)"; }
-                # N1-674 D1: an owed worker past its expiry (live, so never settled above; deferred ones included) keeps
-                # the runner alive; it ends via worker_done, the merged sweep, the idle settle or a proven exit.
-                [ "$OWED" != " " ] && [ -z "$HALT_DRAIN" ] || break
+                # N1-674 D1: an owed worker past its expiry (live, so never settled above) keeps the runner alive; it ends
+                # via worker_done, the merged sweep, the idle settle or a proven exit. N1-760: a deferred one handed to a
+                # human (.owed-reason- marker) does not: its bounded wait (OWED_WAIT) is over.
+                [ -n "$(owed_waiting)" ] && [ -z "$HALT_DRAIN" ] || break
             fi
         fi
         SINCE_PARK=$((SINCE_PARK + CHARGE))

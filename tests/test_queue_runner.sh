@@ -3250,6 +3250,53 @@ test_tag_is_service_label() {
         "$([ -n "$g" ] && [ -n "$n" ] && [ "$g" -lt "$n" ] && echo yes || echo no)"
 }
 
+# N1-760 AC1. Bug caught: worker_owed always said "worker stopped after its PR without CI/finish", so the session never
+# learned that a review FAIL at the cap (no pin) or a conflicting PR was what blocked the finish.
+test_owed_reason() {
+    local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mkdir -p "$tmp/h/memory/T-1" "$tmp/bin"
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s/gh-calls"\ncat "%s/mergeable" 2>/dev/null || exit 1\n' "$tmp" "$tmp" > "$tmp/bin/gh"; chmod +x "$tmp/bin/gh"
+    _r() { PATH="$tmp/bin:$PATH" n1_queue_owed_reason "$tmp/h" T-1; }
+    assert_eq "owed-reason: no overview, no review -> other" "worker stopped after its PR without CI/finish" "$(_r)"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/h/memory/T-1/overview.md"
+    printf '### Verdict: FAIL\n' > "$tmp/h/memory/T-1/review.md"
+    echo CONFLICTING > "$tmp/mergeable"
+    assert_eq "owed-reason: review FAIL wins over a conflict" "review FAIL, no reviewed-head pin" "$(_r)"
+    printf '### Verdict: PASS\n' > "$tmp/h/memory/T-1/review.md"
+    assert_eq "owed-reason: PASS + CONFLICTING -> conflicts" "PR has merge conflicts" "$(_r)"
+    echo MERGEABLE > "$tmp/mergeable"
+    assert_eq "owed-reason: PASS + MERGEABLE -> other" "worker stopped after its PR without CI/finish" "$(_r)"
+    rm -f "$tmp/mergeable"
+    assert_eq "owed-reason: gh failure -> other, rc 0" "worker stopped after its PR without CI/finish|0" "$(_r)|$?"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://x/pr/1\n' > "$tmp/h/memory/T-1/overview.md"
+    : > "$tmp/gh-calls"
+    assert_eq "owed-reason: non-GitHub URL makes no gh call" "0" "$(_r >/dev/null; wc -l < "$tmp/gh-calls" | tr -d ' ')"
+}
+
+# N1-760 AC3. Bug caught: an owed row read plain "pr" and its held dependent showed no blocker, so --status hid why
+# N1-723/N1-724 never started.
+test_status_table_owed() {
+    local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mk_status_queue "$tmp"
+    mkdir -p "$tmp/bin"
+    printf '#!/usr/bin/env bash\ncase "$1" in agents) echo '"'"'{"agents":[]}'"'"' ;; esac\n' > "$tmp/bin/claude"; chmod +x "$tmp/bin/claude"
+    sed -i "/^| 4 | T-4 /a | 5 | T-5 | E | /r | $tmp/h | sonnet | held | blocked_on T-1 |" "$tmp/q.md"
+    echo 'review FAIL, no reviewed-head pin' > "$tmp/.owed-reason-T-1"
+    local out; out=$(PATH="$tmp/bin:$PATH" n1_queue_status_table "$tmp/q.md" "$tmp/events.jsonl")
+    assert_eq "status-owed: T-1 state|step|attach" "owed|review FAIL, no reviewed-head pin|/n1:n1-start T-1" \
+        "$(awk -F'\t' '$1=="T-1"{print $2 "|" $3 "|" $7}' <<< "$out")"
+    assert_eq "status-owed: held T-5 names its owed blocker" "held|waits on T-1 (owed)" \
+        "$(awk -F'\t' '$1=="T-5"{print $2 "|" $3}' <<< "$out")"
+    rm -f "$tmp/.owed-reason-T-1"
+    sed -i 's/| held | blocked_on T-1 |/| skip | blocked by T-1 (not merged) |/' "$tmp/q.md"
+    out=$(PATH="$tmp/bin:$PATH" n1_queue_status_table "$tmp/q.md" "$tmp/events.jsonl")
+    assert_eq "status-owed: expired dependent keeps the blocker visible" "skip|blocked by T-1 (not merged)" \
+        "$(awk -F'\t' '$1=="T-5"{print $2 "|" $3}' <<< "$out")"
+    sed -i 's/| skip | blocked by T-1 (not merged) |/| held | blocked_on T-1 |/' "$tmp/q.md"
+    out=$(PATH="$tmp/bin:$PATH" n1_queue_status_table "$tmp/q.md" "$tmp/events.jsonl")
+    assert_eq "status-owed: no marker -> plain pr; held still names blocker" "pr|waits on T-1" \
+        "$(awk -F'\t' '$1=="T-1"{print $2} $1=="T-5"{print $3}' <<< "$out" | paste -sd'|')"
+}
 
 n1_only_filter
 test_parse_service
@@ -3334,6 +3381,8 @@ test_final_cmd
 test_final_gh_readers
 test_pred_table
 test_pred_find
+test_owed_reason
+test_status_table_owed
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
