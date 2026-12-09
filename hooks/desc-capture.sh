@@ -8,6 +8,9 @@
 # session_id, and the marker written by the session's own bash is the trust anchor (no agent_id/owner gate).
 # The payload is untrusted tracker text: parsed by jq into files only, never evaluated or echoed; no stdout.
 # Fail-open: any miss exits 0 and writes nothing; the readers then fail closed on the missing file.
+# N1-746: for the queue marker only, after .txt/.title it also writes <KEY>.comments: the newest 3 comments (oldest of
+# the three first), each as "--- comment <created>" plus the body cut at 1300 characters. No usable comment removes
+# the file. A comments failure never undoes .txt/.title. Not part of n1_queue_content_hash (hash chain unchanged).
 set -u
 export LC_ALL=C
 INPUT=$(cat)
@@ -34,6 +37,7 @@ CL="$MK.claim.$$"
 mv -f "$MK" "$CL" 2>/dev/null || exit 0
 mark=$(head -c 256 "$CL" 2>/dev/null); rm -f "$CL"
 
+QC=0
 case "$mark" in
     pre)   D="$N1_HOME/memory/$key"; F="$D/.desc-pre" ;;
     post)  D="$N1_HOME/memory/$key"; F="$D/.desc-post" ;;
@@ -46,7 +50,7 @@ case "$mark" in
         D="$Q/desc"
         [ -L "$D" ] && exit 0
         mkdir -p "$D" 2>/dev/null || exit 0
-        F="$D/$key" ;;
+        F="$D/$key"; QC=1 ;;
     *) exit 0 ;;
 esac
 [ -d "$D" ] && [ ! -L "$D" ] || exit 0   # a committed in-repo .n1 could plant a symlink here
@@ -61,7 +65,8 @@ JOIN='.tool_response
 raw=$(mktemp "$F.XXXXXX" 2>/dev/null) || exit 0
 tt=$(mktemp "$F.XXXXXX" 2>/dev/null) || { rm -f "$raw"; exit 0; }
 td=$(mktemp "$F.XXXXXX" 2>/dev/null) || { rm -f "$raw" "$tt"; exit 0; }
-trap 'rm -f "$raw" "$tt" "$td"' EXIT
+tc=""
+trap 'rm -f "$raw" "$tt" "$td" ${tc:+"$tc"}' EXIT
 jq -j "$JOIN" <<<"$INPUT" > "$raw" 2>/dev/null || exit 0
 # Exactly one JSON object for this key with a string summary and a string or null description.
 jq -se --arg k "$key" 'length == 1 and (.[0] | type == "object" and (.summary | type) == "string"
@@ -69,5 +74,18 @@ jq -se --arg k "$key" 'length == 1 and (.[0] | type == "object" and (.summary | 
     and ((.key // $k) == $k))' "$raw" >/dev/null 2>&1 || exit 0
 jq -j '.summary' "$raw" > "$tt" 2>/dev/null && jq -j '.description // ""' "$raw" > "$td" 2>/dev/null || exit 0
 # Temp files, not $(...), so trailing newlines survive (byte parity with n1_queue_content_hash); title last.
-mv -f "$td" "$F.txt" 2>/dev/null && mv -f "$tt" "$F.title" 2>/dev/null
+mv -f "$td" "$F.txt" 2>/dev/null && mv -f "$tt" "$F.title" 2>/dev/null || exit 0
+[ "$QC" = 1 ] || exit 0
+# N1-746: newest 3 comments for intake's blocker grep and the preview; jq only, never echoed.
+CJ='.comments | if type == "array" then
+      [.[-3:][] | select(type == "object" and (.body | type) == "string")
+       | "--- comment " + (.created | if type == "string" then .[:40] else "" end) + "\n" + .body[:1300]]
+      | join("\n")
+    else "" end'
+tc=$(mktemp "$F.XXXXXX" 2>/dev/null) || exit 0
+if jq -j "$CJ" "$raw" > "$tc" 2>/dev/null && [ -s "$tc" ]; then
+    mv -f "$tc" "$F.comments" 2>/dev/null
+else
+    rm -f "$F.comments"
+fi
 exit 0
