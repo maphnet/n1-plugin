@@ -552,7 +552,8 @@ def _lex(cmd: str, sep: str = ";"):
     unquoted `#` word comment and heredoc bodies are skipped. ok is False where the text cannot be trusted (fail closed): an
     unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, a heredoc without its
     delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
-    `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped)."""
+    `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
+    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722)."""
     n, out = len(cmd), list(cmd)
     st = {"bad": False, "arith": False, "doc": False}
 
@@ -579,9 +580,17 @@ def _lex(cmd: str, sep: str = ";"):
         mask(i, k + 1)
         return k + 1
 
-    def skipped(a, b):
-        """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny."""
-        if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", cmd[a:b])):
+    def skipped(a, b, comment=False, live=False):
+        """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny.
+        N1-722: the skipped span stays unmasked in the views, so a quote holding `;`, `&` or `|` in a comment span would split
+        a command the views must keep whole (bash can run it: `\\ #` is a word, not a comment), and an unquoted-delimiter
+        heredoc body runs its `$(..)` and backticks: both are a deny."""
+        text = cmd[a:b]
+        if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", text)):
+            st["bad"] = True
+        if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
+            st["bad"] = True
+        if live and ("$(" in text or "`" in text):
             st["bad"] = True
 
     def brace(k, subs):
@@ -664,7 +673,7 @@ def _lex(cmd: str, sep: str = ";"):
                     st["bad"] = True
                 e = cmd.find("\n", i)
                 e = n if e < 0 else e
-                skipped(i, e)
+                skipped(i, e, comment=True)
                 i = e
             elif sub and re.match(r"case\b", cmd[i:i + 5]) and (i == 0 or cmd[i - 1] in " \t\n;&|("):
                 st["bad"] = True  # a `case` pattern `)` would end the substitution early (SEC-6)
@@ -680,15 +689,16 @@ def _lex(cmd: str, sep: str = ";"):
                 if m and not sub:
                     if m.end() < n and cmd[m.end()] not in " \t\n;&|<>()":
                         st["bad"] = True  # `<<E"O"F`: bash ends the body at another word than the one waited for
-                    pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None)))
+                    quoted = m.group(2) is not None or m.group(3) is not None or "\\" in m.group(0)
+                    pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None), not quoted))
                     st["doc"] = True
                 elif sub:
                     st["bad"] = True
                 i = m.end() if m else i + 2
             elif c == "\n" and pending:
                 i += 1
-                body = i
-                for dash, word in pending:
+                for dash, word, live in pending:
+                    body = i
                     while True:
                         e = cmd.find("\n", i)
                         line = cmd[i:n if e < 0 else e]
@@ -698,7 +708,7 @@ def _lex(cmd: str, sep: str = ";"):
                         if e < 0:
                             st["bad"] = True
                             return n
-                skipped(body, i)
+                    skipped(body, i, live=live)
                 pending = []
             else:
                 st["arith"] = st["arith"] or cmd.startswith("((", i)
@@ -721,7 +731,8 @@ def _mask(cmd: str) -> str:
 def _unbalanced(cmd: str) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
-    arithmetic shift `<<` (read as a heredoc without a body)."""
+    arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
+    (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722)."""
     return not _lex(cmd)[1]
 
 

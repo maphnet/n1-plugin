@@ -374,4 +374,19 @@ for c in 'FOO="a b" echo hi' 'echo "say \"hi\""' "echo 'it'" 'echo \"x' 'git log
     'echo "${x:-y}"' 'BASE="${BASE:-$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed '"'s@^refs/@@'"')}"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-643: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
 done
+# N1-722: skipped text (comment, unquoted heredoc body) hiding non-pointer worker denies fails closed
+for c in "$(printf 'cat <<EOF\n$(n1_review_pin %sx;%s --confirmed)\nEOF' "'" "'")" \
+    "$(printf 'cat <<-EOF\n\t`n1_review_pin %sx;%s --confirmed`\n\tEOF' "'" "'")" \
+    "echo \\ # ; n1_review_pin 'x;' --confirmed" \
+    "echo \\ # ; git -C 'a;b' worktree remove p" \
+    "echo \\ # & n1_review_pin \"x&\" --confirmed"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
+done
+for c in "$(printf 'cat <<%sEOF%s\nRun $(date) and `ls`; it%ss fine\nEOF' "'" "'" "'")" \
+    "$(printf 'cat <<\\EOF\n$(date)\nEOF')" \
+    "$(printf 'cat <<EOF\nplain body; it%ss ok\nEOF' "'")" \
+    'git status  # what'"'"'s changed' 'git status  # step 1; step 2'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
+done
+eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx n1:tail-worker Bash 'n1_review_pin x --confirmed')"
 exit $FAIL
