@@ -152,7 +152,7 @@ check "N1-231: headless options use the exact ask-mode stop label" "OPTIONS=cont
 check "N1-231: lookup failure warns and continues" "Warning: blocker check skipped \(<msg>\)" "$B"
 if grep -qE 'N1_QUEUE_RUN_ID|QUEUE_CHILD' "$B" 2>/dev/null; then echo "FAIL: N1-231: blocker-check has no queue-child skip (queue intake must run it)"; FAIL=1; else echo "PASS: N1-231: blocker-check has no queue-child skip (queue intake must run it)"; fi
 check "N1-231: architecture.md documents the blocker check" "references/blocker-check\.md" references/architecture.md
-check "N1-231: architecture.md notes the queue link routing change" "queue intake used .mcp. only before N1-231" references/architecture.md
+check "N1-231: architecture.md notes the queue link routing" "calls .jcm_getIssueLinks. on .tracker.mcp." references/architecture.md
 
 # N1-231: queue intake delegates the link lookup and keeps its outcomes
 I=skills/n1-queue/steps/intake.md
