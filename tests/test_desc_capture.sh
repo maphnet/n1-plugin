@@ -141,6 +141,35 @@ assert_eq "n1_desc_unmark removes the marker" "0|no" "$(unmark s1 T-1)|$(has "$M
 mark s1 pre T-1 >/dev/null; touch -d '2 hours ago' "$MK/s1/T-1"; mark s1 guard T-2 >/dev/null
 assert_eq "stale marker (>60 min) swept by the next mark" no "$(has "$MK/s1/T-1")"
 
+# [N1-746] queue marker: newest 3 comments to desc/<KEY>.comments (oldest of the three first); other markers write none
+CM=$(jq -nc '[range(1;6) | {author:"a",created:"2026-12-0\(.)T10:00:00.000+0000",body:"c\(.) body"}]')
+ISSUE_C=$(jq -c --argjson c "$CM" '.comments = $c' <<<"$ISSUE")
+printf -- '--- comment 2026-12-03T10:00:00.000+0000\nc3 body\n--- comment 2026-12-04T10:00:00.000+0000\nc4 body\n--- comment 2026-12-05T10:00:00.000+0000\nc5 body' > "$T/exp.comments"
+clean; mark s1 queue T-1 q1 >/dev/null; hook "$K" "$ISSUE_C" >/dev/null
+assert_eq "queue: .comments holds the newest 3, oldest first (N1-746)" same "$(same "$T/exp.comments" "$Q/desc/T-1.comments")"
+assert_eq "queue: .txt still byte-exact with comments (N1-746)" same "$(same "$T/exp.txt" "$Q/desc/T-1.txt")"
+assert_eq "queue: .title still byte-exact with comments (N1-746)" same "$(same "$T/exp.title" "$Q/desc/T-1.title")"
+ISSUE_B=$(jq -c '.comments = [{created:"2026-12-01",body:"Old note"},{created:"2026-12-02",body:"Now blocked by T-7 until it merges."}]' <<<"$ISSUE")
+clean; mark s1 queue T-1 q1 >/dev/null; hook "$K" "$ISSUE_B" >/dev/null
+assert_eq "queue: latest-comment blocker found by n1_queue_desc_blockers (N1-746 AC3)" "T-7" \
+    "$(qlib s1 n1_queue_desc_blockers T-1 < "$Q/desc/T-1.comments")"
+clean; mkdir -p "$Q/desc"; printf 'stale' > "$Q/desc/T-1.comments"; mark s1 queue T-1 q1 >/dev/null; hook "$K" "$ISSUE" >/dev/null
+assert_eq "queue: no comments -> stale .comments removed, .txt written (N1-746)" "no|same" \
+    "$(has "$Q/desc/T-1.comments")|$(same "$T/exp.txt" "$Q/desc/T-1.txt")"
+for c in '"text"' '[1,"x",{"body":5}]' '{"body":"x"}' '[]'; do
+    clean; mark s1 queue T-1 q1 >/dev/null; hook "$K" "$(jq -c --argjson c "$c" '.comments = $c' <<<"$ISSUE")" >/dev/null
+    assert_eq "queue: malformed comments [$c] -> no .comments, .title written (N1-746)" "no|same" \
+        "$(has "$Q/desc/T-1.comments")|$(same "$T/exp.title" "$Q/desc/T-1.title")"
+done
+LONG=$(head -c 2000 /dev/zero | tr '\0' 'x')
+clean; mark s1 queue T-1 q1 >/dev/null; hook "$K" "$(jq -c --arg b "$LONG" '.comments = [{created:"d",body:$b}]' <<<"$ISSUE")" >/dev/null
+assert_eq "queue: each comment body capped at 1300 characters (N1-746)" "1300" "$(tail -n 1 "$Q/desc/T-1.comments" | wc -c | tr -d ' ')"
+for kind in pre post guard; do
+    clean; mark s1 "$kind" T-1 >/dev/null; hook "$K" "$ISSUE_C" >/dev/null
+    assert_eq "$kind marker: no .comments written (N1-746)" 0 "$(find "$N1_HOME/memory" -name '*.comments' | wc -l | tr -d ' ')"
+done
+assert_eq "queue: no temp files left in desc/ (N1-746)" 0 "$(find "$Q" -name 'T-1.??????' 2>/dev/null | wc -l | tr -d ' ')"
+
 # Hash parity with the readers
 clean; mark s1 pre T-1 >/dev/null; hook "$K" "$ISSUE" >/dev/null
 assert_eq "hash parity with n1_queue_content_hash" \
