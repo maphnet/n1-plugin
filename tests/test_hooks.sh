@@ -906,6 +906,9 @@ rm -f "$N1_HOME/active-run.json"
 echo '{"ticketId":"T-30","runId":"n1-finish"}' > "$N1_HOME/active-run.s1.json"
 OUT=$(echo "$PCP" | bash "$PC")
 assert_eq "pre-compact: n1-finish marker -> no concrete line (N1-404)" "" "$(grep '^Active N1 run:' <<<"$OUT")"
+echo '{"ticketId":"T-30","runId":"n1-review"}' > "$N1_HOME/active-run.s1.json"
+OUT=$(echo "$PCP" | bash "$PC")
+assert_eq "pre-compact: n1-review marker -> no concrete line (N1-762)" "" "$(grep '^Active N1 run:' <<<"$OUT")"
 echo '{"ticketId":"../x","runId":"n1-run-c"}' > "$N1_HOME/active-run.s1.json"
 OUT=$(echo "$PCP" | bash "$PC")
 assert_eq "pre-compact: unsafe ticket id -> no concrete line (N1-404)" "" "$(grep '^Active N1 run:' <<<"$OUT")"

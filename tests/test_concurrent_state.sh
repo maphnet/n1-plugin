@@ -84,6 +84,10 @@ assert_eq "no-ID n1-finish mark keeps an existing pointer" "marker:keyed:T-8:run
 assert_eq "invalid ID rejected, rc 1, nothing written" "marker:failed:1:absent" \
   "$(N1_SESSION_ID=sV n1_active_run_ensure 'T-1"x' n1-review || true):$(N1_SESSION_ID=sV n1_active_run_ensure 'T-1"x' n1-review >/dev/null; echo $?):$(pt sV)"
 assert_eq "empty ID rejected for n1-review" "marker:failed" "$(N1_SESSION_ID=sV n1_active_run_ensure "" n1-review || true)"
+assert_eq "skill wires n1-review mark and clear (N1-762)" "1:1" \
+  "$(grep -c 'n1_active_run_ensure "<ID>" n1-review' skills/n1-review/steps/01-analyze.md):$(grep -c 'n1_active_run_clear_if n1-review' skills/n1-review/steps/02-report.md)"
+N1_SESSION_ID=sR n1_active_run_write T-3 n1-review null ""
+assert_eq "owner_check: n1-review marker is never an owner" "owner:free" "$(N1_SESSION_ID=sQ n1_owner_check T-3)"
 assert_eq "unknown runId rejected" "marker:failed" "$(N1_SESSION_ID=sV n1_active_run_ensure T-1 n1-start || true)"
 assert_eq "ensure without session id is unkeyed" "marker:unkeyed" "$(n1_active_run_ensure T-1 n1-review)"
 
