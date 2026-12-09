@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# N1-701: n1-init writes and the Operation Gap Check backfills tracker.operations.batchRead (jc-mcp jcm_getIssues).
+# N1-701/N1-749: Atlassian init writes and the Operation Gap Check backfills tracker.operations.batchRead; jc-mcp configs use lib/config.sh defaults.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +20,9 @@ FILTER=$(grep -o "'\.tracker\.operations\.batchRead |= [^']*'" "$G" | head -1 | 
 check "gap check gates on exposed tool" 'exposes `mcp__<server>__jcm_getIssues`' "$G"
 check "gap check option 1 is recommended with evidence" '1 — Add batchRead (jcm_getIssues) (Recommended: the tool list exposes jcm_getIssues on <server>)' "$G"
 check "gap check names the title-only effect" 'Without it, n1-queue goal mode ranks tickets from titles only.' "$G"
-[ "$(grep -cF '"batchRead": "jcm_getIssues"' "$T")" = 2 ] && pass "both jc-mcp operations blocks map batchRead" || fail "both jc-mcp operations blocks map batchRead"
+[ "$(grep -cF '"batchRead": "jcm_getIssues"' "$T")" = 1 ] && pass "only the Atlassian operations block maps batchRead (N1-749)" || fail "only the Atlassian operations block maps batchRead (N1-749)"
+check "gap check reads tracker.mcp" "TRACKER_MCP=\$(jq -r '.tracker.mcp // empty' \"\$CFG\")" "$G"
+check "gap check skips jc-mcp configs (N1-749)" 'Skip the whole check when `TRACKER_MCP` ends in `jc-mcp`' "$G"
 check "init notes YouTrack leaves batchRead unmapped" 'YouTrack: `batchRead` is not mapped' "$T"
 check "architecture row lists jcm_getIssues" '`jcm_getIssues` (batchRead, optional)' "$A"
 check "architecture documents batchRead" 'Optional `tracker.operations.batchRead`' "$A"

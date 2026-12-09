@@ -37,7 +37,10 @@ check "03 detects statuses via jcm_searchIssues" '__jcm_searchIssues' "$T"
 check "03 detects transitions via jcm_getTransitions" '__jcm_getTransitions' "$T"
 check "03 jc-mcp config sets mcp from the detected server" '"mcp": "<JCM_SERVER>"' "$T"
 check "03 jc-mcp config sets versionMcp from the detected server" '"versionMcp": "<JCM_SERVER>"' "$T"
-check "03 jc-mcp config reads comments via jcm_getIssue" '"getComments": "jcm_getIssue"' "$T"
+JCM_BLOCK=$(awk '/^Set config \(jc-mcp\):/{f=1; next} f && /^```$/{exit} f' "$T")
+case "$JCM_BLOCK" in *'"mcp": "<JCM_SERVER>"'*) echo "PASS: 03 jc-mcp config block extracted";; *) echo "FAIL: 03 jc-mcp config block extracted"; FAIL=1;; esac
+case "$JCM_BLOCK" in *'"operations"'*) echo "FAIL: 03 jc-mcp config writes no operations key (N1-749)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no operations key (N1-749)";; esac
+check "03 jc-mcp config points at the lib/config.sh defaults" 'No `operations` block: `lib/config.sh` resolves every jc-mcp operation' "$T"
 GUARDS=$(grep -c 'Atlassian MCP only; skip when `JIRA_FLAVOR=jc-mcp`' "$T" 2>/dev/null)
 if [ "${GUARDS:-0}" -ge 4 ]; then
     echo "PASS: 03 guards the Atlassian-only subsections"
