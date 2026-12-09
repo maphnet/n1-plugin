@@ -51,14 +51,45 @@ assert_eq "clear_if keeps a pointer with another runId" "present" "$([ -f "$N1_H
 N1_SESSION_ID=sM n1_active_run_clear_if n1-finish
 assert_eq "clear_if removes the n1-finish pointer" "absent" "$([ -f "$N1_HOME/active-run.sM.json" ] && echo present || echo absent)"
 N1_SESSION_ID=sN n1_active_run_write T-8 run-x null T-8
-N1_SESSION_ID=sN n1_finish_mark T-8 >/dev/null
+assert_eq "mark keeps the same ticket's pointer" "marker:keyed" "$(N1_SESSION_ID=sN n1_finish_mark T-8)"
 N1_SESSION_ID=sN n1_active_run_clear_if n1-finish
-assert_eq "mark keeps an existing pointer; clear_if then leaves it" "run-x" "$(jq -r .runId "$N1_HOME/active-run.sN.json")"
+assert_eq "clear_if then leaves the same ticket's pointer" "run-x" "$(jq -r .runId "$N1_HOME/active-run.sN.json")"
 echo '{"runId":"n1-finish"}' > "$N1_HOME/active-run.json"
 N1_SESSION_ID=sO n1_active_run_clear_if n1-finish
 assert_eq "clear_if never removes the shared unkeyed file" "present" "$([ -f "$N1_HOME/active-run.json" ] && echo present || echo absent)"
 touch "$T/notadir"
 assert_eq "mark with unwritable home is marker:failed, rc 1" "marker:failed:1" \
   "$(N1_HOME="$T/notadir/x" N1_SESSION_ID=sF n1_finish_mark T-7 2>/dev/null || true):$(N1_HOME="$T/notadir/x" N1_SESSION_ID=sF n1_finish_mark T-7 >/dev/null 2>&1; echo $?)"
+
+# --- n1_active_run_ensure (N1-762) ---
+pt() { jq -r '.ticketId+":"+.runId' "$N1_HOME/active-run.$1.json" 2>/dev/null || echo absent; }
+N1_SESSION_ID=sN n1_active_run_write T-8 run-x null T-8
+assert_eq "another run's pointer for another ticket is kept" "marker:other-run:T-8:run-x" \
+  "$(N1_SESSION_ID=sN n1_finish_mark T-5):$(pt sN)"
+N1_SESSION_ID=sS n1_active_run_write T-4 n1-finish null ""
+assert_eq "stale n1-finish marker for another ticket is replaced" "marker:keyed:T-5:n1-finish" \
+  "$(N1_SESSION_ID=sS n1_finish_mark T-5):$(pt sS)"
+assert_eq "n1-review ensure replaces a stale n1-finish marker" "marker:keyed:T-6:n1-review" \
+  "$(N1_SESSION_ID=sS n1_active_run_ensure T-6 n1-review):$(pt sS)"
+assert_eq "n1-finish ensure replaces a stale n1-review marker" "marker:keyed:T-7:n1-finish" \
+  "$(N1_SESSION_ID=sS n1_finish_mark T-7):$(pt sS)"
+N1_SESSION_ID=sS n1_active_run_ensure T-6 n1-review >/dev/null
+N1_SESSION_ID=sS n1_active_run_clear_if n1-review
+assert_eq "clear_if n1-review removes the n1-review marker" "absent" "$([ -f "$N1_HOME/active-run.sS.json" ] && echo present || echo absent)"
+assert_eq "no-ID n1-finish mark writes when absent (queue final PR)" "marker:keyed::n1-finish" \
+  "$(N1_SESSION_ID=sE n1_finish_mark ""):$(pt sE)"
+N1_SESSION_ID=sN n1_active_run_write T-8 run-x null T-8
+assert_eq "no-ID n1-finish mark keeps an existing pointer" "marker:keyed:T-8:run-x" \
+  "$(N1_SESSION_ID=sN n1_finish_mark ""):$(pt sN)"
+assert_eq "invalid ID rejected, rc 1, nothing written" "marker:failed:1:absent" \
+  "$(N1_SESSION_ID=sV n1_active_run_ensure 'T-1"x' n1-review || true):$(N1_SESSION_ID=sV n1_active_run_ensure 'T-1"x' n1-review >/dev/null; echo $?):$(pt sV)"
+assert_eq "empty ID rejected for n1-review" "marker:failed" "$(N1_SESSION_ID=sV n1_active_run_ensure "" n1-review || true)"
+assert_eq "unknown runId rejected" "marker:failed" "$(N1_SESSION_ID=sV n1_active_run_ensure T-1 n1-start || true)"
+assert_eq "ensure without session id is unkeyed" "marker:unkeyed" "$(n1_active_run_ensure T-1 n1-review)"
+
+# --- N1-762 skill wiring ---
+FR="$REPO_ROOT/skills/n1-finish/steps/01-resolve-target.md"
+assert_eq "n1-finish documents marker:other-run" yes "$(grep -q 'marker:other-run' "$FR" && echo yes || echo no)"
+assert_eq "n1-finish no longer keeps any existing pointer" no "$(grep -q 'It keeps an existing pointer' "$FR" && echo yes || echo no)"
 
 echo "---"; echo "PASS: $PASS  FAIL: $FAIL"; [ "$FAIL" -eq 0 ]

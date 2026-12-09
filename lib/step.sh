@@ -232,7 +232,7 @@ n1_run_watch() {
         elif [ $(( $(date +%s) - start )) -gt "$grace" ]; then
             printf 'n1-run %s: agent in workspace %s did not start within %ss. Watch ended.\n' "$id" "$name" "$grace"; rm -f "$state"; return 0
         fi
-        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$start" "$live" "$step" "$cur" "$pr" "$qh" > "$state.tmp" 2>/dev/null && mv -f "$state.tmp" "$state" 2>/dev/null
+        printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$start" "$live" "$step" "$cur" "$pr" "$qh" > "$state.$$.tmp" 2>/dev/null && mv -f "$state.$$.tmp" "$state" 2>/dev/null
         sleep "$poll"
     done
 }
