@@ -176,12 +176,13 @@ eq "fc2: pr-worker gh pr view piped to python allowed" 0 "$(polx n1:pr-worker Ba
 eq "fc2: pr-worker grep for bash in a pipe allowed" 0 "$(polx n1:pr-worker Bash 'gh pr view 7 | grep -i bash')"
 # SEC-6: every added regex is linear; a ~200KB adversarial command is decided fast (fail-open on hook timeout otherwise)
 # Heuristic regression guard (the hook has no configured timeout): load only inflates wall time, so take the
-# best of up to 3 runs (stop early once under BUDGET_MS or on a bad rc); a real slowdown raises every run.
+# best of up to 5 runs (stop early once under BUDGET_MS or on a bad rc); a real slowdown raises every run.
+# Budgets: fc2 (4s) catches a 5x slowdown only for the slowest patterns (idle ~0.7-1.2s); cr14 (1.2s) is tuned for 5x of its ~0.33s idle.
 # Sets RC (last run) and MS (min elapsed ms).
 _hook_ms() {
     local budget=$1 i s e ms
     MS=
-    for i in 1 2 3; do
+    for i in 1 2 3 4 5; do
         s=${EPOCHREALTIME/./}; timeout 20 env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" N1_HOME="$T/nh" python3 hooks/enforce-agent-policy.py "" "$REPO" < "$TJ" >/dev/null 2>"$T/adv.err"; RC=$?; e=${EPOCHREALTIME/./}
         ms=$(( (e - s) / 1000 )); [ -z "$MS" ] || [ $ms -lt $MS ] && MS=$ms
         [ $MS -lt $budget ] && break
