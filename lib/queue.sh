@@ -2286,7 +2286,7 @@ n1_queue_mail_handle_record() {
 
 n1_queue_mail_status() {
     # Usage: n1_queue_mail_status <queue.md> — N1-726: one --status line when the queue mails a session: the handle
-    # and the send failures recorded in <queue-dir>/.mail-failed (ts, event, ticket, rc). Nothing without a handle.
+    # and the send failures recorded in <queue-dir>/.mail-failed (ts, event, ticket, rc, reason). Nothing without a handle.
     local q="$1" h f n last
     h=$(n1_read_frontmatter "$q" mail_handle 2>/dev/null)
     _n1_queue_mail_ok_handle "$h" || return 0
@@ -2382,18 +2382,24 @@ _n1_queue_mail_render() {
 _n1_queue_mail_send() {
     # Usage: _n1_queue_mail_send <queue_dir> <event> <ticket> <n1_orca args...> — one Orca send. A failure (non-zero
     # rc, 127 = no CLI, or a receipt with ok:false; receipt shape unverified) prints one stderr line (runner.log for
-    # the runner) and appends ts, event, ticket, rc to <queue_dir>/.mail-failed, which --status shows. Always rc 0.
-    local dir="$1" ev="$2" t="$3" out rc=0; shift 3
-    out=$(n1_orca "$@") || rc=$?
+    # the runner) and appends ts, event, ticket, rc, reason to <queue_dir>/.mail-failed, which --status shows. Always rc 0.
+    # N1-759: reason = first stderr line of the send (N1_ORCA_STDERR), else the receipt's error message; tabs and
+    # newlines become spaces, cut to 200 chars.
+    local dir="$1" ev="$2" t="$3" out rc=0 err reason=""; shift 3
+    err=$(mktemp 2>/dev/null) || err=""
+    out=$(N1_ORCA_STDERR="${err:-/dev/null}" n1_orca "$@") || rc=$?
     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
+    if [ -n "$err" ]; then reason=$(head -1 "$err" 2>/dev/null); rm -f "$err"; fi
     [ "$rc" = 0 ] && return 0
     echo "n1-queue: mail send failed ($ev $t rc=$rc)" >&2
+    [ -n "$reason" ] || reason=$(jq -r '.error.message? // .error? // .message? // empty | strings' <<<"$out" 2>/dev/null | head -1)
+    reason=$(printf '%s' "$reason" | tr '\t\r\n' '   '); reason="${reason:0:200}"
     # A failed escalation must retry: drop its dedupe key (best-effort; a leftover key only suppresses one retry).
     if [ "$ev" = escalated ] && [ -f "$dir/.mail-relayed" ]; then
         awk -F'\t' -v t="$t" '$1 != t' "$dir/.mail-relayed" > "$dir/.mail-relayed.$$" \
             && mv "$dir/.mail-relayed.$$" "$dir/.mail-relayed" || rm -f "$dir/.mail-relayed.$$"
     fi
-    printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" "$t" "$rc" >> "$dir/.mail-failed" 2>/dev/null
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" "$t" "$rc" "$reason" >> "$dir/.mail-failed" 2>/dev/null
     return 0
 }
 

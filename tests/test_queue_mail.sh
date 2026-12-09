@@ -29,18 +29,27 @@ source "${REPO_ROOT}/lib/queue.sh"
 
 # Stub Orca CLI: one argv line per call in $ORCA_STUB_LOG (args wrapped in <>), each --body value as its own
 # record in $ORCA_STUB_BODIES (records end with a line "--END--"); exits $ORCA_STUB_RC after $ORCA_STUB_SLEEP s.
+# N1-759: ORCA_STUB_FAILS=<count file> fails (rc 1) while the count is > 0, decrementing it per call; ORCA_STUB_ERR is
+# printed to stderr on every failing call; ORCA_STUB_OUT is printed to stdout (a receipt).
 STUB="$HOME_DIR/orca-stub"
 cat > "$STUB" <<'EOF'
 #!/usr/bin/env bash
 sleep "${ORCA_STUB_SLEEP:-0}"
 printf '<%s>' "$@" | tr '\n' ' ' >> "$ORCA_STUB_LOG"; echo >> "$ORCA_STUB_LOG"
 prev=""; for a in "$@"; do [ "$prev" = --body ] && printf '%s\n--END--\n' "$a" >> "$ORCA_STUB_BODIES"; prev="$a"; done
-exit "${ORCA_STUB_RC:-0}"
+[ -n "${ORCA_STUB_OUT:-}" ] && printf '%s\n' "$ORCA_STUB_OUT"
+rc="${ORCA_STUB_RC:-0}"
+if [ -n "${ORCA_STUB_FAILS:-}" ]; then
+    n=$(cat "$ORCA_STUB_FAILS" 2>/dev/null || echo 0)
+    if [ "${n:-0}" -gt 0 ]; then echo $((n - 1)) > "$ORCA_STUB_FAILS"; rc=1; fi
+fi
+[ "$rc" != 0 ] && [ -n "${ORCA_STUB_ERR:-}" ] && printf '%s\n' "$ORCA_STUB_ERR" >&2
+exit "$rc"
 EOF
 chmod +x "$STUB"
 export ORCA_STUB_LOG="$HOME_DIR/stub.log" ORCA_STUB_BODIES="$HOME_DIR/stub.bodies"
 
-reset_stub() { : > "$ORCA_STUB_LOG"; : > "$ORCA_STUB_BODIES"; unset ORCA_STUB_RC ORCA_STUB_SLEEP; }
+reset_stub() { : > "$ORCA_STUB_LOG"; : > "$ORCA_STUB_BODIES"; unset ORCA_STUB_RC ORCA_STUB_SLEEP ORCA_STUB_FAILS ORCA_STUB_ERR ORCA_STUB_OUT; }
 calls() { [ -s "$ORCA_STUB_LOG" ] && wc -l < "$ORCA_STUB_LOG" | tr -d ' ' || echo 0; }
 # newq <name> [handle] — queue dir with queue.md; a handle is written as mail_handle.
 newq() {
@@ -143,6 +152,21 @@ test_send_failure() {
     assert_eq "failure: missing CLI returns 0" 0 "$rc"
     assert_eq "failure: missing CLI recorded as 127" 127 "$(tail -1 "$q/.mail-failed" | cut -f4)"
     has "failure: --status shows it" "2 send failure(s)" "$(n1_queue_mail_status "$q/queue.md")"
+}
+
+test_failure_reason() {
+    local q; q=$(newq why1 term_main)
+    reset_stub; export ORCA_STUB_RC=1 ORCA_STUB_ERR=$'error: terminal\tterm_main not found\nsecond line'
+    ev "$q" ticket_finished ticket=T-7 outcome=pr pr=https://x/pr/7 2>/dev/null
+    assert_eq "reason: first stderr line in column 5, tab replaced" "error: terminal term_main not found" "$(cut -f5 "$q/.mail-failed")"
+    assert_eq "reason: columns 2-4 unchanged" "ticket_finished T-7 1" "$(awk -F'\t' '{ print $2, $3, $4 }' "$q/.mail-failed")"
+    reset_stub; export ORCA_STUB_OUT='{"ok":false,"error":{"message":"handle gone"}}'
+    ev "$q" ticket_comment ticket=T-8 reason=x 2>/dev/null
+    assert_eq "reason: ok:false receipt message when stderr is empty" "handle gone" "$(tail -1 "$q/.mail-failed" | cut -f5)"
+    reset_stub; export ORCA_STUB_RC=1 ORCA_STUB_ERR="$(printf 'e%.0s' $(seq 1 300))"
+    ev "$q" ticket_comment ticket=T-9 reason=x 2>/dev/null
+    assert_eq "reason: cut to 200 chars" 200 "$(tail -1 "$q/.mail-failed" | cut -f5 | tr -d '\n' | wc -c | tr -d ' ')"
+    reset_stub
 }
 
 test_escalation_dedupe() {
@@ -304,6 +328,7 @@ test_send_argv
 test_no_handle_no_mail
 test_silent_events
 test_send_failure
+test_failure_reason
 test_escalation_dedupe
 test_failed_escalation_retries
 test_record_fail_closed
