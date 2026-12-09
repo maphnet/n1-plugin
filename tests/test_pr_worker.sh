@@ -377,8 +377,6 @@ done
 # N1-722: skipped text (comment, unquoted heredoc body) hiding non-pointer worker denies fails closed
 for c in "$(printf 'cat <<EOF\n$(n1_review_pin %sx;%s --confirmed)\nEOF' "'" "'")" \
     "$(printf 'cat <<-EOF\n\t`n1_review_pin %sx;%s --confirmed`\n\tEOF' "'" "'")" \
-    "$(printf "bash <<'E'\nn1_review_pin 'x;' --confirmed\nE")" \
-    "$(printf "sh <<E\nn1_review_pin 'x;' --confirmed\nE")" \
     "$(printf "cat <<'A' <<B\nx\nA\n\$(date)\nB")"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
 done
@@ -394,6 +392,27 @@ for c in "$(printf 'cat <<%sEOF%s\nRun $(date) and `ls`; it%ss fine\nEOF' "'" "'
     'git status  # what'"'"'s changed' 'git status  # step 1; step 2'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-722: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
 done
+# N1-722 SEC-2: a heredoc body handed to a shell by any route is code: quotes masked, so a quoted separator or space cannot hide a deny
+for c in "$(printf "bash <<'E'\nn1_review_pin 'x;' --confirmed\nE")" "$(printf "sh <<E\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "bash <<'E'\ngit -c 'core.x=a b' worktree remove p\nE")" \
+    "$(printf "bash <<'E'\ngit -C 'a b' branch -D x\nE")" \
+    "$(printf ". /dev/stdin <<'E'\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "b%sash <<'E'\nn1_review_pin 'x;' --confirmed\nE" '\')" \
+    "$(printf "bas''h <<'E'\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "cat <<'E' | bash\nn1_review_pin 'x;' --confirmed\nE")" \
+    "$(printf "cat <<'E' | bash\ngit -c 'a b' worktree remove p\nE")"; do
+    eq "n1-722: pr-worker denies heredoc shell body: ${c:0:50}" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in "$(printf "bash <<'E'\ngit -C 'a b' push\nE")" "$(printf "cat <<'E' | bash\ngit -C 'a b' push\nE")" \
+    "$(printf "cat <<'E' | bash\ngit -C 'a b' push\nE")"; do
+    eq "n1-722: tail-worker denies heredoc shell body: ${c:0:50}" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+eq "n1-722: pr-worker allows plain file heredoc" 0 "$(polx n1:pr-worker Bash "$(printf "cat <<'EOF' > f\nit's; done\nEOF")")"
+# N1-722 CR-3: `\<newline>#` joins into a word (no comment): the substitution runs
+c="$(printf 'echo a\\\n# $(git -c %score.x=a b%s worktree remove p)' "'" "'")"
+eq "n1-722: pr-worker denies backslash-newline before #" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf 'echo a\\\n# $(git -C %sa b%s push)' "'" "'")"
+eq "n1-722: tail-worker denies push after backslash-newline before #" 2 "$(polx n1:tail-worker Bash "$c")"
 eq "n1-722: tail-worker denies push after escaped-space comment" 2 "$(polx n1:tail-worker Bash 'echo \ # `git -C '"'a b'"' push`')"
 eq "n1-722: pr-worker allows commit heredoc with quote and semicolon" 0 "$(polx n1:pr-worker Bash "$(printf "git commit -F- <<'EOF'\nit's; done\nEOF")")"
 eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx n1:tail-worker Bash 'n1_review_pin x --confirmed')"
