@@ -201,7 +201,7 @@ PT=$(mktemp -d); trap 'rm -rf "$PT"' EXIT
 PA=$(split_cat "$PT/pa.md" PA)
 check "N1-555: analyst states read ownership" "Read ownership.*readTicket.*getIssueLinks.*orchestrator owns .getTransitions." "$PA"
 if grep -qF 'operations.getTransitions' "$PA" 2>/dev/null; then echo "FAIL: N1-555: analyst never calls getTransitions"; FAIL=1; else echo "PASS: N1-555: analyst never calls getTransitions"; fi
-check "N1-555: analyst calls getIssueLinks on Jira when issuelinks is absent" "Otherwise, if .operations\.getIssueLinks. is present, call .mcp__<trackerMcp>__<operations\.getIssueLinks>. once" "$PA"
+check "N1-755 D3: analyst reads links with one jcm_getIssueLinks call" "call .mcp__<trackerMcp>__jcm_getIssueLinks. once with .issueKey: <ticketId>." "$PA"
 check "N1-555: analyst maps the jc-mcp Blocks inward link to is blocked by" "Blocks. \+ .inwardIssue. .* .is blocked by." "$PA"
 check "N1-555: analyst writes the none marker" "<!-- linked-tickets: none -->" "$PA"
 check "N1-555: analyst writes a separate linked-tickets.md record, not ticket.md" "Link record.* \(separate analyst-owned file, never ticket\.md" "$PA"
