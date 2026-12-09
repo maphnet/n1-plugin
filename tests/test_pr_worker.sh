@@ -479,4 +479,43 @@ c="$(printf "gh pr create --title t --body-file - <<'EOF'\n* bullet\n- touches *
 for w in n1:pr-worker n1:tail-worker; do eq "n1-723: $w allows glob prose in quoted PR body" 0 "$(polx $w Bash "$c")"; done
 # A quoted-delimiter body fed to a shell is code: the sink scan, not skipped(), denies its glob pointer delete
 eq "n1-723: pr-worker denies glob delete in bash quoted heredoc" 2 "$(polx n1:pr-worker Bash "$(printf "bash <<'E'\nrm -f act*\nE")")"
+# N1-764: a heredoc body is shell code whatever starts the shell (variable, builtin wrapper, coprocess, compound command)
+for h in "B=bash; \$B <<'E'\n%s\nE" "builtin source /dev/stdin <<'E'\n%s\nE" "coproc bash <<'E'\n%s\nE" \
+    "{ bash; } <<'E'\n%s\nE" "( bash ) <<'E'\n%s\nE" "while read; do bash; done <<'E'\n%s\nE"; do
+    for b in "git -c 'core.x=a b' worktree remove p" "n1_review_pin 'x;' --confirmed"; do
+        c="$(printf "$h" "$b")"; eq "n1-764: pr-worker denies: ${c:0:40} $b" 2 "$(polx n1:pr-worker Bash "$c")"
+    done
+    c="$(printf "$h" "git -C 'a b' push")"; eq "n1-764: tail-worker denies: ${c:0:40}" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-764: an unlexable decoy body (apostrophe) after the shell body does not drop the shell body's views
+c="$(printf "B=bash; \$B <<'E'\ngit -c 'core.x=a b' worktree remove p\nE\ncat <<'F'\nit's\nF")"
+eq "n1-764: pr-worker denies shell body before unlexable decoy" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "B=bash; \$B <<'E'\ngit -C 'a b' push\nE\ncat <<'F'\nit's\nF")"
+eq "n1-764: tail-worker denies shell body before unlexable decoy" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-764 SEC-8: deep nesting behind a variable shell fails closed fast for any sink
+c="git -C 'a b' push"; for k in $(seq 50); do c="$(printf "\$B<<A$k\n%s\nA$k" "$c")"; done; c="B=bash; $c"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; eq "n1-764 SEC-8: $w denies deep \$B nesting" 2 "$(polx $w Bash "$c")"
+    eq "n1-764 SEC-8: $w decides deep \$B nesting under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
+# N1-764 false-deny check: lexable and unlexable prose in PR and commit bodies stays allowed for both personas
+for body in "| bash x | y |\nit doesn't regress" "| bash x | y |" "- run \`bash tests/x.sh\` before merge" \
+    "Summary: lexes bodies as code (N1-764)\n\n- tests: pass"; do
+    for pre in "gh pr create --title t --body-file - <<'EOF'\n%b\nEOF" "git commit -F- <<'EOF'\n%b\nEOF"; do
+        c="$(printf "$pre" "$body")"
+        for w in n1:pr-worker n1:tail-worker; do eq "n1-764: $w allows body prose: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
+    done
+done
+# N1-764: a doc example written to a file keeps its pre-change result (pr denies via the raw view, tail allows)
+c="$(printf "cat > doc.md <<'E'\nls; git worktree remove p\nE")"
+eq "n1-764: pr-worker doc example unchanged" 2 "$(polx n1:pr-worker Bash "$c")"
+eq "n1-764: tail-worker doc example unchanged" 0 "$(polx n1:tail-worker Bash "$c")"
+# N1-764 accepted false deny: a body line holding a quoted push in command position reads as a command
+c="$(printf "gh pr create --title t --body-file - <<'EOF'\nx && git -C 'a b' push\nEOF")"
+eq "n1-764: tail-worker denies command-position push line in PR body (accepted)" 2 "$(polx n1:tail-worker Bash "$c")"
+for pre in "gh pr create --title t --body-file - <<'EOF'\n%s\nEOF" "git commit -F- <<'EOF'\n%s\nEOF"; do
+    c="$(printf "$pre" "run x; git -c 'a b' worktree remove p")"
+    eq "n1-764: pr-worker denies command-position worktree removal in body (accepted): ${c:0:30}" 2 "$(polx n1:pr-worker Bash "$c")"
+    eq "n1-764: tail-worker allows worktree removal prose in body: ${c:0:30}" 0 "$(polx n1:tail-worker Bash "$c")"
+done
 exit $FAIL
