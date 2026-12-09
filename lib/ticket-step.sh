@@ -8,14 +8,13 @@ source "$_n1_ticket_step_dir/context.sh"
 
 _n1_ticket_parse() {
     # Usage: _n1_ticket_parse <type override> — sets the caller's locals (dynamic scope) from ticket-return.md:
-    # RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY CLOUD_ID LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT.
+    # RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT.
     local rt="$N1_HOME/memory/$ID/.resolved-type" TAGS_CSV TYPE_FIELD tl
     case "$1" in *[!a-z-]*) TYPE_OVERRIDE="" ;; *) TYPE_OVERRIDE="$1" ;; esac  # type names only; a placeholder is ignored
     RET=""; [ -f "$N1_HOME/memory/$ID/ticket-return.md" ] && RET=$(cat "$N1_HOME/memory/$ID/ticket-return.md")
     INTAKE_RESULT=$(grep -m1 '^intake-result: ' <<<"$RET" | sed 's/^intake-result: //')
     [ -n "$INTAKE_RESULT" ] || INTAKE_RESULT='{"title":null,"tags":[],"type":"task"}'
     TITLE=$(jq -r '.title // empty' <<<"$INTAKE_RESULT" 2>/dev/null)
-    CLOUD_ID=$(jq -r '.cloudId // empty' <<<"$INTAKE_RESULT" 2>/dev/null)
     LINKED_ERROR_URL=$(jq -r '.linked_error.issueUrl // empty' <<<"$INTAKE_RESULT" 2>/dev/null)
     TAGS_CSV=$(echo "$INTAKE_RESULT" | sed 's/.*"tags" *: *\[//;s/\].*//' | tr -d '"' | tr -d ' ')
     TYPE_FIELD=$(echo "$INTAKE_RESULT" | sed 's/.*[,{] *"type": *"\([^"]*\)".*/\1/')
@@ -32,14 +31,14 @@ _n1_ticket_parse() {
 }
 
 n1_ticket_intake() {
-    # Usage: n1_ticket_intake '<type override or empty>' — prints TITLE=, CLOUD_ID=, LINKED_ERROR_URL=, RESOLVED_TYPE=,
+    # Usage: n1_ticket_intake '<type override or empty>' — prints TITLE=, LINKED_ERROR_URL=, RESOLVED_TYPE=,
     # TYPE_MATCHED_BY=, INVESTIGATION_DETECTED=, ISSUE_TYPE=, IS_STORY=, ORIGINAL_STATUS=, VARIANT=, QUEUE_RUN_ID=, HEADLESS=.
-    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY CLOUD_ID LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
+    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
     local INVESTIGATION_DETECTED=false IS_STORY=false
     _n1_ticket_parse "${1:-}"
     [ "$RESOLVED_TYPE" = "investigation" ] && INVESTIGATION_DETECTED=true || { [ -z "$TYPE_OVERRIDE" ] && n1_title_hints_investigation "$TITLE" && echo "Hint: title looks like investigation; re-run with --type investigation; continuing as ${RESOLVED_TYPE}."; }
     case "$ISSUE_TYPE" in epic) IS_STORY=true ;; story) ;; *) [ "${SUBTASK_COUNT:-0}" -gt 0 ] && ! grep -q '### Parent Context' "$N1_HOME/memory/$ID/ticket.md" 2>/dev/null && IS_STORY=true ;; esac
-    printf 'TITLE=%s\nCLOUD_ID=%s\nLINKED_ERROR_URL=%s\n' "$TITLE" "$CLOUD_ID" "$LINKED_ERROR_URL"
+    printf 'TITLE=%s\nLINKED_ERROR_URL=%s\n' "$TITLE" "$LINKED_ERROR_URL"
     printf 'RESOLVED_TYPE=%s\nTYPE_MATCHED_BY=%s\nINVESTIGATION_DETECTED=%s\n' "$RESOLVED_TYPE" "$TYPE_MATCHED_BY" "$INVESTIGATION_DETECTED"
     printf 'ISSUE_TYPE=%s\nIS_STORY=%s\nORIGINAL_STATUS=%s\nVARIANT=%s\n' "$ISSUE_TYPE" "$IS_STORY" "$ORIGINAL_STATUS" "$VARIANT"
     printf 'QUEUE_RUN_ID=%s\nHEADLESS=%s\n' "${N1_QUEUE_RUN_ID:-}" "${N1_HEADLESS:-}"
@@ -62,7 +61,7 @@ n1_ticket_persist() {
     # Usage: n1_ticket_persist '<type override or empty>' — after the final <ID>: ticket.md dependency check, return signals,
     # overview.md frontmatter (tier, type, type_matched_by, variant, story, original_status, story_convert), ticket context.
     # Prints TIER= (return's tier:, default standard), SESSION_NAME=, ASSIGN_TO_CREATOR= and the fixed jc-mcp GET_USER_OP/ASSIGN_OP/READ_OP (empty without tracker.mcp).
-    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY CLOUD_ID LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
+    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
     local SIGNAL_LINE PAIRS MAX SESSION_NAME SC TIER TYPE ASSIGN_TO_CREATOR GET_USER_OP ASSIGN_OP READ_OP
     _n1_ticket_parse "${1:-}"
     n1_verify_dependencies "$N1_HOME/memory/$ID" ticket.md
