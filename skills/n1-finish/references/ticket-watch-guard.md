@@ -12,7 +12,8 @@ The check has no run-owner gate and runs after the owning run ended; it still ad
    n1_append_escalation "$N1_HOME/memory/<ID>/overview.md" "- [ticket-watch] finish: external Jira change after PR creation, finish paused before merge or close; digest: $N1_HOME/memory/<ID>/ticket-watch-paused.json (blocked-move: skipped:finish-guard)"
    ```
    rc 1 (no `overview.md`): report it in one line and continue; the paused file is still the record.
-2. **Interactive** (entry did not print `headless:yes`): summarize the digest (author, comment ids, changed fields; at most 200 chars per item) and ask the user, format per `<N1_ROOT>/references/question-format.md`, options:
+   **Pending.** When the digest has `pending: true`, the remainder (items past the 10-item caps, or pages past the 5-page limit) is not delivered later. In the same turn run `source ~/.n1/preamble.sh; source "$N1_ROOT/lib/ticket-watch.sh"; n1_tw_check_http_ro "<ID>"` again until the digest no longer reports `pending: true`, and merge each extra digest into `M/ticket-watch-paused.json` (add its comments and changes) before step 2 or 3. An error, `TW_FALLBACK` or a timeout ends the loop; keep what was collected and note `more changes pending` in the question or comment.
+2. **Interactive** (entry did not print `headless:yes`): summarize the merged digest (author, comment ids, changed fields; at most 200 chars per item; state `pending` or `dropped: N` when the digest still reports it) and ask the user, format per `<N1_ROOT>/references/question-format.md`, options:
    - Continue finish: works when the change does not affect what this PR merges or the ticket close.
    - Stop: works when the change asks for more work on this PR, or cancels or supersedes it.
 

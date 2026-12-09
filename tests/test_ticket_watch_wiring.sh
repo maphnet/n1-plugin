@@ -58,4 +58,7 @@ nocheck "guard has no Recommended label" '\(Recommended\)' "$G"
 nocheck "guard never writes step: escalated" 'n1_write_frontmatter' "$G"
 check "finish SKILL.md names the guard reference" 'references/ticket-watch-guard\.md' skills/n1-finish/SKILL.md
 check "architecture documents the finish guard" 'n1_tw_check_http_ro' references/architecture.md
+check "guard re-runs the ro check while the digest is pending" 'pending: true.*n1_tw_check_http_ro "<ID>"` again until' "$G"
+check "guard states pending or dropped in the question" 'state `pending` or `dropped: N`' "$G"
+nocheck "finish Step 1 no longer forbids a re-run outright" 'Do not re-run the call \(the cursor' "$F1"
 exit "$FAIL"

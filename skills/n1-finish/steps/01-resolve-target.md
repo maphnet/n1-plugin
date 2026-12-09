@@ -20,7 +20,7 @@ source ~/.n1/preamble.sh; source "$N1_ROOT/lib/ticket-watch.sh"; n1_tw_check_htt
 
 - No output: no unseen external change, no `.ticket-watch` cursor, or `watch.enabled` is false; continue.
 - `TW_FALLBACK <reason>`, an error or a timeout: fail-open; report `ticket-watch guard skipped: <reason>` in one line and continue (a tracker outage never blocks finish).
-- `ticket-watch: digest ...`: read `<N1_ROOT>/skills/n1-finish/references/ticket-watch-guard.md` and follow it before Prerequisites; it ends in continue or **STOP**. Do not re-run the call (the cursor already advanced).
+- `ticket-watch: digest ...`: read `<N1_ROOT>/skills/n1-finish/references/ticket-watch-guard.md` and follow it before Prerequisites; it ends in continue or **STOP**. The guard re-runs the call itself when the digest reports `pending: true`; do not re-run it here.
 
 ## Prerequisites
 
