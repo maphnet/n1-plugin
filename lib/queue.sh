@@ -2394,14 +2394,27 @@ _n1_queue_mail_hint() {
     return 0
 }
 
+_n1_queue_mail_locked() {
+    # Usage: _n1_queue_mail_locked <queue_dir> <cmd...> — run cmd under the queue's .mail-pending lock (flock when present).
+    # ponytail: without flock the appends, the drop and the retry rotation stay unlocked (a row can be lost in the race).
+    local d="$1"; shift
+    if command -v flock >/dev/null 2>&1; then ( flock 9; "$@" ) 9>"$d/.mail-pending.lock"; else "$@"; fi
+}
+
 _n1_queue_mail_drop_capped() {
     # Usage: _n1_queue_mail_drop_capped <queue_dir> [cap] — N1-759: after a mail carried the hint, drop the rows it named.
     # ponytail: a row capped between the hint and this drop is dropped unhinted; events.jsonl and --watch still have it.
     local f="$1/.mail-pending" tmp   # $BASHPID, not $$: concurrent background sends share the parent's $$
     [ -f "$f" ] || return 0
     tmp="$f.$BASHPID"
-    awk -F'\t' -v cap="${2:-$_N1_QUEUE_MAIL_RETRY_CAP}" '$1 < cap' "$f" > "$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
+    _n1_queue_mail_locked "$1" _n1_queue_mail_drop_rewrite "$f" "$tmp" "${2:-$_N1_QUEUE_MAIL_RETRY_CAP}"
 }
+
+_n1_queue_mail_drop_rewrite() {
+    awk -F'\t' -v cap="$3" '$1 < cap' "$1" > "$2" && mv "$2" "$1" || rm -f "$2"
+}
+
+_n1_queue_mail_append() { printf '%s\t%s\n' "$2" "$3" >> "$1"; }
 
 _n1_queue_mail_send() {
     # Usage: _n1_queue_mail_send <queue_dir> <event> <ticket> <n1_orca args...> — one Orca send. A failure (non-zero
@@ -2428,7 +2441,7 @@ _n1_queue_mail_send() {
     fi
     # N1-759: a waking event is retried by n1_queue_mail_retry on a later runner tick (one append, race-safe enough).
     if [ -n "${_N1_MAIL_RETRY:-}" ] && [ -n "${_N1_MAIL_JSON:-}" ]; then
-        printf '%s\t%s\n' "${_N1_MAIL_ATT:-1}" "$_N1_MAIL_JSON" >> "$dir/.mail-pending" 2>/dev/null \
+        _n1_queue_mail_locked "$dir" _n1_queue_mail_append "$dir/.mail-pending" "${_N1_MAIL_ATT:-1}" "$_N1_MAIL_JSON" 2>/dev/null \
             || echo "n1-queue: mail retry row not saved ($ev $t)" >&2
     fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" "$t" "$rc" "$reason" >> "$dir/.mail-failed" 2>/dev/null
@@ -2483,6 +2496,18 @@ _n1_queue_mail() {
     return 0
 }
 
+_n1_queue_mail_rotate() {
+    # Usage: _n1_queue_mail_rotate <pending> <work> — rc 1 when there is nothing to retry or the rotation failed.
+    local f="$1" w="$2"
+    # A work file left by a tick the runner TERM trap interrupted: put its rows back before this tick.
+    if [ -f "$w" ]; then cat "$w" >> "$f" 2>/dev/null && rm -f "$w"; fi
+    [ -s "$f" ] || return 1
+    mv "$f" "$w" 2>/dev/null || return 1
+    # A failed write-back keeps the work file (rows are merged back at the next tick) instead of losing the capped rows.
+    awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap' "$w" >> "$f" 2>/dev/null \
+        || { echo "n1-queue: mail retry kept $w (capped rows not written back)" >&2; return 1; }
+}
+
 n1_queue_mail_retry() {
     # Usage: n1_queue_mail_retry <queue_dir> — N1-759: one runner tick of mail retries. Re-sends each .mail-pending
     # row below _N1_QUEUE_MAIL_RETRY_CAP through _n1_queue_mail (synchronously, attempt + 1); a send that fails again
@@ -2490,17 +2515,15 @@ n1_queue_mail_retry() {
     # ponytail: a tick killed mid-loop leaves .mail-pending.work, merged back at the next tick (its in-flight row can
     # be mailed twice); a background send failing between the mv and the write-back lands in the fresh pending file; a
     # timed-out send that was delivered can be mailed twice. Both bounded by the cap.
-    local dir="$1" f="$1/.mail-pending" w n json
+    # Rows of another run (run_id differs from queue.md's; rows without run_id are kept) are not resent or re-added.
+    local dir="$1" f="$1/.mail-pending" w n json rid jr
     w="$f.work"
-    # A work file left by a tick the runner TERM trap interrupted: put its rows back before this tick.
-    if [ -f "$w" ]; then cat "$w" >> "$f" 2>/dev/null && rm -f "$w"; fi
-    [ -s "$f" ] || return 0
-    mv "$f" "$w" 2>/dev/null || return 0
-    # A failed write-back keeps the work file (rows are merged back at the next tick) instead of losing the capped rows.
-    awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap' "$w" >> "$f" 2>/dev/null \
-        || { echo "n1-queue: mail retry kept $w (capped rows not written back)" >&2; return 0; }
+    _n1_queue_mail_locked "$dir" _n1_queue_mail_rotate "$f" "$w" || return 0
+    rid=$(n1_read_frontmatter "$dir/queue.md" run_id 2>/dev/null)
     while IFS=$'\t' read -r n json; do
         [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -lt "$_N1_QUEUE_MAIL_RETRY_CAP" ] || continue
+        jr=$(jq -r '.run_id // empty' <<<"$json" 2>/dev/null)
+        [ -z "$rid" ] || [ -z "$jr" ] || [ "$jr" = "$rid" ] || continue
         _N1_MAIL_ATT=$((n + 1)) N1_QUEUE_MAIL_SYNC=1 _n1_queue_mail "$dir/events.jsonl" "$json" || true
     done < "$w"
     rm -f "$w" || echo "n1-queue: mail retry work file not removed ($w); delivered rows may be re-sent" >&2

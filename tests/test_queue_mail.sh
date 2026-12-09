@@ -221,6 +221,18 @@ test_retry_cap() {
     reset_stub
 }
 
+test_retry_skips_other_run() {
+    local q; q=$(newq oldrun term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" stalled ticket=T-3 reason="no beacon" 2>/dev/null
+    unset ORCA_STUB_RC; n1_write_frontmatter "$q/queue.md" run_id R2
+    local before; before=$(calls)
+    retry "$q"
+    assert_eq "run_id: other-run row not resent" "$before" "$(calls)"
+    assert_eq "run_id: other-run row not re-added" no "$(nonempty "$q/.mail-pending")"
+    reset_stub
+}
+
 test_undelivered_hint() {
     local q body; q=$(newq hint1 term_main)
     reset_stub; export ORCA_STUB_RC=1
@@ -443,6 +455,7 @@ test_owed_retry_delivers
 test_non_waking_no_retry
 test_escalated_not_pending
 test_retry_cap
+test_retry_skips_other_run
 test_undelivered_hint
 test_final_mail_hints_young_rows
 test_pending_append_failure_reported
