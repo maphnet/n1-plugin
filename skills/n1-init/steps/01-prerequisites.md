@@ -116,13 +116,14 @@ After all missing sections are processed, merge results into the existing `confi
 
 ### Operation Gap Check
 
-Runs when the config has all expected top-level keys but may be missing operations added in newer versions. Only applies when `tracker.type` is `"jira"` or `"youtrack"` (skip for `"none"` or absent tracker).
+Runs when the config has all expected top-level keys but may be missing operations added in newer versions. Only applies when `tracker.type` is `"jira"` or `"youtrack"` (skip for `"none"` or absent tracker). Skip the whole check when `TRACKER_MCP` ends in `jc-mcp`: `lib/config.sh` supplies every jc-mcp operation name (N1-749), so a jc-mcp config needs no `operations` map and nothing is backfilled. `addToSprint` stays a manual setting there.
 
 Detect the following gaps using `jq`:
 
 ```bash
 CFG="$N1_HOME/config.json"
 TRACKER_TYPE=$(jq -r '.tracker.type // empty' "$CFG")
+TRACKER_MCP=$(jq -r '.tracker.mcp // empty' "$CFG")
 HAS_GET_ISSUE_LINKS=$(jq -r '.tracker.operations.getIssueLinks // empty' "$CFG")
 HAS_VERSION_MCP=$(jq -r '.tracker.versionMcp // empty' "$CFG")
 ASSIGN_TO_CREATOR=$(jq -r '.tracker.assignToCreator | if . == null then "true" else tostring end' "$CFG")

@@ -81,7 +81,7 @@ Set both `tracker.projectKey` and `tracker.prefix` from the validated key.
 
 **Continue with the shared steps:** run **Branch prefix** and **Auto-detect workflow statuses** in **If Jira via Atlassian MCP** below, using status source 3 (jc-mcp), then the confirmation table and **Done Fallback Picker**. Then return here, set the config below and end Jira tracker setup. Skip **Select project**, **Detect Atlassian Cloud ID**, **Detect jc-mcp server (for version operations)**, the Atlassian config block and **Verify comment ops availability** (comments come from `jcm_getIssue`). `tracker.cloudId` is omitted, so **Knowledge Base Configuration** skips the Confluence prompts through its existing `cloudId` prerequisite; runtime KB operations still work through the `jcm_*Article` operations.
 
-If the tool list exposes `mcp__<JCM_SERVER>__jcm_addToActiveSprint`, add `"addToSprint": "jcm_addToActiveSprint"` to the `operations` block below; otherwise leave it unset (the Operation Gap Check backfills it later).
+No `operations` block: `lib/config.sh` resolves every jc-mcp operation (N1-749), and a value set in `tracker.operations` overrides it. Sprint add is not defaulted; to add new tickets to the active sprint, set `tracker.operations.addToSprint` to `jcm_addToActiveSprint` in config.json by hand.
 
 Set config (jc-mcp):
 ```json
@@ -93,29 +93,6 @@ Set config (jc-mcp):
     "prefix": "<validated project key>",
     "projectKey": "<validated project key>",
     "assignToCreator": true,
-    "operations": {
-      "readTicket": "jcm_getIssue",
-      "getComments": "jcm_getIssue",
-      "getTransitions": "jcm_getTransitions",
-      "moveStatus": "jcm_transitionIssue",
-      "addComment": "jcm_addComment",
-      "search": "jcm_searchIssues",
-      "createIssue": "jcm_createIssue",
-      "getCurrentUser": "jcm_getCurrentUser",
-      "lookupUser": "jcm_lookupUser",
-      "assign": "jcm_editIssue",
-      "editTicket": "jcm_editIssue",
-      "linkIssues": "jcm_addIssueLink",
-      "getIssueLinks": "jcm_getIssueLinks",
-      "createArticle": "jcm_createArticle",
-      "getArticle": "jcm_getArticle",
-      "updateArticle": "jcm_updateArticle",
-      "createVersion": "jcm_createVersion",
-      "releaseVersion": "jcm_releaseVersion",
-      "listVersions": "jcm_listVersions",
-      "getChangelog": "jcm_getIssueChangelog",
-      "batchRead": "jcm_getIssues"
-    },
     "statuses": {
       "todo": "<detected or manual>",
       "inProgress": "<detected or manual>",
@@ -128,9 +105,9 @@ Set config (jc-mcp):
 }
 ```
 
-`getChangelog` turns on the ticket watch (`skills/n1-start/procedures/ticket-watch.md`); `watch.enabled` (default true) turns it off.
+`getChangelog` (defaulted by `lib/config.sh` for jc-mcp, N1-749) turns on the ticket watch (`skills/n1-start/procedures/ticket-watch.md`); `watch.enabled` (default true) turns it off.
 
-`batchRead` (optional) lets n1-queue goal mode read all pool descriptions in one call (`skills/n1-queue/steps/goal.md` § Batch read); without it goal mode ranks from titles only.
+`batchRead` (`jcm_getIssues`) is defaulted by `lib/config.sh` for jc-mcp (N1-749), so n1-queue goal mode reads pool descriptions in one call (`skills/n1-queue/steps/goal.md` § Batch read) unless a config value overrides it.
 
 ### If Jira via Atlassian MCP:
 

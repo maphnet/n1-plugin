@@ -68,14 +68,38 @@ n1_config_file() {
     fi
 }
 
+# N1-749: jc-mcp tool names for tracker.operations.<op>, used when tracker.mcp ends in jc-mcp and the
+# config key is missing or empty; config values win. Keep in sync with references/architecture.md § Tracker Routing.
+N1_JCM_OPS='{"readTicket":"jcm_getIssue","getComments":"jcm_getIssue","batchRead":"jcm_getIssues","getTransitions":"jcm_getTransitions","moveStatus":"jcm_transitionIssue","addComment":"jcm_addComment","search":"jcm_searchIssues","createIssue":"jcm_createIssue","getCurrentUser":"jcm_getCurrentUser","lookupUser":"jcm_lookupUser","assign":"jcm_editIssue","editTicket":"jcm_editIssue","linkIssues":"jcm_addIssueLink","getIssueLinks":"jcm_getIssueLinks","getChangelog":"jcm_getIssueChangelog","createArticle":"jcm_createArticle","getArticle":"jcm_getArticle","updateArticle":"jcm_updateArticle","createVersion":"jcm_createVersion","releaseVersion":"jcm_releaseVersion","listVersions":"jcm_listVersions"}'
+
+# _n1_jcm_default <path> <file> — jc-mcp default for .tracker.operations.<op> (table) or .tracker.versionMcp
+# (tracker.mcp); prints nothing for other trackers. Reads tracker.mcp raw from <file> (no n1_config_val recursion).
+_n1_jcm_default() {
+    local mcp
+    mcp=$(jq -r '.tracker.mcp // empty' "$2" 2>/dev/null) || return 0
+    case "$mcp" in *jc-mcp) ;; *) return 0 ;; esac
+    case "$1" in
+        .tracker.versionMcp) printf '%s\n' "$mcp" ;;
+        .tracker.operations.*) printf '%s' "$N1_JCM_OPS" | jq -r --arg o "${1#.tracker.operations.}" '.[$o] // empty' ;;
+    esac
+}
+
 n1_config_val() {
     local path="$1" file="${2:-$(n1_config_file)}"
     [ -f "$file" ] || return 0
     case "$path" in [A-Za-z_]*) path=".$path";; esac  # dotless path is a jq function call, not a key (N1-567)
     if command -v jq >/dev/null 2>&1; then
-        jq -r "if (${path}) == null then empty else (${path}) end" "$file" 2>/dev/null || true
-        return
+        case "$path" in
+            .tracker.operations.*|.tracker.versionMcp) ;;
+            *) jq -r "if (${path}) == null then empty else (${path}) end" "$file" 2>/dev/null || true; return ;;
+        esac
+        local val
+        val=$(jq -r "if (${path}) == null then empty else (${path}) end" "$file" 2>/dev/null || true)
+        [ -n "$val" ] || val=$(_n1_jcm_default "$path" "$file")
+        [ -z "$val" ] || printf '%s\n' "$val"
+        return 0
     fi
+    # jq-less fallback below has no jc-mcp defaults (N1-749): jc-mcp setups have jq.
     local stripped="${path#.}"
     local section="${stripped%%.*}"
     local key="${stripped#*.}"
@@ -123,9 +147,16 @@ n1_config_ops() {
     local path="$1" file="${2:-$(n1_config_file)}"
     [ -f "$file" ] || return 0
     if command -v jq >/dev/null 2>&1; then
-        jq -r "${path} // {} | to_entries | map(\"\(.key)=\(.value)\") | join(\", \")" "$file" 2>/dev/null || true
+        local mcp=""
+        [ "$path" != ".tracker.operations" ] || mcp=$(jq -r '.tracker.mcp // empty' "$file" 2>/dev/null || true)
+        case "$mcp" in
+            *jc-mcp) # N1-749: table merged under the config map; non-empty config values win
+                jq -r --argjson d "$N1_JCM_OPS" '$d + ((.tracker.operations // {}) | with_entries(select(.value != "" and .value != null))) | to_entries | map("\(.key)=\(.value)") | join(", ")' "$file" 2>/dev/null || true ;;
+            *) jq -r "${path} // {} | to_entries | map(\"\(.key)=\(.value)\") | join(\", \")" "$file" 2>/dev/null || true ;;
+        esac
         return
     fi
+    # jq-less fallback below has no jc-mcp defaults (N1-749): jc-mcp setups have jq.
     local stripped="${path#.}"
     local section="${stripped%%.*}"
     local opkey="${stripped#*.}"
