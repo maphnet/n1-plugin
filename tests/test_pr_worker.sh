@@ -175,6 +175,20 @@ eq "fc2: pr-worker xargs rm of unrelated files allowed" 0 "$(polx n1:pr-worker B
 eq "fc2: pr-worker gh pr view piped to python allowed" 0 "$(polx n1:pr-worker Bash 'gh pr view 7 --json title | python3 -c "import json,sys; print(json.load(sys.stdin))"')"
 eq "fc2: pr-worker grep for bash in a pipe allowed" 0 "$(polx n1:pr-worker Bash 'gh pr view 7 | grep -i bash')"
 # SEC-6: every added regex is linear; a ~200KB adversarial command is decided fast (fail-open on hook timeout otherwise)
+# Heuristic regression guard (the hook has no configured timeout): load only inflates wall time, so take the
+# best of up to 5 runs (stop early once under BUDGET_MS or on a bad rc); a real slowdown raises every run.
+# Budgets: fc2 (4s) catches a 5x slowdown only for the slowest patterns (idle ~0.7-1.2s); cr14 (1.2s) is tuned for 5x of its ~0.33s idle.
+# Sets RC (last run) and MS (min elapsed ms).
+_hook_ms() {
+    local budget=$1 i s e ms
+    MS=
+    for i in 1 2 3 4 5; do
+        s=${EPOCHREALTIME/./}; timeout 20 env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" N1_HOME="$T/nh" python3 hooks/enforce-agent-policy.py "" "$REPO" < "$TJ" >/dev/null 2>"$T/adv.err"; RC=$?; e=${EPOCHREALTIME/./}
+        ms=$(( (e - s) / 1000 )); [ -z "$MS" ] || [ $ms -lt $MS ] && MS=$ms
+        [ $MS -lt $budget ] && break
+        { [ $RC -eq 0 ] || [ $RC -eq 2 ]; } || break
+    done
+}
 TJ="$T/adv.json"
 for pat in 'eval ' '|' '>' '-sh ' 'sh ' 'sudo git ' 'env git ' 'env find ' 'env perl ' 'env python3 ' 'timeout xargs ' 'git alias. '; do
     for w in n1:pr-worker n1:tech-writer; do
@@ -184,9 +198,9 @@ pat, out, w = sys.argv[1:4]
 cmd = pat * (200000 // len(pat)) + "; echo ok"
 json.dump({"agent_type": w, "tool_name": "Bash", "session_id": "s-pr", "cwd": "/tmp", "tool_input": {"command": cmd}}, open(out, "w"))
 PY
-        S=$(date +%s); timeout 20 env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" N1_HOME="$T/nh" python3 hooks/enforce-agent-policy.py "" "$REPO" < "$TJ" >/dev/null 2>"$T/adv.err"; RC=$?; E=$(date +%s)
+        _hook_ms 4000
         # the hook must decide (exit 0 allow or 2 deny, no traceback) in time: a crash or timeout would fail open
-        if [ $((E - S)) -lt 5 ] && { [ $RC -eq 0 ] || [ $RC -eq 2 ]; } && ! grep -q Traceback "$T/adv.err"; then ok "fc2: 200KB '$pat' ($w) decided rc=$RC in under 5s"; else no "fc2: 200KB '$pat' ($w) rc=$RC took $((E - S))s"; fi
+        if [ $MS -lt 4000 ] && { [ $RC -eq 0 ] || [ $RC -eq 2 ]; } && ! grep -q Traceback "$T/adv.err"; then ok "fc2: 200KB '$pat' ($w) decided rc=$RC in under 4s"; else no "fc2: 200KB '$pat' ($w) rc=$RC took ${MS}ms"; fi
     done
 done
 # CR-14: one long `[[[[` glob operand (quadratic in fnmatch) must be decided, and denied, fast
@@ -197,8 +211,8 @@ import json, sys
 pre, out, w = sys.argv[1:4]
 json.dump({"agent_type": w, "tool_name": "Bash", "session_id": "s-pr", "cwd": "/tmp", "tool_input": {"command": pre + "[" * 100000 + "; echo done"}}, open(out, "w"))
 PY
-        S=$(date +%s); timeout 20 env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" N1_HOME="$T/nh" python3 hooks/enforce-agent-policy.py "" "$REPO" < "$TJ" >/dev/null 2>"$T/adv.err"; RC=$?; E=$(date +%s)
-        if [ $((E - S)) -lt 5 ] && [ $RC -eq 2 ] && ! grep -q Traceback "$T/adv.err"; then ok "cr14: 100KB '[' after '$pre' ($w) denied in under 5s"; else no "cr14: 100KB '[' after '$pre' ($w) rc=$RC took $((E - S))s"; fi
+        _hook_ms 1200
+        if [ $MS -lt 1200 ] && [ $RC -eq 2 ] && ! grep -q Traceback "$T/adv.err"; then ok "cr14: 100KB '[' after '$pre' ($w) denied in under 1.2s"; else no "cr14: 100KB '[' after '$pre' ($w) rc=$RC took ${MS}ms"; fi
     done
 done
 # the wrapper-prefixed payload still reaches the merge: decision is a deny, not just fast
