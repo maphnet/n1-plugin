@@ -121,8 +121,30 @@ test_orca_stop_finished_releases_pr_slot() {
     assert_eq "orca-stop-slot: T-A is pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
     assert_eq "orca-stop-slot: worker released" "1" "$(grep -c 'worker-release --dispatch d-T-A' "$tmp/fake/orca-calls" || true)"
     assert_eq "orca-stop-slot: T-B launched" "1" "$(grep -c -- "--task task-T-B" "$tmp/fake/orca-calls" || true)"
-    assert_eq "orca-stop-slot: one worker_owed event for T-A (N1-478 AC3)" "T-A" \
-        "$(jq -r 'select(.event == "worker_owed") | .ticket' "$tmp/events.jsonl")"
+    assert_eq "orca-stop-slot: one worker_owed event for T-A with its reason (N1-478 AC3, N1-760)" \
+        "T-A|worker stopped after its PR without CI/finish" \
+        "$(jq -r 'select(.event == "worker_owed") | "\(.ticket)|\(.reason)"' "$tmp/events.jsonl")"
+    assert_eq "orca-stop-slot: owed reason marker written" "worker stopped after its PR without CI/finish" "$(cat "$tmp/.owed-reason-T-A" 2>/dev/null)"
+    rm -rf "$tmp"
+}
+
+# N1-760 AC2. Bug caught: a worker that ended its turn after its PR (review FAIL at the cap, no pin; list-adec24ba N1-722)
+# was released by defer, but the runner kept waiting on it forever ("still running after their PR; not released").
+test_orca_owed_released_to_human() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 1'
+    wl_set "$tmp" "$(wl_row T-A running)"   # live: never settled by the expiry or the merged sweep, as in the incident
+    touch "$tmp/fake/nodone.T-A"
+    mkdir -p "$tmp/n1home/memory/T-A"; printf '### Verdict: FAIL\n' > "$tmp/n1home/memory/T-A/review.md"
+    orca_msg escalation task-T-A m-stop1 finished "Worker stopped without reporting" "Worker ended its turn" > "$tmp/fake/q.stop"
+    printf 'cp "%s" "%s"\n' "$tmp/fake/q.stop" "$tmp/fake/question" > "$tmp/fake/at.3"
+    assert_eq "owed-human: runner exits after the bounded wait (was 143)" "0" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=16)"
+    assert_eq "owed-human: event names the no-pin reason" "T-A|review FAIL, no reviewed-head pin" \
+        "$(jq -r 'select(.event == "worker_owed") | "\(.ticket)|\(.reason)"' "$tmp/events.jsonl")"
+    assert_eq "owed-human: notice says left for a human" "1" "$(grep -c 'owed row(s) left for a human' "$tmp/output.txt" || true)"
+    assert_eq "owed-human: no 'still running' notice" "0" "$(grep -c 'still running after their PR' "$tmp/output.txt" || true)"
+    assert_eq "owed-human: row stays pr" "pr" "$(plan_cell "$tmp/queue.md" 1 8)"
     rm -rf "$tmp"
 }
 
@@ -432,6 +454,7 @@ test_runner_loops_fd3
 test_orca_stop_finished_releases_pr_slot
 test_orca_stop_finished_same_tick_releases
 test_orca_stop_finished_keeps_in_progress
+test_orca_owed_released_to_human
 test_orca_stop_notice_then_resume_no_chain
 test_orca_stop_notice_deferral_survives_restart
 test_orca_slot_held_told
