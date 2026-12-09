@@ -19,7 +19,7 @@ Print the command lines in one code block, as printed, so each line can be paste
 - `/n1:n1-refine` (no keys): printed once when any ticket got the REFINE verdict, premise-flagged ones included. The bare call lists the open `need-refine` tickets that Apply labeled and asks which to refine (`<N1_ROOT>/skills/n1-refine/steps/00-pick.md`).
 - `/n1:n1-refine <KEY>`: a REFINE ticket whose need-refine label write failed or was skipped (`labeled.tsv` result not `ok`); the bare call cannot list it.
 - `/n1:n1-refine <KEY> --investigate`: a REFINE ticket whose reason questions its premise (the reason starts with `premise:`).
-- `Run attended:` then `/n1:n1-start <KEY>` for each Now ticket with `fit=no`, its reason on the next line. A ticket that only needs a live probe is listed here only when Verify set `fit=no`.
+- `Run attended:` then `/n1:n1-start <KEY>` for each Now ticket with `fit=no`, its fit reason (`fitwhy=`, else `not fit for unattended run`) on the next line. A ticket that only needs a live probe is listed here only when Verify set `fit=no`.
 - `Not applied (fix and re-run n1-groom): <keys>`: Now or Next tickets whose Apply row failed or was skipped; they are in no queue command.
 
 `plan=failed`: print "Warning: could not write PLAN.md." Otherwise print `Session summary: <path>` with the `plan=` path. End of session.
