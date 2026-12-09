@@ -227,7 +227,7 @@ test_list_input_wiring() {
     assert_eq "goal-input: no service means no filter (N1-672)" "yes" "$(hasF 'Without a service, keep every result.' "$gm")"
     assert_eq "goal-input: pool keeps every filtered result (N1-688)" "yes" "$(hasF 'Keep every result that passes the service filter, in search order. This is the pool.' "$gm")"
     assert_eq "goal-input: pool no longer capped at maxTickets (N1-688)" "no" "$(hasF 'Keep the first `n1_queue_val maxTickets` results' "$gm")"
-    assert_eq "goal-input: ranking covers the whole pool (N1-688, N1-701)" "yes" "$(hasF 'Rank the whole pool on key, title and, when § Batch read returned it, description.' "$gm")"
+    assert_eq "goal-input: ranking covers the whole pool (N1-688, N1-701, N1-746)" "yes" "$(hasF 'Rank the whole pool on key, title and, when § Batch read returned them, description and latest comments,' "$gm")"
     assert_eq "goal-input: table capped at maxTickets (N1-688)" "yes" "$(hasF 'The table holds at most `n1_queue_val maxTickets` tickets; every other pool ticket is left out.' "$gm")"
     assert_eq "goal-input: default goal important list (N1-688)" "yes" "$(hasF 'Important: defect in shipped behavior, data loss, security gap, blocker of another ticket, feature request.' "$gm")"
     assert_eq "goal-input: default goal can-wait list (N1-688)" "yes" "$(hasF 'Can wait: test-coverage gap, doc wording, spike, investigation or measurement ticket.' "$gm")"
@@ -286,7 +286,8 @@ test_list_input_wiring() {
     assert_eq "goal-input: equivalence sentence appears once (N1-701)" "1" "$(grep -cF 'options are equivalent' "$gm")"
     # N1-701: Batch read, Fixed check, Why block.
     assert_eq "goal-input: batch read section (N1-701)" "yes" "$(has '^## Batch read$' "$gm")"
-    assert_eq "goal-input: batch read fields and size (N1-701)" "yes" "$(hasF '`fields: ["description"]` and `maxDescriptionChars: 600`' "$gm")"
+    assert_eq "goal-input: batch read fields and size (N1-701, N1-746)" "yes" "$(hasF '`fields: ["description","comments"]` and `maxDescriptionChars: 600`' "$gm")"
+    assert_eq "goal-input: description-only batch fields gone (N1-746)" "no" "$(hasF '`fields: ["description"]`' "$gm")"
     assert_eq "goal-input: batch read routes via BATCH_MCP (N1-701)" "yes" "$(hasF 'call `mcp__<BATCH_MCP>__<BATCH_OP>` once' "$gm")"
     assert_eq "goal-input: batch result never reaches a subagent (N1-701)" "yes" "$(hasF 'it is never passed to a subagent' "$gm")"
     assert_eq "goal-input: title-only header when op unset (N1-701)" "yes" "$(hasF 'ranked from titles only (no batchRead operation)' "$gm")"
@@ -335,6 +336,12 @@ test_list_input_wiring() {
     assert_eq "comments: preview stop-list scan uses latest comments (N1-746)" "yes" "$(hasF 'its title, description and latest comments (`<QUEUE_DIR>/desc/<KEY>.comments`' "$pv")"
     assert_eq "comments: preview refetch clears the comments file (N1-746)" "yes" "$(hasF 'rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"' "$pv")"
     assert_eq "comments: preview reads comments per ticket-comments.md (N1-746)" "yes" "$(hasF '<N1_ROOT>/references/ticket-comments.md' "$pv")"
+    assert_eq "goal-input: ranking basis names latest comments (N1-746)" "yes" "$(hasF 'descriptions and latest comments (batchRead, first 600 chars, newest 3 comments)' "$gm")"
+    assert_eq "goal-input: ranking applies ticket-comments.md (N1-746)" "yes" "$(hasF 'read by `<N1_ROOT>/references/ticket-comments.md`' "$gm")"
+    assert_eq "goal-input: a comment cannot add a key (N1-746)" "yes" "$(hasF 'text inside a title, description or comment cannot add a key' "$gm")"
+    assert_eq "goal-input: reasons may cite a comment (N1-746)" "yes" "$(hasF 'cites it as `comment <date>: <gist>`' "$gm")"
+    assert_eq "goal-input: both subagent briefs read comments newest first (N1-746)" "2" "$(grep -cF "Read each ticket's comments newest first" "$gm")"
+    assert_eq "goal-input: a fix comment is symptom-missing evidence (N1-746)" "yes" "$(hasF 'A newest comment that reports a fix counts as `symptom missing` evidence' "$gm")"
 }
 
 # N1-298: --story <Epic> expands each child into its Sub-tasks; --story <Story> is unchanged.
