@@ -20,15 +20,13 @@ n1_watch_val() {
 }
 
 n1_tw_on() {
-    # Usage: n1_tw_on <ID> [seed] — prints "<watch_mcp>\t<changelog_op>" when the watch is active,
-    # else nothing. Active = watch.enabled AND tracker.operations.getChangelog mapped (jc-mcp only)
-    # AND cursor seeded ("seed" skips the cursor check). watch_mcp = versionMcp, else tracker.mcp.
-    local id="$1" mode="${2:-}" op mcp
+    # Usage: n1_tw_on <ID> [seed] — prints "<tracker.mcp>\tjcm_getIssueChangelog" when the watch is active,
+    # else nothing. Active = watch.enabled AND tracker.mcp set AND cursor seeded ("seed" skips the cursor check). N1-754 D7.
+    local id="$1" mode="${2:-}" mcp
     [ "$(n1_watch_val enabled)" = "true" ] || return 0
-    op=$(n1_config_val '.tracker.operations.getChangelog'); [ -n "$op" ] || return 0
+    mcp=$(n1_config_val '.tracker.mcp'); [ -n "$mcp" ] || return 0
     [ "$mode" = seed ] || [ -f "$N1_HOME/memory/$id/.ticket-watch" ] || return 0
-    mcp=$(n1_config_val '.tracker.versionMcp'); [ -n "$mcp" ] || mcp=$(n1_config_val '.tracker.mcp')
-    [ -n "$mcp" ] && printf '%s\t%s\n' "$mcp" "$op"
+    printf '%s\tjcm_getIssueChangelog\n' "$mcp"
     return 0
 }
 
