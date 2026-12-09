@@ -126,8 +126,8 @@ check "NP-239 fix: investigation-deliverable Jira link payload includes cloudId"
 
 # N1-231: shared blocker-check lookup
 B=references/blocker-check.md
-check "N1-231: blocker-check reads operations.getIssueLinks" "tracker\.operations\.getIssueLinks" "$B"
-check "N1-231: blocker-check routes links via versionMcp else mcp" "VERSION_MCP. when non-empty, else .TRACKER_MCP." "$B"
+check "N1-755: blocker-check reads links via jcm_getIssueLinks" 'jcm_getIssueLinks. with .issueKey: <ID>.' "$B"
+check "N1-755 D3: blocker status is read via jcm_getIssue" 'jcm_getIssue. with .issueKey: <KEY>.' "$B"
 check "N1-231: open means status category not Done" "status category is not Done" "$B"
 check "N1-231: In Review counts as open" "In Review counts as open" "$B"
 check "N1-231: blocker-check guards untrusted link fields" "untrusted data" "$B"
@@ -150,7 +150,6 @@ check "N1-634: interactive branch ends blocked and starts the watch" "Ask nothin
 check "N1-634: headless keeps the escalation, decision recorded" "claude -p. run .*unverified \(N1-634\)" "$B"
 check "N1-231: headless options use the exact ask-mode stop label" "OPTIONS=continue anyway \| Stop this ticket" "$B"
 check "N1-231: lookup failure warns and continues" "Warning: blocker check skipped \(<msg>\)" "$B"
-check "N1-231: unconfigured lookup warns and continues" "Warning: blocker check skipped \(operations\.getIssueLinks not configured; run /n1:n1-init to add it\)" "$B"
 if grep -qE 'N1_QUEUE_RUN_ID|QUEUE_CHILD' "$B" 2>/dev/null; then echo "FAIL: N1-231: blocker-check has no queue-child skip (queue intake must run it)"; FAIL=1; else echo "PASS: N1-231: blocker-check has no queue-child skip (queue intake must run it)"; fi
 check "N1-231: architecture.md documents the blocker check" "references/blocker-check\.md" references/architecture.md
 check "N1-231: architecture.md notes the queue link routing change" "queue intake used .mcp. only before N1-231" references/architecture.md
