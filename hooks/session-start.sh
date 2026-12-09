@@ -228,7 +228,7 @@ tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")
 case "$tracker_mcp" in
     "") ;;
     *jc-mcp)
-        # N1-754: fixed jc-mcp tool list from N1_JCM_OPS (lib/config.sh); no tracker.type/operations/versionMcp reads
+        # N1-754: fixed jc-mcp tool list from N1_JCM_OPS (lib/config.sh); no other tracker config keys are read
         tracker_tools=$(printf '%s' "$N1_JCM_OPS" | jq -r '[.[]] | unique | join(", ")' 2>/dev/null || true)
         context="${context}
 
