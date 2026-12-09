@@ -1287,6 +1287,7 @@ run_bg() {
             kill -TERM "$$"; exit 143
         fi
         pr_merge_poll   # N1-676 AC2
+        n1_queue_mail_retry "$N1_QUEUE_DIR"   # N1-759: re-send failed waking mails
         # An unreadable session list skips the tick: never treat a CLI hiccup as dead children.
         if ! AGENTS=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) || ! printf '%s' "$AGENTS" | jq -e . >/dev/null 2>&1; then
             AGENT_FAILS=$((AGENT_FAILS + 1))
@@ -1979,6 +1980,7 @@ run_orca() {
         orca_merged_sweep   # N1-478 AC5: an owed row whose PR merged meanwhile is settled now, not at the owed expiry
         orca_idle_settle    # N1-674 AC3: an owed live worker idle after its PR frees its slot (defer), within one poll
         pr_merge_poll       # N1-676 AC2: a user merge of any open pr row, live worker included
+        n1_queue_mail_retry "$N1_QUEUE_DIR"   # N1-759: re-send failed waking mails
 
         # Unsettled workers (finished or timed-out rows whose worker is not proven exited or durably finished) still hold a slot.
         # N1-422: a task deferred by a "finished" stop notice stays owed (still settled and chained later) but holds no slot.
