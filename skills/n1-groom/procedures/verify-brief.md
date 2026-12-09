@@ -45,7 +45,7 @@ Exactly one per ticket, with confidence `high`, `medium` or `low` and evidence:
 
 Close rule: DONE, OBSOLETE or DUPLICATE only with high confidence and a commit sha or a `<path>:<line>` on `origin/<DEFAULT_BRANCH>` as the first evidence token. Inactivity alone never justifies a close. When unsure, use TODO or REFINE and write the doubt in the reason. A ticket you cannot check is `REFINE` `low` with the reason `not checked: <why>`.
 
-Comments: a REFINE, PARKED, DONE or OBSOLETE verdict decided by a comment starts its reason evidence with `comment <date>: <gist>`; keep the gist short, the reason cap still applies. A conflict between a comment and the description that cannot be ordered is `REFINE` `low` and names the conflict.
+Comments: a REFINE, PARKED, DONE or OBSOLETE verdict decided by a comment starts the Reason column with `comment <date>: <gist>`; keep the gist short, the reason cap still applies. The Evidence column keeps its proof-first rule: a DONE or OBSOLETE verdict still needs the sha or `<path>:<line>`. A conflict between a comment and the description that cannot be ordered is `REFINE` `low` and names the conflict.
 
 Evidence: first token is the proof (`<sha>` or `<path>:<line>`, or `-` when none); add `dup=<KEY>` for DUPLICATE and `rel=<KEY>` for a closely related ticket. No tabs, no `;`.
 
