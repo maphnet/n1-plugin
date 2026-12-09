@@ -11,6 +11,7 @@ source "$REPO_ROOT/lib/frontmatter.sh"
 # silently passing every "" assertion below.
 type n1_memory_reuse_check >/dev/null 2>&1 || { echo "FAIL: n1_memory_reuse_check is not defined"; exit 1; }
 type n1_archive_stale_branch >/dev/null 2>&1 || { echo "FAIL: n1_archive_stale_branch is not defined"; exit 1; }
+type n1_memory_stale_state >/dev/null 2>&1 || { echo "FAIL: n1_memory_stale_state is not defined"; exit 1; }
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 M="$T/memory"; mkdir -p "$M"
@@ -51,10 +52,13 @@ assert_eq "second reuse archives to -old-2" "$M/NP-300-old-2" \
     "$(n1_memory_reuse_check "$M/NP-300" "Add CSV export for user reports")"
 assert_eq "existing -old never overwritten" "keep" "$(cat "$M/NP-300-old/marker")"
 
-# 5. step gate: in-progress memory with an unrelated title is never archived
+# 5. Any step (N1-56): in-progress memory with an unrelated title is archived; a matching title is left alone
 mk NP-301 implementation
-assert_eq "non-done memory not archived" "" "$(n1_memory_reuse_check "$M/NP-301" "Add CSV export for user reports")"
-assert_eq "non-done memory left in place" "yes" "$([ -d "$M/NP-301" ] && echo yes || echo no)"
+assert_eq "non-done unrelated memory archived" "$M/NP-301-old" "$(n1_memory_reuse_check "$M/NP-301" "Add CSV export for user reports")"
+assert_eq "non-done unrelated key freed" "no" "$([ -e "$M/NP-301" ] && echo yes || echo no)"
+mk NP-307 qa
+assert_eq "non-done matching memory not archived" "" "$(n1_memory_reuse_check "$M/NP-307" "Archive ticket memory when ticket ID is reused")"
+assert_eq "non-done matching memory left in place" "yes" "$([ -d "$M/NP-307" ] && echo yes || echo no)"
 
 # 6. Fail open: fresh title with no words of length >= 3
 mk NP-302 done
@@ -141,5 +145,44 @@ assert_eq "original branch untouched" "yes" "$(git -C "$GIT_REPO" branch --list 
 # 17. No branch, no worktree → no-op, returns 0, prints nothing
 OUT=$(cd "$GIT_REPO" && n1_archive_stale_branch np-999-does-not-exist -old)
 assert_eq "no-op prints nothing" "" "$OUT"
+
+# --- N1-56: n1_memory_stale_state (read-only probe for queue intake and n1-start) ---
+# 18. Mismatching title -> memory; memory dir is not moved
+mk NP-400 finish
+assert_eq "stale_state: mismatching title flags memory" "memory" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-400" "" "Add CSV export for user reports")"
+assert_eq "stale_state: probe never moves memory" "yes" "$([ -d "$M/NP-400" ] && echo yes || echo no)"
+
+# 19. Matching title -> nothing (real resume)
+mk NP-401 investigation-deliverable
+assert_eq "stale_state: matching title is a real resume" "" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-401" "" "Archive ticket memory when ticket ID is reused")"
+
+# 20. No memory + leftover local branch -> branch
+git -C "$GIT_REPO" branch NP-402 main
+assert_eq "stale_state: branch without memory flagged" "branch" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-402" NP-402 "Anything")"
+
+# 21. No memory + leftover remote-tracking branch only -> branch
+git -C "$GIT_REPO" update-ref refs/remotes/origin/NP-403 main
+assert_eq "stale_state: origin branch without memory flagged" "branch" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-403" NP-403 "Anything")"
+
+# 22. Matching memory + branch -> nothing (branch belongs to this ticket)
+mk NP-404 implementation
+git -C "$GIT_REPO" branch NP-404 main
+assert_eq "stale_state: matching memory keeps its branch" "" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-404" NP-404 "Archive ticket memory when ticket ID is reused")"
+
+# 23. No memory, no branch, or empty branch arg -> nothing
+assert_eq "stale_state: nothing left over" "" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-405" NP-405 "Anything")"
+assert_eq "stale_state: empty branch arg skips branch probe" "" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-402" "" "Anything")"
+
+# 24. Empty fresh title with memory fails open
+mk NP-406 done
+assert_eq "stale_state: empty title fails open" "" \
+    "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-406" "" "")"
 
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]
