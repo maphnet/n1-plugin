@@ -225,34 +225,25 @@ context="N1 is configured for this project. For task work, PR creation, and code
 ${HOST_BLOCK}"
 
 tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")
-tracker_type=$(n1_config_val '.tracker.type' "$CONFIG_FILE")
-tracker_ops=$(n1_config_ops '.tracker.operations' "$CONFIG_FILE")
-tracker_version_mcp=$(n1_config_val '.tracker.versionMcp' "$CONFIG_FILE")
-case "$tracker_mcp" in *jc-mcp) [ "$tracker_version_mcp" != "$tracker_mcp" ] || tracker_version_mcp="" ;; esac  # one jc-mcp server: no separate version-ops line (N1-749); other trackers unchanged
-
-if [ -n "$tracker_mcp" ]; then
-    tracker_args_line=""
-    case "$tracker_mcp" in
-        *jc-mcp) tracker_args_line="
-- jc-mcp arguments: getIssue and getTransitions take issueKey; addComment takes issueKey and body; editIssue takes issueKey plus fields or update (assignee goes in fields.assignee); never pass cloudId or issueIdOrKey" ;;
-    esac
-    if [ -n "$tracker_version_mcp" ]; then
-        tracker_version_line="
-- Version MCP server: ${tracker_version_mcp} — use prefix mcp__${tracker_version_mcp}__ for version operations: createVersion, releaseVersion, listVersions, getIssueLinks
-- NEVER use any other MCP server for tracker operations (standard ops: ${tracker_mcp}; version ops: ${tracker_version_mcp})"
-    else
-        tracker_version_line="
-- NEVER use any other MCP server for tracker operations, even if other tracker-like servers are visible in the tool list"
-    fi
-    context="${context}
+case "$tracker_mcp" in
+    "") ;;
+    *jc-mcp)
+        # N1-754: fixed jc-mcp tool list from N1_JCM_OPS (lib/config.sh); no tracker.type/operations/versionMcp reads
+        tracker_tools=$(printf '%s' "$N1_JCM_OPS" | jq -r '[.[]] | unique | join(", ")' 2>/dev/null || true)
+        context="${context}
 
 TRACKER ROUTING (from N1 config — authoritative, do not override):
-- Type: ${tracker_type}
 - MCP server: ${tracker_mcp}
-- All standard tracker MCP tool calls MUST use prefix: mcp__${tracker_mcp}__${tracker_version_line}
-- Operations: ${tracker_ops}
-- Tracker tools are deferred: load each schema with ToolSearch select:<tool> before its first call; never guess argument names.${tracker_args_line}"
-fi
+- All tracker MCP tool calls MUST use prefix: mcp__${tracker_mcp}__
+- NEVER use any other MCP server for tracker operations, even if other tracker-like servers are visible in the tool list${tracker_tools:+
+- Tools: ${tracker_tools}}
+- Tracker tools are deferred: load each schema with ToolSearch select:<tool> before its first call; never guess argument names.
+- jc-mcp arguments: getIssue and getTransitions take issueKey; addComment takes issueKey and body; editIssue takes issueKey plus fields or update (assignee goes in fields.assignee); never pass issueIdOrKey" ;;
+    *)
+        context="${context}
+
+TRACKER: tracker.mcp is ${tracker_mcp}, which is not a jc-mcp server. N1 supports only jc-mcp as the tracker backend; run /n1:n1-init to configure a jc-mcp server. Until then do not run tracker operations." ;;
+esac
 
 tag_service=$(n1_config_val '.ticketTagging.service' "$CONFIG_FILE" | tr '\n\r' '  ' | sed 's/^ *//; s/ *$//')
 if [ "$(n1_config_val '.ticketTagging.enabled' "$CONFIG_FILE")" = true ] && [ -n "$tag_service" ]; then
@@ -295,10 +286,9 @@ kb_enabled=$(n1_config_val '.kb.enabled' "$CONFIG_FILE")
 if [ "$kb_enabled" = "true" ]; then
     kb_space_id=$(n1_config_val '.kb.spaceId' "$CONFIG_FILE")
     kb_space_key=$(n1_config_val '.kb.spaceKey' "$CONFIG_FILE")
-    kb_cloud_id=$(n1_config_val '.tracker.cloudId' "$CONFIG_FILE")
 
     if [ -n "$kb_space_id" ]; then
-        kb_detail="Space: ${kb_space_key} (spaceId: ${kb_space_id}, cloudId: ${kb_cloud_id})"
+        kb_detail="Space: ${kb_space_key} (spaceId: ${kb_space_id})"
     else
         kb_project=$(n1_config_val '.tracker.projectKey' "$CONFIG_FILE")
         kb_detail="Project: ${kb_project}"
