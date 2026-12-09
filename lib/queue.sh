@@ -2485,6 +2485,9 @@ _n1_queue_mail() {
     esac
     type=$(_n1_queue_mail_type "$ev" "$out" "$reason")
     [ -n "$type" ] || return 0
+    # N1-761: with a PR known for this ticket in this run the runner's merged mail is the one finished mail.
+    if [ "$ev" = ticket_finished ] && [ "$out" = closed ] \
+        && _n1_queue_pr_logged "$1" "$(printf '%s' "$2" | jq -r '.run_id // empty' 2>/dev/null)" "$t"; then return 0; fi
     if [ "$ev" = escalated ]; then
         # N1-241 dedupe, as the watch: one mail per ticket+outcome+untruncated reason.
         key="$t"$'\t'"$out"$'\t'"$full"
@@ -2552,6 +2555,13 @@ _n1_queue_finished_logged() {
     # already holds a ticket_finished line with this run id, ticket and outcome.
     [ -f "$1" ] && jq -R -e --arg r "$2" --arg t "$3" --arg o "$4" \
         'fromjson? | select(.run_id == $r and .event == "ticket_finished" and .ticket == $t and .outcome == $o)' "$1" >/dev/null 2>&1
+}
+
+_n1_queue_pr_logged() {
+    # Usage: _n1_queue_pr_logged <events.jsonl> <run_id> <ticket> — N1-761: exit 0 when <events.jsonl> holds a line
+    # with this run id and ticket that carries a non-empty pr.
+    [ -n "$2" ] && [ -f "$1" ] && jq -R -e --arg r "$2" --arg t "$3" \
+        'fromjson? | select(.run_id == $r and .ticket == $t and ((.pr // "") != ""))' "$1" >/dev/null 2>&1
 }
 
 _n1_queue_answer_relayed() {
