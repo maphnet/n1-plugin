@@ -2379,6 +2379,8 @@ _n1_queue_mail_render() {
     esac
 }
 
+_N1_QUEUE_MAIL_RETRY_CAP=3   # N1-759: send attempts per waking event (first send + 2 tick retries)
+
 _n1_queue_mail_send() {
     # Usage: _n1_queue_mail_send <queue_dir> <event> <ticket> <n1_orca args...> — one Orca send. A failure (non-zero
     # rc, 127 = no CLI, or a receipt with ok:false; receipt shape unverified) prints one stderr line (runner.log for
@@ -2399,6 +2401,9 @@ _n1_queue_mail_send() {
         awk -F'\t' -v t="$t" '$1 != t' "$dir/.mail-relayed" > "$dir/.mail-relayed.$$" \
             && mv "$dir/.mail-relayed.$$" "$dir/.mail-relayed" || rm -f "$dir/.mail-relayed.$$"
     fi
+    # N1-759: a waking event is retried by n1_queue_mail_retry on a later runner tick (one append, race-safe enough).
+    [ -n "${_N1_MAIL_RETRY:-}" ] && [ -n "${_N1_MAIL_JSON:-}" ] \
+        && printf '%s\t%s\n' "${_N1_MAIL_ATT:-1}" "$_N1_MAIL_JSON" >> "$dir/.mail-pending" 2>/dev/null
     printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" "$t" "$rc" "$reason" >> "$dir/.mail-failed" 2>/dev/null
     return 0
 }
@@ -2431,6 +2436,10 @@ _n1_queue_mail() {
     fi
     text=$(_n1_queue_mail_render "$dir" "$ev" "$t" "$out" "$pr" "$s" "$reason")
     [ -n "$text" ] || return 0
+    # N1-759: context for _n1_queue_mail_send (dynamic scope, also seen by the background subshell): a failed waking
+    # send other than escalated (own key-drop retry) is saved to .mail-pending with its attempt number.
+    local _N1_MAIL_JSON="$2" _N1_MAIL_ATT="${_N1_MAIL_ATT:-1}" _N1_MAIL_RETRY=""
+    [ "$type" = escalation ] && [ "$ev" != escalated ] && _N1_MAIL_RETRY=1
     subj="n1-queue ${dir##*/}: ${t:+$t }$ev"; subj="${subj:0:100}"
     local -a a=(orchestration send --to "$to" --type "$type" --subject "$subj" --body "$text")
     _n1_queue_mail_ok_handle "${ORCA_TERMINAL_HANDLE:-}" && a+=(--from "$ORCA_TERMINAL_HANDLE")
@@ -2439,6 +2448,25 @@ _n1_queue_mail() {
     else
         _n1_queue_mail_send "$dir" "$ev" "$t" "${a[@]}" </dev/null >/dev/null &
     fi
+    return 0
+}
+
+n1_queue_mail_retry() {
+    # Usage: n1_queue_mail_retry <queue_dir> — N1-759: one runner tick of mail retries. Re-sends each .mail-pending
+    # row below _N1_QUEUE_MAIL_RETRY_CAP through _n1_queue_mail (synchronously, attempt + 1); a send that fails again
+    # re-adds its row. Rows at the cap stay as hint-only rows for _n1_queue_mail_hint. Always rc 0.
+    # ponytail: a background send failing between the mv and the write-back lands in the fresh pending file; a
+    # timed-out send that was delivered can be mailed twice. Both bounded by the cap.
+    local dir="$1" f="$1/.mail-pending" w n json
+    [ -s "$f" ] || return 0
+    w="$f.work.$$"
+    mv "$f" "$w" 2>/dev/null || return 0
+    awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap' "$w" >> "$f" 2>/dev/null
+    while IFS=$'\t' read -r n json; do
+        [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -lt "$_N1_QUEUE_MAIL_RETRY_CAP" ] || continue
+        _N1_MAIL_ATT=$((n + 1)) N1_QUEUE_MAIL_SYNC=1 _n1_queue_mail "$dir/events.jsonl" "$json" || true
+    done < "$w"
+    rm -f "$w"
     return 0
 }
 

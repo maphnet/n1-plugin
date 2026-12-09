@@ -60,6 +60,8 @@ newq() {
 }
 ev() { local q="$1"; shift; N1_QUEUE_MAIL_SYNC=1 ORCA_CLI_COMMAND="$STUB" ORCA_TERMINAL_HANDLE=term_coord \
     n1_queue_event "$q/events.jsonl" "$(basename "$q")" R1 "$@"; }
+retry() { N1_QUEUE_MAIL_SYNC=1 ORCA_CLI_COMMAND="$STUB" ORCA_TERMINAL_HANDLE=term_coord n1_queue_mail_retry "$1" 2>/dev/null; }
+nonempty() { [ -s "$1" ] && echo yes || echo no; }
 
 test_type_table() {
     local row e o r want
@@ -167,6 +169,61 @@ test_failure_reason() {
     ev "$q" ticket_comment ticket=T-9 reason=x 2>/dev/null
     assert_eq "reason: cut to 200 chars" 200 "$(tail -1 "$q/.mail-failed" | cut -f5 | tr -d '\n' | wc -c | tr -d ' ')"
     reset_stub
+}
+
+test_owed_retry_delivers() {
+    local q; q=$(newq ow1 term_main)
+    reset_stub; printf 1 > "$HOME_DIR/fails"; export ORCA_STUB_FAILS="$HOME_DIR/fails"
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    assert_eq "retry: failed worker_owed queued once" 1 "$(wc -l < "$q/.mail-pending" | tr -d ' ')"
+    assert_eq "retry: pending row is attempt 1" 1 "$(cut -f1 "$q/.mail-pending")"
+    : > "$ORCA_STUB_BODIES"
+    retry "$q"
+    assert_eq "retry: worker_owed delivered on the next tick" \
+        "n1-queue ow1: T-5 worker ended its turn after the PR without finishing; resume: n1-start T-5" \
+        "$(sed '/^--END--$/d' "$ORCA_STUB_BODIES")"
+    assert_eq "retry: pending empty after delivery" no "$(nonempty "$q/.mail-pending")"
+    retry "$q"
+    assert_eq "retry: later tick sends nothing more" 2 "$(calls)"
+    reset_stub
+}
+
+test_non_waking_no_retry() {
+    local q; q=$(newq nw1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" ticket_comment ticket=T-6 reason="please rename" 2>/dev/null
+    ev "$q" ticket_finished ticket=T-7 outcome=merged pr=https://x/pr/7 2>/dev/null
+    assert_eq "non-waking: failures still logged" 2 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    assert_eq "non-waking: no pending row" no "$(nonempty "$q/.mail-pending")"
+    unset ORCA_STUB_RC
+    retry "$q"
+    assert_eq "non-waking: retry sends nothing" 2 "$(calls)"
+    reset_stub
+}
+
+test_escalated_not_pending() {
+    local q; q=$(newq esc1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" escalated ticket=T-1 reason="q" 2>/dev/null
+    assert_eq "escalated: no pending row (own key-drop retry)" no "$(nonempty "$q/.mail-pending")"
+    reset_stub
+}
+
+test_retry_cap() {
+    local q; q=$(newq cap1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" stalled ticket=T-3 reason="no beacon" 2>/dev/null
+    retry "$q"; retry "$q"; retry "$q"; retry "$q"
+    assert_eq "cap: 3 attempts in total" 3 "$(calls)"
+    assert_eq "cap: row kept at attempt 3" 3 "$(cut -f1 "$q/.mail-pending")"
+    assert_eq "cap: one row only" 1 "$(wc -l < "$q/.mail-pending" | tr -d ' ')"
+    assert_eq "cap: every attempt logged" 3 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    reset_stub
+}
+
+test_runner_retry_wiring() {
+    assert_eq "wiring: runner retries mail in both loops" 2 \
+        "$(grep -c 'n1_queue_mail_retry "\$N1_QUEUE_DIR"' "$REPO_ROOT/scripts/n1-queue-run.sh")"
 }
 
 test_escalation_dedupe() {
@@ -329,6 +386,11 @@ test_no_handle_no_mail
 test_silent_events
 test_send_failure
 test_failure_reason
+test_owed_retry_delivers
+test_non_waking_no_retry
+test_escalated_not_pending
+test_retry_cap
+test_runner_retry_wiring
 test_escalation_dedupe
 test_failed_escalation_retries
 test_record_fail_closed
