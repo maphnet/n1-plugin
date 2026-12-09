@@ -2867,7 +2867,7 @@ n1_queue_status_table() {
     # it already applies; no second failure path).
     # N1-333: with step run and a dead runner pid (also after SIGKILL) an in-progress row reads runner-gone;
     # awaiting-human rows keep their state (--answer works without a runner).
-    local file="$1" events="$2" agents_json now gone=""
+    local file="$1" events="$2" agents_json now gone="" qd; qd=$(dirname "$1")
     agents_json=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null)
     now=$(date +%s)
     n1_queue_interrupted "$file" && gone=1
@@ -2911,10 +2911,22 @@ n1_queue_status_table() {
                 if [ "$status" = pr ]; then
                     pr=$(n1_queue_child_pr_url "$n1h/memory/$ticket/overview.md")
                     [ -n "$pr" ] || pr=$(_n1_queue_run_pr "$file" "$ticket")
+                    # N1-760: worker ended its turn after the PR and the runner handed the row to a human (worker_owed)
+                    if [ "$state" = pr ] && [ -s "$qd/.owed-reason-$ticket" ]; then
+                        state=owed; step=$(head -n1 "$qd/.owed-reason-$ticket"); attach="/n1:n1-start $ticket"
+                    fi
                 else
                     step=$(n1_read_frontmatter "$n1h/memory/$ticket/overview.md" step)
                     [ "$step" = escalated ] && step=$(_n1_queue_escalated_step "$n1h/memory/$ticket/overview.md")
                 fi
+                ;;
+            held)   # N1-760: what a held row waits on; (owed) when that blocker was handed to a human
+                local b; b=$(n1_queue_blocker_of "$file" "$num")
+                [ -n "$b" ] && step="waits on $b$([ -s "$qd/.owed-reason-$b" ] && echo ' (owed)')"
+                ;;
+            skip)   # N1-760: after the bounded wait the runner expires held rows to skip "blocked by <ID> (not merged)"; keep that visible
+                local sr; sr=$(n1_queue_row_reason "$file" "$num")
+                case "$sr" in "blocked by "*) step="$sr" ;; esac
                 ;;
         esac
         local cln; cln=$(sed -n 's/^- \*\*Cleanup:\*\* //p' "$n1h/memory/$ticket/overview.md" 2>/dev/null | head -1)

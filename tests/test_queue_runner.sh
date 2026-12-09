@@ -3273,6 +3273,31 @@ test_owed_reason() {
     assert_eq "owed-reason: non-GitHub URL makes no gh call" "0" "$(_r >/dev/null; wc -l < "$tmp/gh-calls" | tr -d ' ')"
 }
 
+# N1-760 AC3. Bug caught: an owed row read plain "pr" and its held dependent showed no blocker, so --status hid why
+# N1-723/N1-724 never started.
+test_status_table_owed() {
+    local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mk_status_queue "$tmp"
+    mkdir -p "$tmp/bin"
+    printf '#!/usr/bin/env bash\ncase "$1" in agents) echo '"'"'{"agents":[]}'"'"' ;; esac\n' > "$tmp/bin/claude"; chmod +x "$tmp/bin/claude"
+    sed -i "/^| 4 | T-4 /a | 5 | T-5 | E | /r | $tmp/h | sonnet | held | blocked_on T-1 |" "$tmp/q.md"
+    echo 'review FAIL, no reviewed-head pin' > "$tmp/.owed-reason-T-1"
+    local out; out=$(PATH="$tmp/bin:$PATH" n1_queue_status_table "$tmp/q.md" "$tmp/events.jsonl")
+    assert_eq "status-owed: T-1 state|step|attach" "owed|review FAIL, no reviewed-head pin|/n1:n1-start T-1" \
+        "$(awk -F'\t' '$1=="T-1"{print $2 "|" $3 "|" $7}' <<< "$out")"
+    assert_eq "status-owed: held T-5 names its owed blocker" "held|waits on T-1 (owed)" \
+        "$(awk -F'\t' '$1=="T-5"{print $2 "|" $3}' <<< "$out")"
+    rm -f "$tmp/.owed-reason-T-1"
+    sed -i 's/| held | blocked_on T-1 |/| skip | blocked by T-1 (not merged) |/' "$tmp/q.md"
+    out=$(PATH="$tmp/bin:$PATH" n1_queue_status_table "$tmp/q.md" "$tmp/events.jsonl")
+    assert_eq "status-owed: expired dependent keeps the blocker visible" "skip|blocked by T-1 (not merged)" \
+        "$(awk -F'\t' '$1=="T-5"{print $2 "|" $3}' <<< "$out")"
+    sed -i 's/| skip | blocked by T-1 (not merged) |/| held | blocked_on T-1 |/' "$tmp/q.md"
+    out=$(PATH="$tmp/bin:$PATH" n1_queue_status_table "$tmp/q.md" "$tmp/events.jsonl")
+    assert_eq "status-owed: no marker -> plain pr; held still names blocker" "pr|waits on T-1" \
+        "$(awk -F'\t' '$1=="T-1"{print $2} $1=="T-5"{print $3}' <<< "$out" | paste -sd'|')"
+}
+
 n1_only_filter
 test_parse_service
 test_find_repo
@@ -3357,6 +3382,7 @@ test_final_gh_readers
 test_pred_table
 test_pred_find
 test_owed_reason
+test_status_table_owed
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
