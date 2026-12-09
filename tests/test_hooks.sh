@@ -1013,6 +1013,15 @@ EOF
 OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
 case "$CTX" in *"jc-mcp arguments: getIssue and getTransitions take issueKey; addComment takes issueKey and body; editIssue takes issueKey plus fields or update (assignee goes in fields.assignee); never pass cloudId or issueIdOrKey"*) assert_eq "tracker routing: jc-mcp argument names (N1-640)" ok ok;; *) assert_eq "tracker routing: jc-mcp argument names (N1-640)" ok "$CTX";; esac
+# N1-749: jc-mcp config without operations lists the defaulted map; versionMcp equal to mcp adds no Version MCP line
+cat > "$N1_HOME/config.json" <<'EOF'
+{"tracker":{"type":"jira","mcp":"maphnet-jc-mcp"}}
+EOF
+OUT=$(CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" < "$FX/claude/session-start.json")
+CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
+case "$CTX" in *"- Operations: readTicket=jcm_getIssue, getComments=jcm_getIssue, batchRead=jcm_getIssues, "*"listVersions=jcm_listVersions"*) assert_eq "tracker routing: jc-mcp defaulted operations (N1-749)" ok ok;; *) assert_eq "tracker routing: jc-mcp defaulted operations (N1-749)" ok "$CTX";; esac
+case "$CTX" in *"Version MCP server:"*) assert_eq "tracker routing: no duplicate Version MCP line (N1-749)" ok "$CTX";; *) assert_eq "tracker routing: no duplicate Version MCP line (N1-749)" ok ok;; esac
+case "$CTX" in *"NEVER use any other MCP server for tracker operations, even if"*) assert_eq "tracker routing: single-server NEVER directive (N1-749)" ok ok;; *) assert_eq "tracker routing: single-server NEVER directive (N1-749)" ok "$CTX";; esac
 export N1_HOST_FILE="$T/host.json"
 
 # --- session-start: resume recovers a dead session's idle run as abandoned (N1-486) ---

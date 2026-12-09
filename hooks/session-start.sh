@@ -228,6 +228,7 @@ tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")
 tracker_type=$(n1_config_val '.tracker.type' "$CONFIG_FILE")
 tracker_ops=$(n1_config_ops '.tracker.operations' "$CONFIG_FILE")
 tracker_version_mcp=$(n1_config_val '.tracker.versionMcp' "$CONFIG_FILE")
+case "$tracker_mcp" in *jc-mcp) [ "$tracker_version_mcp" != "$tracker_mcp" ] || tracker_version_mcp="" ;; esac  # one jc-mcp server: no separate version-ops line (N1-749); other trackers unchanged
 
 if [ -n "$tracker_mcp" ]; then
     tracker_args_line=""
