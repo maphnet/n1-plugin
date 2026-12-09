@@ -227,15 +227,16 @@ n1_mcp_http_call() {
 }
 
 _n1_tw_http() {
-    # Usage: _n1_tw_http <ID> check|seed — shared gate, then runs _n1_tw_http_<mode> in a temp dir under $M.
-    local id="$1" mode="$2" on mcp op url run d out
+    # Usage: _n1_tw_http <ID> check|seed [ro] — shared gate, then runs _n1_tw_http_<mode> in a temp dir under $M.
+    # ro (check only, N1-251): skip the run-owner gate so n1-finish can check after the owning run ended.
+    local id="$1" mode="$2" ro="${3:-}" on mcp op url run d out
     [[ "$id" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] || { echo "TW_FALLBACK bad-id"; return 0; }
     on=$(n1_tw_on "$id" "${mode/check/}")
     [ -n "$on" ] || return 0
     [ "$mode" = check ] || [ ! -f "$N1_HOME/memory/$id/.ticket-watch" ] || return 0
     IFS=$'\t' read -r mcp op <<<"$on"
-    # Only the run that owns this ticket may advance its cursor (same pointer the capture hook checks).
-    [ "$(n1_active_run_ticket)" = "$id" ] || { echo "TW_FALLBACK not-run-owner"; return 0; }
+    # Only the run that owns this ticket may advance its cursor (same pointer the capture hook checks); ro check excepted.
+    { [ "$ro" = ro ] && [ "$mode" = check ]; } || [ "$(n1_active_run_ticket)" = "$id" ] || { echo "TW_FALLBACK not-run-owner"; return 0; }
     command -v curl >/dev/null 2>&1 || { echo "TW_FALLBACK no-curl"; return 0; }
     url=$(n1_mcp_http_url "$mcp") || { echo "TW_FALLBACK no-http-server"; return 0; }
     d=$(mktemp -d "$N1_HOME/memory/$id/.tw-http.XXXXXX") || { echo "TW_FALLBACK no-temp-dir"; return 0; }
@@ -276,4 +277,5 @@ _n1_tw_http_check() { # <ID> <url> <op> <dir>
 }
 
 n1_tw_check_http() { _n1_tw_http "$1" check; }  # Usage: n1_tw_check_http <ID> — § Check in one call
+n1_tw_check_http_ro() { _n1_tw_http "$1" check ro; }  # Usage: n1_tw_check_http_ro <ID> — Check without the run-owner gate (n1-finish guard, N1-251)
 n1_tw_seed_http() { _n1_tw_http "$1" seed; }    # Usage: n1_tw_seed_http <ID> — § Seed in one call
