@@ -221,6 +221,25 @@ test_retry_cap() {
     reset_stub
 }
 
+test_undelivered_hint() {
+    local q body; q=$(newq hint1 term_main)
+    reset_stub; export ORCA_STUB_RC=1
+    ev "$q" stalled ticket=T-3 reason="no beacon" 2>/dev/null
+    ev "$q" queue_done reason="1 PR" 2>/dev/null
+    retry "$q"; retry "$q"
+    unset ORCA_STUB_RC; : > "$ORCA_STUB_BODIES"
+    ev "$q" ticket_finished ticket=T-7 outcome=merged pr=https://x/pr/7
+    body=$(sed '/^--END--$/d' "$ORCA_STUB_BODIES")
+    assert_eq "hint: next successful mail names the undelivered events" \
+        "n1-queue hint1: T-7 finished: merged https://x/pr/7
+undelivered: stalled T-3, queue_done; run /n1:n1-queue --watch hint1" "$body"
+    assert_eq "hint: capped rows dropped after the hint" no "$(nonempty "$q/.mail-pending")"
+    : > "$ORCA_STUB_BODIES"
+    ev "$q" ticket_finished ticket=T-8 outcome=merged pr=https://x/pr/8
+    lacks "hint: sent only once" "undelivered:" "$(cat "$ORCA_STUB_BODIES")"
+    reset_stub
+}
+
 test_runner_retry_wiring() {
     assert_eq "wiring: runner retries mail in both loops" 2 \
         "$(grep -c 'n1_queue_mail_retry "\$N1_QUEUE_DIR"' "$REPO_ROOT/scripts/n1-queue-run.sh")"
@@ -402,6 +421,7 @@ test_owed_retry_delivers
 test_non_waking_no_retry
 test_escalated_not_pending
 test_retry_cap
+test_undelivered_hint
 test_runner_retry_wiring
 test_retry_recovers_work_file
 test_escalation_dedupe

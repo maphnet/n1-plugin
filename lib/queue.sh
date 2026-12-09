@@ -2381,6 +2381,26 @@ _n1_queue_mail_render() {
 
 _N1_QUEUE_MAIL_RETRY_CAP=3   # N1-759: send attempts per waking event (first send + 2 tick retries)
 
+_n1_queue_mail_hint() {
+    # Usage: _n1_queue_mail_hint <queue_dir> — N1-759: one line naming the .mail-pending events that reached the
+    # retry cap, or nothing. Appended to the next mail after render (watch parity stays exact).
+    local f="$1/.mail-pending" list
+    [ -s "$f" ] || return 0
+    list=$(awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 >= cap { print $2 }' "$f" \
+        | jq -rR 'fromjson? | objects | "\(.event // "") \(.ticket // "")" | rtrimstr(" ")' 2>/dev/null \
+        | paste -sd, - | sed 's/,/, /g')
+    [ -n "$list" ] && printf 'undelivered: %s; run /n1:n1-queue --watch %s\n' "$list" "${1##*/}"
+    return 0
+}
+
+_n1_queue_mail_drop_capped() {
+    # Usage: _n1_queue_mail_drop_capped <queue_dir> — N1-759: after a mail carried the hint, drop the capped rows.
+    # ponytail: a row capped between the hint and this drop is dropped unhinted; events.jsonl and --watch still have it.
+    local f="$1/.mail-pending"
+    [ -f "$f" ] || return 0
+    awk -F'\t' -v cap="$_N1_QUEUE_MAIL_RETRY_CAP" '$1 < cap' "$f" > "$f.$$" && mv "$f.$$" "$f" || rm -f "$f.$$"
+}
+
 _n1_queue_mail_send() {
     # Usage: _n1_queue_mail_send <queue_dir> <event> <ticket> <n1_orca args...> — one Orca send. A failure (non-zero
     # rc, 127 = no CLI, or a receipt with ok:false; receipt shape unverified) prints one stderr line (runner.log for
@@ -2392,7 +2412,10 @@ _n1_queue_mail_send() {
     out=$(N1_ORCA_STDERR="${err:-/dev/null}" n1_orca "$@") || rc=$?
     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
     if [ -n "$err" ]; then reason=$(head -1 "$err" 2>/dev/null); rm -f "$err"; fi
-    [ "$rc" = 0 ] && return 0
+    if [ "$rc" = 0 ]; then
+        [ -n "${_N1_MAIL_HINTED:-}" ] && _n1_queue_mail_drop_capped "$dir"
+        return 0
+    fi
     echo "n1-queue: mail send failed ($ev $t rc=$rc)" >&2
     [ -n "$reason" ] || reason=$(jq -r '.error.message? // .error? // .message? // empty | strings' <<<"$out" 2>/dev/null | head -1)
     reason=$(printf '%s' "$reason" | tr '\t\r\n' '   '); reason="${reason:0:200}"
@@ -2438,8 +2461,10 @@ _n1_queue_mail() {
     [ -n "$text" ] || return 0
     # N1-759: context for _n1_queue_mail_send (dynamic scope, also seen by the background subshell): a failed waking
     # send other than escalated (own key-drop retry) is saved to .mail-pending with its attempt number.
-    local _N1_MAIL_JSON="$2" _N1_MAIL_ATT="${_N1_MAIL_ATT:-1}" _N1_MAIL_RETRY=""
+    local _N1_MAIL_JSON="$2" _N1_MAIL_ATT="${_N1_MAIL_ATT:-1}" _N1_MAIL_RETRY="" _N1_MAIL_HINTED="" hint
     [ "$type" = escalation ] && [ "$ev" != escalated ] && _N1_MAIL_RETRY=1
+    hint=$(_n1_queue_mail_hint "$dir")
+    [ -n "$hint" ] && { text="$text"$'\n'"$hint"; _N1_MAIL_HINTED=1; }
     subj="n1-queue ${dir##*/}: ${t:+$t }$ev"; subj="${subj:0:100}"
     local -a a=(orchestration send --to "$to" --type "$type" --subject "$subj" --body "$text")
     _n1_queue_mail_ok_handle "${ORCA_TERMINAL_HANDLE:-}" && a+=(--from "$ORCA_TERMINAL_HANDLE")
