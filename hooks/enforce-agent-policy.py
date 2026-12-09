@@ -744,8 +744,8 @@ def _glob_word(masked: str) -> bool:
     return any(re.search(r"[*?\[]", w) and _glob_hits(w.strip("\"'\x01").rsplit("/", 1)[-1]) for w in masked.split())
 
 
-_REDIR_SPLIT_RE = re.compile(r"((?<!\S)\d+)?(<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)")
-_REDIR_WORD_RE = re.compile(r"\d*(?:<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)$")
+_REDIR_SPLIT_RE = re.compile(r"((?<!\S)(?:\d+|\{\w+\}))?(<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)")
+_REDIR_WORD_RE = re.compile(r"(?:\d+|\{\w+\})?(?:<<<|<<-?|<>|&>>?|[<>]&|>>|>\||<|>)$")
 
 
 def _stage_words(stage: str):
@@ -771,7 +771,10 @@ def _worker_sink(masked: str, spans=None) -> int:
     whole-command facts once; the per-word loop is set lookups only. Separators inside quotes are masked.
     `spans` (optional list) collects the (start, end) offsets of each flagged stage and the pipe chain feeding it: the only text
     to read as code, so neighboring commands keep command-position matching (a heredoc flags the whole command)."""
-    masked = masked.replace("\\\n", "")
+    flat = masked.replace("\\\n", "")
+    if spans is not None and len(flat) != len(masked):
+        return 2  # SEC-9: the caller already normalized; a shortening here would misalign the span offsets
+    masked = flat
     masked = re.sub(r"(?<=[<>])&|&(?=>)", " ", masked)  # `2>&1` and `&>f` are redirections, not stage separators (same length)
     res = 0
     in_n1 = _IN_N1_RE.search(masked) is not None
@@ -900,6 +903,7 @@ def _doc_views(cmd: str):
     _lex(cmd, ";", bodies)
     if not bodies:
         return []
+    budget = 4 * len(cmd)  # SEC-8: bound the nested-body work; over budget or too deep fails closed
     head, last = [], 0
     for a, b in bodies:
         head.append(cmd[last:a])
@@ -908,14 +912,18 @@ def _doc_views(cmd: str):
     head.append(cmd[last:])
     if _worker_sink(_mask("".join(head))) != 1:
         return []
-    docs, work = [], [cmd[a:b] for a, b in bodies]
+    docs, work = [], [(cmd[a:b], 1) for a, b in bodies]
     while work:  # nested heredocs inside a shell body are shell code too (SEC-6)
-        t, sub = work.pop(), []
+        t, depth = work.pop()
+        budget -= len(t)
+        if budget < 0 or depth > 8:
+            return None
+        sub = []
         m, ok = _lex(t, ";", sub)
         if not ok:
             return None
         docs += [m, _lex(t, " ")[0]]
-        work += [t[a:b] for a, b in sub]
+        work += [(t[a:b], depth + 1) for a, b in sub]
     return docs
 
 
