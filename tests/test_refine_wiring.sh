@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# N1-747: product-analyst comments override.
 # N1-162: n1-refine wiring: --investigate move, *Refined by N1* consumers, caller mode, refine skill.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -91,6 +92,15 @@ line_has "PA comment supersedes older description block" '**Refined block rule:*
 line_has "PA hash-checks the description block in a queue child (N1-164)" '**Refined block rule:**' 'desc-hash-chain.md` § Intake check prints `MATCH`' "$PA"
 line_has "PA ignores a description block edited after plan (N1-164)" '**Refined block rule:**' 'ignore the description block (treat it as absent)' "$PA"
 line_has "PA comment guard unchanged next to the hash check" '**Refined block rule:**' 'missing or unreadable, ignore the comment block' "$PA"
+has "PA applies the ticket-comments rule" '<N1_ROOT>/references/ticket-comments.md' "$PA"
+before "PA applies the rule in the analysis step" '**Comments override:**' '8. **Read referenced files**' agents/product-analyst.md
+line_has "PA marks comment-changed items" '**Comments override:**' '(from comment <date>)' "$PA"
+line_has "PA routes an unorderable conflict to Ambiguities" '**Comments override:**' 'order cannot be read' "$PA"
+line_has "PA names the Ambiguities heading for conflicts" '**Comments override:**' '`### Ambiguities`' "$PA"
+line_has "PA keeps refined criteria verbatim against a newer comment" '**Refined block rule:**' 'stay verbatim' "$PA"
+line_has "PA shows a newer human comment as an Ambiguities conflict" '**Refined block rule:**' 'listed under `### Ambiguities` as a conflict with the block' "$PA"
+lacks "PA no stale getJiraIssue name" 'getJiraIssue' agents/product-analyst.md
+has "PA reads comments from the readTicket response" 'extract comments from the `readTicket` response' "$PA"
 line_has "PA budget counts the intake check" '§ Intake check' '1 mark Bash, 1 fetch and 1 hash Bash' "$PA"
 lacks "PA never model-writes the chain scratch files (N1-326)" '2 file-writes' "$PA"
 line_has "queue intake counts refined as Adequate" '`Normalized by N1` (with or without' '`*Refined by N1*`' skills/n1-queue/steps/intake.md
