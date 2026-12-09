@@ -20,8 +20,8 @@ Offer and file tickets proposed in a final report outside the pipeline (n1-run, 
 
 Per chosen proposal, in order, no further question.
 
-- **F1** A proposal naming several repositories becomes one ticket per repo.
-- **F2** Type per `<N1_ROOT>/references/ticket-scope.md` § Free-form creation. Tag per `<N1_ROOT>/references/ticket-tagging.md` § Resolve, then § Label after create.
+- **F1** A proposal naming several repositories becomes one ticket per repo; each ticket keeps its repo's `~/.n1/<slug>` directory name (empty for the current repo).
+- **F2** Type per `<N1_ROOT>/references/ticket-scope.md` § Free-form creation. Tag per `<N1_ROOT>/references/ticket-tagging.md` § Resolve with `TARGET_REPO` = that ticket's repo, then § Label after create.
 - **F3** Run `<N1_ROOT>/references/duplicate-check.md` § Check with `CONTEXT=create`. A `duplicate` hit means no create; report `existing: <HIT_ID>`. `related` hits do not block: after the create, link them per `duplicate-check.md` § Apply Links (reuse `SOURCE_ID` and `DUP_LINKS`; a missing link operation is skipped there).
 - **F4** Body sections: Problem (session evidence), Change, Acceptance criteria (plain `- ` bullets), Technical Context (paths read this session). Open decisions go under `## Open decisions`; report that ticket as `needs refine`.
 - **F5** Security-relevant proposal: generic summary, no exploit detail (as `followup-filing.md` § Append).

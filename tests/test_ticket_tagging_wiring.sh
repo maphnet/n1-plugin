@@ -66,6 +66,45 @@ else echo "FAIL: helper label pipeline differs from reference ('$pipe')"; FAIL=1
     echo "PASS: n1_tag_label sanitizes and honors enabled"
 ) || FAIL=1
 
+# N1-765: § Resolve TARGET_REPO selects the config of the repo the ticket's work lives in; never the current one for another repo.
+check "Resolve has TARGET_REPO input" "^TARGET_REPO='" "$R"
+check "Resolve never falls back to the current service" 'Never fall back to the current project' "$R"
+check "header names the other-repo exception" 'work lives in another repo' "$R"
+block=$(awk '/^## § Resolve$/{r=1} r && /^```bash$/{b=1; next} b && /^```$/{exit} b' "$R" | grep -v 'preamble\.sh' | grep -v "^TARGET_REPO=")
+RT=$(mktemp -d)
+mkdir -p "$RT/.n1/cur" "$RT/.n1/app-ui" "$RT/.n1/orch"
+printf '{"ticketTagging":{"enabled":true,"service":"Assistant"}}' > "$RT/.n1/cur/config.json"
+printf '{"ticketTagging":{"enabled":true,"service":"app-ui"}}' > "$RT/.n1/app-ui/config.json"
+printf '{"repoPath":"/x"}' > "$RT/.n1/orch/config.json"
+mkdir -p "$RT/.n1/off"; printf '{"ticketTagging":{"enabled":false,"service":"Off"}}' > "$RT/.n1/off/config.json"
+resolve() { # <target> -> "<service>|<label>"
+    (
+        export HOME="$RT"; source lib/config.sh
+        n1_home() { printf '%s\n' "$RT/.n1/cur"; }
+        n1_config_file() { printf '%s\n' "$RT/.n1/cur/config.json"; }
+        TARGET_REPO=$1; out=$(eval "$block" 2>/dev/null)
+        printf '%s|%s' "$(sed -n 's/^TAGGING_SERVICE=//p' <<< "$out")" "$(sed -n 's/^TAGGING_LABEL=//p' <<< "$out")"
+    )
+}
+for pair in '=Assistant|assistant' 'cur=Assistant|assistant' 'app-ui=app-ui|app-ui' 'orch=|' 'missing=|' '../cur=|' '..=|' '.=|' 'off=Off|'; do
+    target=${pair%%=*}; want=${pair#*=}; got=$(resolve "$target")
+    if [ -n "$block" ] && [ "$got" = "$want" ]; then echo "PASS: Resolve TARGET_REPO='$target' -> '$want'"
+    else echo "FAIL: Resolve TARGET_REPO='$target' -> '$got' (want '$want')"; FAIL=1; fi
+done
+rm -rf "$RT"
+
+# N1-765: callers that know a per-ticket repo pass it as TARGET_REPO.
+W=skills/n1-refine/steps/03-write.md
+check "03-write Actions list shows the child repo" '`C<n> <child type>: <summary>`.*\[repo: <slug>\]' "$W"
+check "03-write Step 3c resolves with the child repo" 'Resolve with `TARGET_REPO`.*\[repo: <slug>\]' "$W"
+check "03-write labels with that child's label" "that child's \`TAGGING_LABEL\`" "$W"
+L=skills/n1-refine/steps/02-loop.md
+check "02-loop PROPOSED child carries a repo" 'relatedProjects\.projects\[\]\.slug' "$L"
+check "02-loop Actions question shows the repo" '\[repo: <slug>\]' "$L"
+F=references/freeform-ticket-filing.md
+check "freeform F1 records each ticket's repo" '\*\*F1\*\*.*~/\.n1/<slug>' "$F"
+check "freeform F2 resolves with the ticket repo" '\*\*F2\*\*.*Resolve with `TARGET_REPO`' "$F"
+
 # Create site: n1-ticket.
 f=skills/n1-ticket/steps/02-create.md
 check "$f resolves via ticket-tagging" 'ticket-tagging\.md` § Resolve' "$f"
@@ -124,6 +163,7 @@ check "architecture names the readiness label" 'n1-ready' references/architectur
 for f in README.md references/architecture.md; do
     check "$f points at ticket-tagging.md" 'references/ticket-tagging\.md' "$f"
     check "$f mentions the service label" 'service label' "$f"
+    check "$f names the other-repo exception" 'work lives in another repo' "$f"
 done
 
 exit $FAIL
