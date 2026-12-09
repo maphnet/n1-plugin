@@ -544,7 +544,7 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
 
 
-def _lex(cmd: str, sep: str = ";", bodies=None):
+def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
     """(masked, ok). Whitespace and separators inside quoted spans masked, so `FOO="a b" n1_step_end` keeps one assignment word.
     Length-preserving. A small quote-aware scanner that follows bash where the views could otherwise desync (N1-643): `\\x` is a
     literal pair, `\"` does not close, `$(..)` inside double quotes is code scanned as such (its `$(` and `)` become stage
@@ -553,7 +553,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None):
     unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, a heredoc without its
     delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
-    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722)."""
+    holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a bracket class (`[[:alpha:]]`, `[![:digit:]]`) or brace-glob (`{a,}ctive*`), a glob word
+    matching a pointer name in a comment or unquoted-delimiter heredoc body (N1-723)."""
     n, out = len(cmd), list(cmd)
     st = {"bad": False, "arith": False, "doc": False, "esc": -1}
 
@@ -584,10 +585,17 @@ def _lex(cmd: str, sep: str = ";", bodies=None):
         """Text the scanner skips (comment, heredoc body) is not trusted: naming the run pointer or N1_HOME there is a deny.
         N1-722: the skipped span stays unmasked in the views, so a quote holding `;`, `&` or `|` in a comment span would split
         a command the views must keep whole (bash can run it: `\\ #` is a word, not a comment), and an unquoted-delimiter
-        heredoc body runs its `$(..)` and backticks: both are a deny."""
+        heredoc body runs its `$(..)` and backticks: both are a deny. N1-723: in a comment or unquoted-delimiter body a glob
+        word matching a pointer name (`act*`, `*.json`), a bracket class (`[[:alpha:]]`, `[![:digit:]]`, `[[=a=]]`) or a brace group beside a glob char (`{a,}ctive*`) is a deny too; quoted-delimiter bodies (PR prose) are not glob-checked."""
         text = cmd[a:b]
         if _IN_N1_RE.search(re.sub(r"[\"'\\]", "", text)):
             st["bad"] = True
+        if comment or live:  # words as bash resolves them: quotes and backslashes gone, split at separators, `{a,b}` parts (SEC-1)
+            plain = re.sub(r"[\"']", "", text)  # backslashes kept so an escaped separator stays inside its word
+            if re.search(r"\[[^\]]*\[[:=.]", plain.replace("\\", "")) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
+                    re.search(r"[*?\[]", w) and (re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", w) or _glob_hits(w.rsplit("/", 1)[-1], names))
+                    for w in (x.replace("\\", "") for x in re.findall(r"(?:\\.|[^\s;&|()<>=\\])+", plain))):
+                st["bad"] = True
         if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
             st["bad"] = True
         if live and ("$(" in text or "`" in text):
@@ -731,12 +739,13 @@ def _mask(cmd: str) -> str:
     return _lex(cmd)[0]
 
 
-def _unbalanced(cmd: str) -> bool:
+def _unbalanced(cmd: str, names=_POINTER_NAMES) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
     arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
-    (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722)."""
-    return not _lex(cmd)[1]
+    (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
+    a bracket class (`[[:alpha:]]`), a brace-glob (`{a,}ctive*`) or a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723)."""
+    return not _lex(cmd, names=names)[1]
 
 
 def _glob_word(masked: str) -> bool:
@@ -940,7 +949,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     pr also: cleanup/step-marker/--confirmed/workspace-removal/nested n1-clean|n1-release session commands."""
     cmd = cmd.replace("\\\n", "")
     masked = _mask(cmd)
-    if _unbalanced(cmd):
+    if _unbalanced(cmd, _POINTER_NAMES + ((f"active-run.{sid}.json",) if sid else ())):
         return True
     spans: list = []
     sink = _worker_sink(masked, spans)
