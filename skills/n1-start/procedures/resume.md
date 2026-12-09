@@ -19,7 +19,7 @@ Check if `$N1_HOME/memory/<input>/overview.md` exists.
 source ~/.n1/preamble.sh
 TYPE=$(n1_read_type "$N1_HOME/memory/$ID/overview.md")
 ```
-**ID reuse check** — if `<input>` is a tracker ID, `step` is `done`, and `readTicket` is configured: fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` (a sibling of `$N1_HOME/memory/$ID/`, so an archive can't sweep it in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
+**ID reuse check** — if `<input>` is a tracker ID and `readTicket` is configured, at any `step` (a reused key's old run can stop at `finish` or `investigation-deliverable`, N1-56): fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` (a sibling of `$N1_HOME/memory/$ID/`, so an archive can't sweep it in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
 ```bash
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/memory.sh"
@@ -52,7 +52,14 @@ CONTEXT_SECTION=$(sed -n '/^## Context$/,/^## /{/^## Context$/d;/^## /d;p}' "$N1
 ```
 If empty: skip Gate 1. Else populate template from frontmatter and print.
 
-**Not exists:** fresh start. Create `$N1_HOME/memory/<ID>/`.
+**Not exists:** fresh start. Before creating `$N1_HOME/memory/<ID>/`, check for a leftover working branch from another ticket that used this key (N1-56):
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/memory.sh"
+B="<TARGET>"; [ "$(git branch --show-current)" = "$B" ] && B=""
+n1_memory_stale_state "$N1_HOME/memory/$ID" "$B" ""
+```
+Output `branch`: tell the user `<TARGET>` already exists (locally or on origin) without memory for `<ID>`, so it may hold another ticket's commits; rename or delete it before the workspace step if it is not this ticket's. Headless: add that line to the run notes and continue. Never rename it here: a worktree may hold it. The current-branch guard skips a worktree already prepared on `<TARGET>` for this run. Then create `$N1_HOME/memory/<ID>/`.
 
 ## Loop-Counter Durability
 
