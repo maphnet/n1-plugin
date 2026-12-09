@@ -416,4 +416,9 @@ eq "n1-722: tail-worker denies push after backslash-newline before #" 2 "$(polx 
 eq "n1-722: tail-worker denies push after escaped-space comment" 2 "$(polx n1:tail-worker Bash 'echo \ # `git -C '"'a b'"' push`')"
 eq "n1-722: pr-worker allows commit heredoc with quote and semicolon" 0 "$(polx n1:pr-worker Bash "$(printf "git commit -F- <<'EOF'\nit's; done\nEOF")")"
 eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx n1:tail-worker Bash 'n1_review_pin x --confirmed')"
+# N1-722 CR-4: prose in a PR or commit body (a `| bash x |` table row, one apostrophe) must not make the command an interpreter
+for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
+    "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-722 CR-4: $w allows body prose: ${c:0:40}" 0 "$(polx $w Bash "$c")"; done
+done
 exit $FAIL

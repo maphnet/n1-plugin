@@ -711,7 +711,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None):
                             return n
                     skipped(body, i, live=live)
                     if bodies is not None:
-                        bodies.append(cmd[body:i])
+                        bodies.append((body, i))
                 pending = []
             else:
                 st["arith"] = st["arith"] or cmd.startswith("((", i)
@@ -874,15 +874,26 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
 def _doc_views(cmd: str):
     """N1-722: heredoc bodies of a command that hands text to an interpreter (any route: `bash <<E`, `. /dev/stdin <<E`,
     `cat <<E | bash`) may be shell code: their masked forms (quotes masked), to be read as commands. None when a body does not
-    lex as shell (known false deny: an interpreter heredoc with an unbalanced quote)."""
+    lex as shell (known false deny: an interpreter heredoc with an unbalanced quote). The sink is read from the command with its
+    bodies cut down to the delimiter line (CR-4): prose in a `gh pr create --body-file -` body never makes it an interpreter."""
     bodies: list = []
     _lex(cmd, ";", bodies)
+    if not bodies:
+        return []
+    head, last = [], 0
+    for a, b in bodies:
+        head.append(cmd[last:a])
+        head.append(cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1] + ("\n" if cmd[a:b].endswith("\n") else ""))
+        last = b
+    head.append(cmd[last:])
+    if _worker_sink(_mask("".join(head))) != 1:
+        return []
     docs = []
-    for b in bodies:
-        m, ok = _lex(b)
+    for a, b in bodies:
+        m, ok = _lex(cmd[a:b])
         if not ok:
             return None
-        docs += [m, _lex(b, " ")[0]]
+        docs += [m, _lex(cmd[a:b], " ")[0]]
     return docs
 
 
