@@ -59,6 +59,9 @@ nocheck "guard never writes step: escalated" 'n1_write_frontmatter' "$G"
 check "finish SKILL.md names the guard reference" 'references/ticket-watch-guard\.md' skills/n1-finish/SKILL.md
 check "architecture documents the finish guard" 'n1_tw_check_http_ro' references/architecture.md
 check "guard re-runs the ro check while the digest is pending" 'pending: true.*n1_tw_check_http_ro "<ID>"` again until' "$G"
+check "guard merges extra digests with the file-write mechanism only" 'merge each extra digest into `M/ticket-watch-paused.json` with the file-write mechanism.*never pass digest JSON through a shell command or heredoc' "$G"
+check "guard caps the pending re-run loop" 'at most 5 re-runs.*more changes pending' "$G"
+check "guard posts the headless comment without a shell command" 'tracker comment operation, never a shell command' "$G"
 check "guard states pending or dropped in the question" 'state `pending` or `dropped: N`' "$G"
 nocheck "finish Step 1 no longer forbids a re-run outright" 'Do not re-run the call \(the cursor' "$F1"
 exit "$FAIL"
