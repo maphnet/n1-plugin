@@ -76,6 +76,7 @@ mkdir -p "$RT/.n1/cur" "$RT/.n1/app-ui" "$RT/.n1/orch"
 printf '{"ticketTagging":{"enabled":true,"service":"Assistant"}}' > "$RT/.n1/cur/config.json"
 printf '{"ticketTagging":{"enabled":true,"service":"app-ui"}}' > "$RT/.n1/app-ui/config.json"
 printf '{"repoPath":"/x"}' > "$RT/.n1/orch/config.json"
+mkdir -p "$RT/.n1/off"; printf '{"ticketTagging":{"enabled":false,"service":"Off"}}' > "$RT/.n1/off/config.json"
 resolve() { # <target> -> "<service>|<label>"
     (
         export HOME="$RT"; source lib/config.sh
@@ -85,7 +86,7 @@ resolve() { # <target> -> "<service>|<label>"
         printf '%s|%s' "$(sed -n 's/^TAGGING_SERVICE=//p' <<< "$out")" "$(sed -n 's/^TAGGING_LABEL=//p' <<< "$out")"
     )
 }
-for pair in '=Assistant|assistant' 'cur=Assistant|assistant' 'app-ui=app-ui|app-ui' 'orch=|' 'missing=|' '../cur=|'; do
+for pair in '=Assistant|assistant' 'cur=Assistant|assistant' 'app-ui=app-ui|app-ui' 'orch=|' 'missing=|' '../cur=|' '..=|' '.=|' 'off=Off|'; do
     target=${pair%%=*}; want=${pair#*=}; got=$(resolve "$target")
     if [ -n "$block" ] && [ "$got" = "$want" ]; then echo "PASS: Resolve TARGET_REPO='$target' -> '$want'"
     else echo "FAIL: Resolve TARGET_REPO='$target' -> '$got' (want '$want')"; FAIL=1; fi
