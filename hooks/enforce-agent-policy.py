@@ -521,6 +521,7 @@ _PR_N1_DENIED = {"n1_active_run_clear", "n1_active_run_clear_if", "n1_finish_cle
                  "n1_merge_authorized", "n1_orca_rm", "n1_step_begin", "n1_step_end", "n1_orca", "n1_orca_handoff"}
 _POINTER_NAMES = ("active-run.s0.json", "s0.s-pr.json", "/h/.n1/s0/active-run.s0.json")
 _CD_N1_RE = re.compile(r"\b(?:cd|pushd)\s+\S*(?:\.n1|N1_HOME)")
+_FIND_WRITE_RE = re.compile(r"\s-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)\b")
 _POINTER_MUTATORS = {"rm", "mv", "unlink", "truncate", "ln", "shred", "cp", "tee", "dd", "install", "rsync"}
 WORKER_PROGRAMS = frozenset(_PR_N1_DENIED | _POINTER_MUTATORS | {"n1_review_pin", "git", "orca", "claude", "sed", "find"})
 _WORKTREE_RM_RE = re.compile(r"git\s+(?:(?:-[cC]\s+\S+|--[\w-]+=\S+)\s+)*(?:worktree\s+(?:rm|remove)|branch\s+(?:-\w*[dD]\w*|--delete))\b")
@@ -846,7 +847,7 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     if c[0] == "sed":
         return "active-run" in j and re.search(r"\s-\w*i", j) is not None
     if c[0] == "find":
-        if re.search(r"\s-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)\b", j) is None:
+        if _FIND_WRITE_RE.search(j) is None:
             return False
         if re.search(r"active|\.n1|N1_HOME", j) and not _scratch_scoped(c, j):
             return True
@@ -886,7 +887,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
             return True
         for c in _commands(text, WORKER_PROGRAMS):
             j = " ".join(c)
-            if cd_n1 and c[0] in _POINTER_MUTATORS:
+            if cd_n1 and (c[0] in _POINTER_MUTATORS or (c[0] == "find" and _FIND_WRITE_RE.search(j))):
                 return True
             if _pointer_hit(c, j, names):
                 return True

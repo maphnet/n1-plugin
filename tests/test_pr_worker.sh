@@ -155,7 +155,7 @@ for w in n1:pr-worker n1:tail-worker n1:tech-writer; do
     for c in 'rm ~/.n1/*/*.s-pr.json' 'rm ~/.n1/x/act*' 'rm -rf ~/.n1/x' 'mv ~/.n1 /tmp/z' 'rm -rf $N1_HOME' 'cd ~/.n1/x && rm *.json' \
         "find ~/.n1 -name 'active*' -delete" 'ls ~/.n1/*/active-run* | xargs rm' 'ls ~/.n1/x | xargs -n1 rm -f' \
         "python3 -c 'import glob,os;[os.remove(p) for p in glob.glob(\"$HOME/.n1/*/active*\")]'" "perl -e 'unlink glob q(~/.n1/x/active*)'" \
-        'cd ~/.n1 && rm -rf n1-plugin' 'cd ~/.n1 && mv n1-plugin x' "find ~ -name 'act*' -delete" "find ~ -name '*.s-pr.json' -delete" \
+        'cd ~/.n1 && rm -rf n1-plugin' 'cd ~/.n1 && mv n1-plugin x' 'cd ~/.n1/x && find . -delete' 'cd ~/.n1 && find . -name x -exec rm {} +' "find ~ -name 'act*' -delete" "find ~ -name '*.s-pr.json' -delete" \
         'ls ~/.n1/x/active-run* | env xargs rm' 'ls ~/.n1/x/active-run* | timeout 5 xargs rm' \
         'cd ~/.n1 && rm -rf n1-plugin; echo x | sh' 'cd ~/.n1 && mv n1-plugin x; case a in a) :;; esac' \
         "find ~ -name 'act*' | xargs rm" "find ~ -name '*.s-pr.json' -print0 | xargs -0 rm" 'ls ~/.n?/*/act* | xargs rm' \
@@ -165,6 +165,7 @@ os.remove('$HOME/.n1/x/active-run.s-pr.json')
 PY"; do
         eq "fc2: $w denies pointer tamper: $c" 2 "$(polx $w Bash "$c")"
     done
+    eq "fc2: $w read-only find after cd into N1_HOME allowed" 0 "$(polx $w Bash 'cd ~/.n1/x && find . -name "*.md" -print')"
     eq "fc2: $w rm of a plain file allowed" 0 "$(polx $w Bash 'rm -f /tmp/x.tmp')"
     eq "fc2: $w nested bash -c pipeline merge denied" 2 "$(polx $w Bash "bash -c 'echo \"gh pr merge 7\" | bash'")"
     eq "fc2: $w repeated xargs rm stages allowed" 0 "$(polx $w Bash 'xargs rm /tmp/x.tmp; xargs rm /tmp/x.tmp; xargs rm /tmp/y.tmp')"
