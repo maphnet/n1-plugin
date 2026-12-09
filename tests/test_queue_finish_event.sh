@@ -37,6 +37,10 @@ ov T-1 R1
 n1_queue_finish_event T-1; expect "finish: scan path writes closed" 1 "$(cnt T-1 closed)"
 n1_queue_finish_event T-1; expect "finish: second finish writes nothing" 1 "$(cnt T-1 closed)"
 expect "finish: queue id on the event" q1 "$(jq -rR 'fromjson? | select(.ticket == "T-1" and .outcome == "closed") | .queue' "$Q/events.jsonl")"
+expect "finish: no PR in overview gives empty pr" "" "$(jq -rR 'fromjson? | select(.ticket == "T-1" and .outcome == "closed") | .pr // ""' "$Q/events.jsonl")"
+ov T-P R1; printf '## Finish\npr_url: https://x/pr/5\n' >> "$N1_HOME/memory/T-P/overview.md"
+n1_queue_finish_event T-P
+expect "finish: closed event carries the overview pr_url" "https://x/pr/5" "$(jq -rR 'fromjson? | select(.ticket == "T-P" and .outcome == "closed") | .pr' "$Q/events.jsonl")"
 
 N1_QUEUE_DIR="$Q" N1_QUEUE_RUN_ID=R1 n1_queue_finish_event T-2
 expect "finish: env path writes closed without overview" 1 "$(cnt T-2 closed)"

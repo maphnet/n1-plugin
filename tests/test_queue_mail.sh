@@ -120,6 +120,28 @@ test_send_argv() {
     has "argv: queue_done subject has no ticket" "<--subject><n1-queue send1: queue_done>" "$(cat "$ORCA_STUB_LOG")"
 }
 
+test_one_finished_mail_per_ticket() {
+    local q order
+    for order in "closed merged" "merged closed"; do
+        reset_stub
+        q=$(newq "one-${order// /-}" term_main)
+        reset_stub   # no prior pr line: the closed event's own pr decides, in either arrival order
+        for o in $order; do ev "$q" ticket_finished ticket=T-9 outcome=$o pr=https://x/pr/9; done
+        assert_eq "one finished: $order one send" 1 "$(calls)"
+        has "one finished: $order merged mail" "T-9 finished: merged https://x/pr/9" "$(cat "$ORCA_STUB_BODIES")"
+        lacks "one finished: $order no closed mail" "finished: closed" "$(cat "$ORCA_STUB_BODIES")"
+        assert_eq "one finished: $order events kept" 2 "$(wc -l < "$q/events.jsonl" | tr -d ' ')"
+    done
+    reset_stub
+    q=$(newq one-nopr term_main)
+    ev "$q" ticket_finished ticket=T-8 outcome=closed
+    has "one finished: closed without a PR still mails" "T-8 finished: closed" "$(cat "$ORCA_STUB_BODIES")"
+    reset_stub   # a pr line of an earlier run does not matter: only the closed event's own pr suppresses
+    printf '{"run_id":"R0","event":"ticket_finished","ticket":"T-7","outcome":"pr","pr":"u"}\n' >> "$q/events.jsonl"
+    ev "$q" ticket_finished ticket=T-7 outcome=closed
+    has "one finished: earlier-run pr line does not suppress" "T-7 finished: closed" "$(cat "$ORCA_STUB_BODIES")"
+}
+
 test_no_handle_no_mail() {
     reset_stub
     local q; q=$(newq none1)
@@ -448,6 +470,7 @@ test_status_line
 test_type_table
 test_send_argv
 test_no_handle_no_mail
+test_one_finished_mail_per_ticket
 test_silent_events
 test_send_failure
 test_failure_reason

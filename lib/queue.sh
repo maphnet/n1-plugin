@@ -2485,6 +2485,9 @@ _n1_queue_mail() {
     esac
     type=$(_n1_queue_mail_type "$ev" "$out" "$reason")
     [ -n "$type" ] || return 0
+    # N1-761: a closed event carrying a pr (n1_queue_finish_event reads it from overview.md) is not mailed: the
+    # runner's merged mail is the one finished mail, whatever the arrival order.
+    [ "$ev" = ticket_finished ] && [ "$out" = closed ] && [ -n "$pr" ] && return 0
     if [ "$ev" = escalated ]; then
         # N1-241 dedupe, as the watch: one mail per ticket+outcome+untruncated reason.
         key="$t"$'\t'"$out"$'\t'"$full"
@@ -2598,7 +2601,7 @@ n1_queue_finish_event() {
     [ -e "$d/.chained-$t" ] && return 0
     _n1_queue_finished_logged "$d/events.jsonl" "$run" "$t" closed && return 0
     n1_queue_event "$d/events.jsonl" "$(n1_read_frontmatter "$qmd" queue_id 2>/dev/null)" "$run" ticket_finished \
-        ticket="$t" outcome=closed session="${N1_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
+        ticket="$t" outcome=closed pr="$(n1_queue_child_pr_url "${N1_HOME:-}/memory/$t/overview.md")" session="${N1_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:-}}"
     return 0
 }
 
