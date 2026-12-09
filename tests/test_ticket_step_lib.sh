@@ -90,13 +90,21 @@ eq "envelope: local testing defaults to true" "true" "$(jq -r '.config_snapshot.
 
 # --- ticket_url writer (CR-5): any run that ends with a tracker ID ---
 printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
-echo '{"tracker":{"type":"jira"}}' > "$N1_HOME/config.json"
-echo 'https://x.atlassian.net/' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
-eq "ticket_url: jira base_url -> /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
+echo 'https://x.atlassian.net/' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
+eq "ticket_url: tracker.mcp set -> /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 eq "ticket_url: instance-url.txt consumed" "no" "$([ -f "$MEM/instance-url.txt" ] && echo yes || echo no)"
-echo '{"tracker":{"type":"youtrack"}}' > "$N1_HOME/config.json"
-echo 'https://yt.example.com' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
-eq "ticket_url: youtrack -> /issue/<ID>" "https://yt.example.com/issue/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+has "persist: fixed jcm getCurrentUser op" "$OUT" "GET_USER_OP=jcm_getCurrentUser"
+has "persist: fixed jcm assign op" "$OUT" "ASSIGN_OP=jcm_editIssue"
+has "persist: fixed jcm read op" "$OUT" "READ_OP=jcm_getIssue"
+eq "persist: no gap warning line" "" "$(grep '^Warning: tracker.assignToCreator' <<<"$OUT")"
+printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
+echo '{"tracker":{"type":"youtrack","operations":{"getCurrentUser":"get_current_user"}}}' > "$N1_HOME/config.json"
+echo 'https://yt.example.com' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
+eq "ticket_url: no tracker.mcp -> nothing written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+has "persist: no tracker.mcp -> empty getCurrentUser op (stale keys ignored)" "$OUT" "GET_USER_OP=
+"
+echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
 printf -- '---\n---\n' > "$MEM/overview.md"; echo 'https://x.com/$(id)' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
 eq "ticket_url: URL with shell characters is not written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"
