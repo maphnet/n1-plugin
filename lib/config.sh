@@ -1703,7 +1703,7 @@ _n1_owner_alive() {
 
 # n1_owner_check <ID> (N1-308): does another live session run n1-start on <ID>? Scans
 # $N1_HOME/active-run.*.json; prints owner:self | owner:free | owner:stale-takeover, or
-# owner:live <sid> <pid> with rc 1. Never an owner: own-sid file, runId n1-finish or n1-review (run markers),
+# owner:live <sid> <pid> with rc 1. Never an owner: own-sid file, runId n1-finish (n1_finish_mark),
 # pid == $PPID (this claude process under a new sid), missing/non-numeric pid (legacy pointer).
 # Dead pid: stale, left on disk; the caller's own n1_active_run_write takes over. Headless live: also
 # prints a HEADLESS ESCALATION line and appends to overview.md only when it already exists (no new
@@ -1724,7 +1724,7 @@ n1_owner_check() {
             < <(jq -r '(.ticketId // ""), (.runId // ""), ((.pid // "") | tostring)' "$f" 2>/dev/null) || :
         [ -n "$t" ] && [ "$t" = "$id" ] || continue
         [ "$fsid" = "$sid" ] && { own=1; continue; }
-        case "$r" in n1-finish|n1-review) continue ;; esac
+        [ "$r" = n1-finish ] && continue
         case "$p" in ''|*[!0-9]*) continue ;; esac
         [ "$p" = "$PPID" ] && { own=1; continue; }
         if _n1_owner_alive "$p"; then
