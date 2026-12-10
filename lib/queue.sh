@@ -922,13 +922,27 @@ n1_queue_eligible_rows() {
 }
 
 n1_queue_gated_expire() {
-    # Usage: n1_queue_gated_expire <queue.md> — N1-303: the runner's bounded wait ran out with no pending row
+    # Usage: n1_queue_gated_expire <queue.md> [merge] — N1-303: the runner's bounded wait ran out with no pending row
     # eligible; every pending row left (all gated on a ## Schedule predecessor) is skipped. It stays tagged.
-    local q="$1" num t p st blk
+    # N1-768: the Reason names the first predecessor that is not released. done-before-run, no-pr, pr with Runs Outcome
+    # merged (a merged row keeps Plan status pr) and escalated obsolete (N1-362) count as released, as in
+    # n1_queue_eligible_rows (merge: true|false|<home-predicate> as there, default true; a pr predecessor in a home that
+    # does not merge counts as released). Reads queue.md only (no gh).
+    local q="$1" merge="${2:-true}" num t p st blk mrg home
     while IFS=$'\t' read -r num t _; do
         blk=""
         for p in $(n1_queue_schedule_rows "$q" | awk -F'\t' -v t="$t" '$1 == t { gsub(/,/, " ", $2); print $2 }'); do
             st=$(n1_queue_ticket_status "$q" "$p")
+            [ "$st" = escalated ] && n1_queue_ticket_obsolete "$q" "$p" && continue
+            if [ "$st" = pr ]; then
+                mrg=$merge
+                if [ "$merge" != true ] && [ "$merge" != false ]; then
+                    home=$(n1_queue_pending_rows "$q" '.*' | awk -F'\t' -v t="$p" '$2 == t { print $4; exit }')
+                    mrg=false; "$merge" "$home" && mrg=true
+                fi
+                [ "$mrg" = true ] || continue
+                [ "$(_n1_queue_run_outcome "$q" "$p")" = merged ] && continue
+            fi
             case "$st" in done-before-run|no-pr) ;; *) blk="$p"; break ;; esac
         done
         n1_queue_row_status "$q" "$num" skip "predecessor ${blk:+$blk }not released (not at PR or not merged)"
