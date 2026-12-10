@@ -59,6 +59,17 @@ cat > "$T/view/5.json" <<EOF
  {"name":"notify","status":"in_progress","conclusion":"","databaseId":13,"steps":[]}]}
 EOF
 printf 'not json' > "$T/view/6.json"
+cat > "$T/view/21.json" <<EOF
+{"status":"in_progress","jobs":[$DONE_OK,{"name":"deploy","status":"queued","conclusion":"","databaseId":11,"steps":[]}]}
+EOF
+cat > "$T/view/22.json" <<EOF
+{"status":"in_progress","jobs":[{"name":"deploy","status":"in_progress","conclusion":"","databaseId":11,
+ "steps":[{"name":"Apply","status":"in_progress","conclusion":"","startedAt":"$(iso 660 | sed 's/Z$/.123Z/')"}]}]}
+EOF
+cat > "$T/view/23.json" <<EOF
+{"status":"in_progress","jobs":[{"name":"smoke\u001b[31m","status":"completed","conclusion":"failure","databaseId":"12;id",
+ "steps":[{"name":"Run","status":"completed","conclusion":"failure","startedAt":"$(iso 300)"}]}]}
+EOF
 
 out=$(classify 0 "queued $R/1")
 expect "queued run -> queued" "queued" "$(first "$out")"
@@ -116,6 +127,13 @@ expect "env cap 3: 2 extensions done -> progressing" "progressing" "$(first "$ou
 out=$(export N1_DEPLOY_STUCK_SECONDS=abc; classify 0 "in_progress $R/4")
 expect "bad env threshold falls back to 600" "stuck" "$(first "$out")"
 
+out=$(classify 0 "in_progress $R/21")
+expect "run between jobs (no job in_progress, a later job queued) -> queued" "queued" "$(first "$out")"
+out=$(classify 0 "in_progress $R/22")
+expect "startedAt with fractional seconds is parsed -> stuck" "stuck" "$(first "$out")"
+out=$(classify 0 "in_progress $R/23")
+has_line "control chars in names become spaces; non-numeric job id is dropped" "stuck	$R/23	smoke [31m/Run	" "$out"
+
 # Wiring: n1-release Step 8/9 (AC1, AC2, AC5, AC6)
 R4=skills/n1-release/steps/04-report.md
 has_text "release Step 8 classifies pending runs" "n1_classify_deploy_runs <extensions-done>" "$R4"
@@ -123,6 +141,8 @@ has_text "release Step 8 extends with grace 0 and 8 minutes" "<grace>\` = \`0\` 
 has_text "release Step 9 lists the waiting value" "\`waiting for approval — <run URL>\`" "$R4"
 has_text "release Step 9 lists the queued value" "\`queued — <run URL>\`" "$R4"
 has_text "release Step 9 lists the stalled value" "\`stalled at <job>/<step> — <run URL>\`" "$R4"
+has_text "release fences the stuck log excerpt" "n1_fence_untrusted 'CI LOG'" "$R4"
+has_text "finish fences the log excerpts" "n1_fence_untrusted 'CI LOG'" "$D3"
 has_text "release Step 8b skips on the new outcomes" "a deploy failure, timeout, queued, waiting, stalled or unverified watch skips this step" "$R4"
 
 # Wiring: n1-finish Step 3 and queue chain (AC1, AC5, AC6)

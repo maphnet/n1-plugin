@@ -172,7 +172,8 @@ n1_wait_release_runs() {
 # gh run view --json status,jobs -> "<label>\t<job>/<step>\t<log-job-id>" (N1-732). Args: $now, $lim (seconds).
 _N1_DEPLOY_CLASSIFY_JQ='
 def bad: . == "failure" or . == "timed_out" or . == "cancelled";
-def clean: gsub("[\t\n\r]"; " ");
+def clean: gsub("[\u0000-\u001f\u007f]"; " ") | .[0:100];
+def jid: if type == "number" then tostring else "" end;
 (.jobs // []) as $j
 | ([$j[] | select(.status == "in_progress")] | length) as $inp
 | if .status == "waiting" or ($inp == 0 and any($j[]; .status == "waiting")) then "waiting\t\t"
@@ -186,8 +187,8 @@ def clean: gsub("[\t\n\r]"; " ");
         | {job: $jn, step: .name}][0]) as $s
     | ([$j[] | select(.status == "completed") | .databaseId][-1]) as $last
     | if $f then
-        "stuck\t\($f.name | clean)/\(([($f.steps // [])[] | select((.conclusion // "") | bad)][0].name // "") | clean)\t\($f.databaseId // "")"
-      elif $s then "stuck\t\($s.job | clean)/\($s.step | clean)\t\($last // "")"
+        "stuck\t\($f.name | clean)/\(([($f.steps // [])[] | select((.conclusion // "") | bad)][0].name // "") | clean)\t\($f.databaseId | jid)"
+      elif $s then "stuck\t\($s.job | clean)/\($s.step | clean)\t\($last | jid)"
       else "progressing\t\t" end
   end'
 
@@ -212,8 +213,8 @@ n1_classify_deploy_runs() {
         read -r st url _ <<<"$line"
         case "$st" in in_progress|queued|waiting|pending|requested) ;; *) continue ;; esac
         id=${url##*/}; out=""
-        [[ "$id" =~ ^[0-9]+$ ]] && out=$(timeout 30 gh run view "$id" --json status,jobs 2>/dev/null \
-            | jq -r --argjson now "$now" --argjson lim "$lim" "$_N1_DEPLOY_CLASSIFY_JQ" 2>/dev/null)
+        [[ "$id" =~ ^[0-9]+$ ]] && { out=$(timeout 30 gh run view "$id" --json status,jobs 2>/dev/null \
+            | jq -r --argjson now "$now" --argjson lim "$lim" "$_N1_DEPLOY_CLASSIFY_JQ" 2>/dev/null) || out=""; }
         case "$out" in waiting$'\t'*|queued$'\t'*|stuck$'\t'*|progressing$'\t'*) ;; *) out=$'progressing\t\t' ;; esac
         l=${out%%$'\t'*}
         rows+="$l"$'\t'"$url"$'\t'"${out#*$'\t'}"$'\n'
