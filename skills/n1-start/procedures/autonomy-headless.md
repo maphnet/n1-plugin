@@ -65,11 +65,10 @@ Then continue the run — do not escalate, do not end — unless the recommended
    ```bash
    source ~/.n1/preamble.sh
    BLOCKED_STATUS=$(n1_config_val '.tracker.statuses.blocked')
-   TRACKER_TYPE=$(n1_config_val '.tracker.type')
-   printf 'BLOCKED_STATUS=%s\nTRACKER_TYPE=%s\n' "$BLOCKED_STATUS" "$TRACKER_TYPE"
+   printf 'BLOCKED_STATUS=%s\n' "$BLOCKED_STATUS"
    ```
    - Read `BLOCKED_STATUS=` from the command output above (never from memory or config recall); if it is empty: outcome is `skipped:no-blocked-status`; do not move.
-   - Otherwise the move is **mandatory** (not best-effort — this differs from the comment below): on Jira, call `mcp__<tracker.mcp>__<operations.getTransitions>` first to find the transition ID targeting `BLOCKED_STATUS`, then call `mcp__<tracker.mcp>__<operations.moveStatus>`; on other trackers call `moveStatus` directly with `BLOCKED_STATUS`. Do not overwrite the existing `original_status` frontmatter. Outcome is `moved` on success, `failed:<error>` on any tool-call error.
+   - Otherwise the move is **mandatory** (not best-effort — this differs from the comment below): call `mcp__<tracker.mcp>__jcm_getTransitions` first to find the transition ID targeting `BLOCKED_STATUS`, then call `mcp__<tracker.mcp>__jcm_transitionIssue`. Do not overwrite the existing `original_status` frontmatter. Outcome is `moved` on success, `failed:<error>` on any tool-call error.
 2. Append to `## Escalations` in `$N1_HOME/memory/$ID/overview.md`, including the resolved outcome:
    ```bash
    source ~/.n1/preamble.sh; source "$N1_ROOT/lib/memory.sh"
@@ -81,7 +80,7 @@ Then continue the run — do not escalate, do not end — unless the recommended
    printf 'N1_QUEUE_TAG=%s\n' "${N1_QUEUE_TAG:-}"
    ```
    Empty -> skip (not launched by a tag-mode queue). Otherwise read and follow `<N1_ROOT>/skills/n1-queue/procedures/release-tag.md` with `ID`, `TAG=<N1_QUEUE_TAG>`, `OVERVIEW=$N1_HOME/memory/$ID/overview.md`; keep its `TAG_RELEASE` outcome for the comment.
-4. Post a comment via `mcp__<tracker.mcp>__<operations.addComment>` (best-effort — a failure here never blocks the escalation):
+4. Post a comment via `mcp__<tracker.mcp>__jcm_addComment` (best-effort — a failure here never blocks the escalation):
    ```
    N1 [headless] <step>: <one-line reason>
    <question(s) and options, one per line>
@@ -90,7 +89,7 @@ Then continue the run — do not escalate, do not end — unless the recommended
    Resume: /n1:n1-start <ID>
    n1-esc:<ID>:<step>
    ```
-   The last line is an idempotency marker. Before posting on YouTrack, fetch comments via `mcp__<tracker.mcp>__<operations.getComments>` and skip if any comment contains `n1-esc:<ID>:<step>`. On Jira, skip the duplicate check (no listed getComments op) and post directly.
+   The last line is an idempotency marker. Post directly (no duplicate check).
    Include the `Queue tag removed` line only when the release outcome is `removed`; omit it otherwise.
 5. Branch on `N1_UNATTENDED`:
 

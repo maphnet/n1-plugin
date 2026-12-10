@@ -168,35 +168,31 @@ n1_write_signals "$INV_FILE" "unknowns_resolved=${UNKNOWNS_ANSWERED}/${UNKNOWNS_
 
 **Phase 3 — Tracker Enrichment**
 
-**Gate** (skip if any fails): tracker ticket ID exists; (`ticketEnrichment.enabled !== false` OR `N1_QUEUE_RUN_ID` is set); `tracker.operations.editTicket` OR `tracker.operations.addComment` exists.
+**Gate** (skip if any fails): tracker ticket ID exists; (`ticketEnrichment.enabled !== false` OR `N1_QUEUE_RUN_ID` is set); `tracker.mcp` configured.
 
 ```bash
 source ~/.n1/preamble.sh
 ENRICHMENT_ENABLED=$(n1_config_val ".ticketEnrichment.enabled" "$N1_HOME/config.json")
-HAS_EDIT=$(n1_config_val ".tracker.operations.editTicket" "$N1_HOME/config.json")
-HAS_COMMENT=$(n1_config_val ".tracker.operations.addComment" "$N1_HOME/config.json")
 TRACKER_MCP=$(n1_config_val ".tracker.mcp" "$N1_HOME/config.json")
-TRACKER_TYPE=$(n1_config_val ".tracker.type" "$N1_HOME/config.json")
 KB_ENABLED=$(n1_config_val ".kb.enabled" "$N1_HOME/config.json")
-HAS_CREATE_ARTICLE=$(n1_config_val ".tracker.operations.createArticle" "$N1_HOME/config.json")
 QUEUE_RUN=$([ -n "$N1_QUEUE_RUN_ID" ] && echo "true" || echo "false")
-echo "ENRICHMENT_ENABLED=$ENRICHMENT_ENABLED HAS_EDIT=$HAS_EDIT HAS_COMMENT=$HAS_COMMENT KB_ENABLED=$KB_ENABLED HAS_CREATE_ARTICLE=$HAS_CREATE_ARTICLE QUEUE_RUN=$QUEUE_RUN"
+echo "ENRICHMENT_ENABLED=$ENRICHMENT_ENABLED TRACKER_MCP=$TRACKER_MCP KB_ENABLED=$KB_ENABLED QUEUE_RUN=$QUEUE_RUN"
 ```
 
-**3-i. KB auto-publish** (gate: `kb.enabled==true` AND `tracker.operations.createArticle` exists):
+**3-i. KB auto-publish** (gate: `kb.enabled==true` AND `TRACKER_MCP` non-empty):
 
 **Intent gate:** check ticket.md for explicit intent to publish to KB/Confluence/wiki. Positive: "publish to Confluence", "create KB article", "document in wiki". Non-positive: researching existing KB, no mention of publishing. If intent NOT detected: `KB_ARTICLE_LINK=""`, skip to 3-ii.
 
-**Idempotency:** search for existing article titled `"Investigation: <title> (<ID>)"` (Jira: CQL; YouTrack: search_articles). If found: set `KB_ARTICLE_LINK` to URL, skip creation.
+**Idempotency:** search for existing article titled `"Investigation: <title> (<ID>)"` with `mcp__<tracker.mcp>__jcm_searchArticles` (CQL). If found: set `KB_ARTICLE_LINK` to URL, skip creation.
 
-**Create article:** title = `"Investigation: <title> (<ID>)"`, body = full investigation.md content. Jira: call createArticle with cloudId, spaceId, title, body. YouTrack: call createArticle with project, summary, content. Set `KB_ARTICLE_LINK`. On failure: log warning, set `KB_ARTICLE_LINK=""`.
+**Create article:** title = `"Investigation: <title> (<ID>)"`, body = full investigation.md content. call `mcp__<tracker.mcp>__jcm_createArticle` with spaceId, title, body. Set `KB_ARTICLE_LINK`. On failure: log warning, set `KB_ARTICLE_LINK=""`.
 
-**3-ii. Description update** (when `HAS_EDIT` non-empty):
+**3-ii. Description update** (when `TRACKER_MCP` non-empty):
 
-1. Fetch current description via tracker MCP.
+1. Fetch current description via `mcp__<tracker.mcp>__jcm_getIssue`.
 2. Idempotency: skip if `*Investigation completed -- N1*` present.
 3. Extract from investigation.md: Summary, Findings (file:line preserved), Recommendations, Metrics (all), Next Steps, Background.
-4. Construct append content (Jira: plain bullets; YouTrack: checkboxes):
+4. Construct append content (plain bullets):
    ```
    ---
    *Investigation completed -- N1*
@@ -204,11 +200,11 @@ echo "ENRICHMENT_ENABLED=$ENRICHMENT_ENABLED HAS_EDIT=$HAS_EDIT HAS_COMMENT=$HAS
    ## Summary / ## Key Findings / ## Acceptance Criteria / ## Scope / ## Architectural Constraints / ## Metrics / ## Recommendations / ## Full Report (only when KB_ARTICLE_LINK non-empty)
    ```
    Derivation: AC = one verifiable criterion per recommendation. Scope-in = components from Findings. Scope-out = investigation boundaries. Constraints = invariants/dependencies from Findings. Full Report = KB_ARTICLE_LINK only.
-5. Call editTicket via tracker MCP (queue: `<N1_ROOT>/references/desc-hash-chain.md`). On failure: log warning, non-blocking.
+5. Call `mcp__<tracker.mcp>__jcm_editIssue` (queue: `<N1_ROOT>/references/desc-hash-chain.md`). On failure: log warning, non-blocking.
 
-**3-iii. Comment** (when `HAS_COMMENT` non-empty):
+**3-iii. Comment** (when `TRACKER_MCP` non-empty):
 
-Post comment: `**Investigation Results (N1)**\n**Question:** ...\n**Summary:** ...\n**Findings:** ...\n**Metrics:** ...\n**Recommendations:** ...\n**Next Steps:** ...`. On failure: log warning, non-blocking. Spike variant: add `**Verdict:** <verdict>` and `**Branch:** <the **Prototype:** value from investigation.md>` after **Summary**.
+Post via `mcp__<tracker.mcp>__jcm_addComment`: `**Investigation Results (N1)**\n**Question:** ...\n**Summary:** ...\n**Findings:** ...\n**Metrics:** ...\n**Recommendations:** ...\n**Next Steps:** ...`. On failure: log warning, non-blocking. Spike variant: add `**Verdict:** <verdict>` and `**Branch:** <the **Prototype:** value from investigation.md>` after **Summary**.
 
 **Phase 4 — Discussion**
 
@@ -236,9 +232,8 @@ source ~/.n1/preamble.sh
 OVERVIEW="$N1_HOME/memory/$ID/overview.md"
 ORIGINAL_STATUS=$(n1_read_frontmatter "$N1_HOME/memory/$ID/overview.md" "original_status")
 TRACKER_MCP=$(n1_config_val ".tracker.mcp" "$N1_HOME/config.json")
-HAS_MOVE=$(n1_config_val ".tracker.operations.moveStatus" "$N1_HOME/config.json")
 grep -q '^## Decision Ledger' "$OVERVIEW" 2>/dev/null || printf '\n## Decision Ledger\n\n| Step | Category | Tier | Tag | Question | Chosen | Alternatives | Reason | Rungs Tried |\n|------|----------|------|-----|----------|--------|--------------|--------|-------------|\n' >> "$OVERVIEW"
-if [ -n "$ORIGINAL_STATUS" ] && [ -n "$TRACKER_MCP" ] && [ -n "$HAS_MOVE" ]; then
+if [ -n "$ORIGINAL_STATUS" ] && [ -n "$TRACKER_MCP" ]; then
     CHOSEN="Restore to original status ($ORIGINAL_STATUS)"
 else
     CHOSEN="Leave as-is (no original_status captured)"
@@ -269,21 +264,19 @@ When `IMPLEMENTABLE!=true`: "What next? 1 — Close ticket [/ 2 — Restore to o
 
 **If: Create new implementation ticket:**
 1. Derive title from first recommendation (~80 chars) or ask user.
-2. Construct description: `"Follows investigation <ID>\n\n## Summary\n...\n## Acceptance Criteria\n...\n## Scope\n...\n## Context\n..."` (Jira: plain bullets; YouTrack: checkboxes). Tag `summary` and the description per `<N1_ROOT>/references/ticket-tagging.md` § Resolve. Spike variant: add the block from `procedures/spike.md` § Follow-up description.
-3. Call createIssue via tracker MCP with the type per `<N1_ROOT>/references/ticket-scope.md` § Free-form creation (parameters per § Create-call parameters). Then apply `<N1_ROOT>/references/ticket-tagging.md` § Label after create with `<newID>`.
-4. **Link:** if `tracker.operations.linkIssues` is configured (`LINK_OP=$(n1_config_val ".tracker.operations.linkIssues")`), call `mcp__<tracker.mcp>__<LINK_OP>`:
-   - **Jira:** call with `cloudId`, `inwardIssue: { key: "<ID>" }`, `outwardIssue: { key: "<newID>" }`, `type: { name: "Relates" }`.
-   - **YouTrack:** source = `<newID>`, target = `<ID>`, link type = `"depends on"` (already a valid YouTrack direction name — no remap needed), using the tool's own argument names.
+2. Construct description: `"Follows investigation <ID>\n\n## Summary\n...\n## Acceptance Criteria\n...\n## Scope\n...\n## Context\n..."` (plain bullets). Tag `summary` and the description per `<N1_ROOT>/references/ticket-tagging.md` § Resolve. Spike variant: add the block from `procedures/spike.md` § Follow-up description.
+3. Call `mcp__<tracker.mcp>__jcm_createIssue` with the type per `<N1_ROOT>/references/ticket-scope.md` § Free-form creation (parameters per § Create-call parameters). Then apply `<N1_ROOT>/references/ticket-tagging.md` § Label after create with `<newID>`.
+4. **Link:** call `mcp__<tracker.mcp>__jcm_addIssueLink` with `issueKey: <newID>`, `targetIssueKey: <ID>`, `linkType: "Relates"`.
 
-   If `linkIssues` is not configured, or the call fails, emit `> Warning: Could not link <newID> → <ID>: <error>`, then fall back to the `"Follows investigation <ID>"` line already present in the description (step 2) — do not block ticket creation.
-5. Add comment to original ticket: "Follow-up created: <newID> — <title>".
+   If the call fails, emit `> Warning: Could not link <newID> → <ID>: <error>`, then fall back to the `"Follows investigation <ID>"` line already present in the description (step 2) — do not block ticket creation.
+5. Add comment to original ticket via `mcp__<tracker.mcp>__jcm_addComment`: "Follow-up created: <newID> — <title>".
 6. Report: "Created follow-up **[<newID>](<url>)**: <title>, linked to <ID>."
 7. Post-action: ask what to do with investigation ticket (Close / Restore / Leave as-is). Apply close or restore logic below.
 
 **If: Convert to implementation:**
-1. Call editTicket to update type to "Task".
-2. Append to description (idempotency: skip if `*Converted to implementation -- N1*` present): `"*Converted to implementation -- N1*\n## Implementation Context\n...\n## Acceptance Criteria\n...\n## Investigation Findings\n..."` (Jira: plain bullets).
-3. Add comment: "Converted from investigation to implementation task."
+1. Call `mcp__<tracker.mcp>__jcm_editIssue` to update type to "Task".
+2. Append to description (idempotency: skip if `*Converted to implementation -- N1*` present): `"*Converted to implementation -- N1*\n## Implementation Context\n...\n## Acceptance Criteria\n...\n## Investigation Findings\n..."`.
+3. Add comment via `mcp__<tracker.mcp>__jcm_addComment`: "Converted from investigation to implementation task."
 4. Update overview.md frontmatter:
    ```bash
    source ~/.n1/preamble.sh
@@ -302,8 +295,8 @@ When `IMPLEMENTABLE!=true`: "What next? 1 — Close ticket [/ 2 — Restore to o
 
 ---
 
-**Close logic** (gate: `tracker.mcp` configured AND `tracker.statuses.done` present AND `tracker.operations.moveStatus` exists):
-- Jira: getTransitions → find done transition → moveStatus; then addComment. YouTrack: moveStatus with done state; then addComment. Failures: warn, non-blocking.
+**Close logic** (gate: `tracker.mcp` configured AND `tracker.statuses.done` present):
+- `jcm_getTransitions` → find done transition → `jcm_transitionIssue`; then `jcm_addComment`. Failures: warn, non-blocking.
 
-**Restore logic** (gate: `tracker.mcp` configured AND `ORIGINAL_STATUS` non-empty AND `tracker.operations.moveStatus` exists):
-- Jira: getTransitions → find ORIGINAL_STATUS transition → moveStatus; then addComment. YouTrack: moveStatus with ORIGINAL_STATUS; then addComment. Failures: warn, non-blocking.
+**Restore logic** (gate: `tracker.mcp` configured AND `ORIGINAL_STATUS` non-empty):
+- `jcm_getTransitions` → find ORIGINAL_STATUS transition → `jcm_transitionIssue`; then `jcm_addComment`. Failures: warn, non-blocking.

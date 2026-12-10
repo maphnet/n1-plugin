@@ -118,8 +118,7 @@ check "n1-queue blocker check still excludes blocked candidates" "excluded with 
 
 check "N1-757 D6: n1-finish links via jcm_addIssueLink, new ticket as source" 'jcm_addIssueLink. with .issueKey: <new ticket ID>., .targetIssueKey: <ID>., .linkType: "Relates".' skills/n1-finish/steps/05-telemetry-followup.md
 check "NP-239: n1-finish warns instead of skipping silently on link failure" "Could not link .+ → .+:" skills/n1-finish/steps/05-telemetry-followup.md
-check "NP-239: investigation-deliverable resolves link op from linkIssues" "tracker\.operations\.linkIssues" skills/n1-start/steps/investigation-deliverable.md
-check "NP-239 fix: investigation-deliverable Jira link payload includes cloudId" "cloudId\`, \`inwardIssue" skills/n1-start/steps/investigation-deliverable.md
+check "N1-757 D6: investigation follow-up links via jcm_addIssueLink, new ticket as source" 'jcm_addIssueLink. with .issueKey: <newID>., .targetIssueKey: <ID>., .linkType: "Relates".' skills/n1-start/steps/investigation-deliverable.md
 
 # N1-231: shared blocker-check lookup
 B=references/blocker-check.md
