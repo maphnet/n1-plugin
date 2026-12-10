@@ -63,7 +63,7 @@ When the mode is file, raw text or error tracker (not tracker ticket), read `ref
    - Inspect the fetched issue response for a `parent` field.
    - If absent or if `parent.key == ticketId`: skip entirely.
    - Fetch parent: call `mcp__<trackerMcp>__jcm_getIssue` with `issueKey: <parent.key>`. On failure: append `<!-- parent-context: fetch failed for <PARENT_ID> -->` to ticket.md and stop.
-   - Extract `parentTitle`, `parentDescription` (verbatim), `parentLinkedTickets` (link types: blocks, is blocked by, relates to, depends on, is depended on by — collect as `<LINK_ID>: <link title> (<link type>)` lines; exclude clones/is cloned by).
+   - Extract `parentTitle`, `parentDescription` (verbatim), `parentLinkedTickets`: call `mcp__<trackerMcp>__jcm_getIssueLinks` with `issueKey: <parent.key>` and map relations as in step 6 (blocks, is blocked by, relates to; exclude clones and duplicates); collect as `<LINK_ID>: <link title> (<link type>)` lines, with `-` as the title when the entry carries none. On failure or no qualifying link: `(none)`.
    - Append to ticket.md:
      ```
      ### Parent Context
