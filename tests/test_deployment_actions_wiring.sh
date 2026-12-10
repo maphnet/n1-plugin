@@ -349,6 +349,12 @@ check "parse include prod: dev-leftover:0 when no dev-only row" "^dev-leftover:0
 export GH_BODY="$T/body-rel.md" GH_EDITED="$T/edited-rel.md"
 check "Parse documents the dev-only split" 'name dev or development and no prod' "$P"
 
+# --- N1-730: Step 5 skip prompt names each skipped row's real phase; Tick may run on the .dev file
+check "walk skip prompt splits before deploy and before release" 'action\(s\) skipped and still unticked \(<a> before deploy, <b> before release\)\. Continue anyway\?' "$P"
+if grep -qF 'before-deploy action(s) skipped' "$P"; then echo "FAIL: walk skip prompt still says before-deploy only"; FAIL=1
+else echo "PASS: walk skip prompt drops the before-deploy-only wording"; fi
+check "tick documents the dev leftover file" 'release-actions\.tsv\.dev' "$P"
+
 # --- agents
 TW=$(split_cat "$T/tw.md" TW)
 check "tech-writer template has Deployment Actions" "^## Deployment Actions" "$TW"
