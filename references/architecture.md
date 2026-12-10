@@ -143,7 +143,7 @@ When `tracker.assignToCreator` is not `false` (default ON), tickets are assigned
 
 `jcm_addToActiveSprint` (`addToSprint`, N1-182) is always available on jc-mcp. It is called once with the ticket key at the end of `steps/ticket.md` (after the duplicate check) only when add-to-sprint is enabled in config; disabled → skipped silently. `ok:true` (added or `skipped`, e.g. Kanban) → one `## Progress` line; `ok:false` or tool error → one-line warning. Never prompts, non-fatal; the Blocked and resume moves do not call it.
 
-`jcm_getIssues` (`batchRead`, N1-701) is always available on jc-mcp. n1-queue goal mode calls it once with every pool key, `fields: ["description"]` and `maxDescriptionChars: 600` (`skills/n1-queue/steps/goal.md` § Batch read) when batch reads are enabled (the `lib/config.sh` default, N1-749). Disabled or failed → goal mode ranks from titles only and says so in the proposal.
+`jcm_getIssues` (`batchRead`, N1-701) is always available on jc-mcp. n1-queue goal mode calls it once with every pool key, `fields: ["description","comments"]` and `maxDescriptionChars: 600` (`skills/n1-queue/steps/goal.md` § Batch read), always (N1-756 dropped the enable gate). On failure → goal mode ranks from titles only and says so in the proposal.
 
 On brain-dump/file runs where the user opts to create a ticket, `n1-start` adopts the **created ticket ID** as the per-ticket memory `<ID>` and worktree name. An ID-Final invariant blocks any memory/worktree write until that ID is known; if state was already written under the provisional slug, the idempotent `Reconcile Memory ID & Branch` procedure moves the memory folder (inside `$N1_HOME/memory/`) and renames the worktree directory to the ticket-ID-based names.
 
