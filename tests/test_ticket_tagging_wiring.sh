@@ -20,14 +20,12 @@ check "Service line" '\*\*Service:\*\* <TAGGING_SERVICE>' "$R"
 check "no label when tagging disabled" '\[ "\$TAGGING_ENABLED" = true \] [|][|] TAGGING_LABEL=' "$R"
 check "label via update add op" '"labels":\[\{"add":"<TAGGING_LABEL>"\}\]' "$R"
 check "never fields.labels" 'Never pass labels under `fields`' "$R"
-check "jc-mcp only" 'starts with `jcm_`' "$R"
 check "ok:false is a failure" '`ok:false`' "$R"
 check "label failure warns" 'Warning: Could not label <KEY> with <TAGGING_LABEL>' "$R"
 check "label failure never blocks" 'No retry, no rollback, never block' "$R"
-check "YouTrack explicit skip" 'Service label skipped: YouTrack has no label operation' "$R"
+check "N1-755: label after create calls jcm_editIssue with issueKey" 'Call `mcp__<TRACKER_MCP>__jcm_editIssue` with `issueKey: <KEY>` and `update' "$R"
+check "N1-755: readiness write calls jcm_editIssue" 'one `mcp__<TRACKER_MCP>__jcm_editIssue` call with `issueKey: <KEY>`' "$R"
 check "creation only, adopted never labeled" 'adopted ticket.*never re-tagged or labeled' "$R"
-check "version-server jc-mcp creates are labeled" 'mcp__<VERSION_MCP>__jcm_editIssue' "$R"
-check "Rovo own-op creates get no label" 'created through the tracker.s own op.*no label' "$R"
 check "ticket-scope points at the reference" 'ticket-tagging\.md` § Resolve' references/ticket-scope.md
 check "ticket-scope points at label step" '§ Label after create' references/ticket-scope.md
 
@@ -129,7 +127,6 @@ check "follow-up markers keep the plain title" 'markers and the duplicate-check 
 check "follow-up label never changes the marker" 'never changes the line.s marker' "$F"
 check "follow-up adopted key is never labeled" 'adopted key is never labeled' "$F"
 check "follow-up labels before the marker rewrite" 'first apply .*Label after create.* Then rewrite the line as `- \[<KEY> unlinked\]' "$F"
-check "missing editTicket warns" 'tracker\.operations\.editTicket is not configured' "$R"
 check "collision note makes no guard claim" 'Nothing refuses this collision' "$R"
 lacks "no queue-guard claim" 'refuse a tag equal' "$R"
 lacks "no silent skip on missing editTicket" 'skip silently' "$R"
@@ -153,9 +150,6 @@ check "architecture names need-refine" 'need-refine' references/architecture.md
 check "readiness intro names the simple-exit write" 'simple-ticket exit' "$R"
 lacks "readiness intro no longer says only after the description Write" 'only after its description Write succeeded' "$R"
 check "readiness label means verdict at last refine" 'verdict at the last refine' "$R"
-check "readiness YouTrack skip warns once per run" 'Readiness label skipped: YouTrack has no label operation.*once per run' "$R"
-check "readiness no jc-mcp edit op warns once per run" 'Readiness label skipped: no jc-mcp edit operation.*once per run' "$R"
-check "readiness routes Rovo via version server" 'Readiness.*mcp__<VERSION_MCP>__jcm_editIssue|mcp__<VERSION_MCP>__jcm_editIssue.*readiness' "$R"
 check "readiness label names are reserved" 'reserved: never use either as a queue tag or service name' "$R"
 check "architecture names the readiness label" 'n1-ready' references/architecture.md
 

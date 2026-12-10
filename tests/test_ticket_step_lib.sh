@@ -31,6 +31,11 @@ has "intake: matched by type field" "$OUT" "TYPE_MATCHED_BY=type_field"
 has "intake: original status" "$OUT" "ORIGINAL_STATUS=Open"
 has "intake: not a story" "$OUT" "IS_STORY=false"
 has "intake: env read for the brief" "$OUT" $'QUEUE_RUN_ID=\nHEADLESS='
+ret '{"title":"Login fails","tags":[],"type":"bug","cloudId":"c-1","issue_type":"Task","subtask_count":0,"is_investigation":false,"original_status":"Open"}'
+OUT2=$(n1_ticket_intake '' 2>&1)
+case "$OUT2" in *CLOUD_ID*) no "intake: no CLOUD_ID line (N1-755 D1)";; *) ok "intake: no CLOUD_ID line (N1-755 D1)";; esac
+has "intake: LINKED_ERROR_URL follows TITLE (N1-755 D1)" "$OUT2" $'TITLE=Login fails\nLINKED_ERROR_URL='
+ret "$BUG"
 has "intake: valid override wins" "$(n1_ticket_intake investigation 2>&1)" "RESOLVED_TYPE=investigation"
 has "intake: override marks investigation" "$(n1_ticket_intake investigation 2>&1)" "INVESTIGATION_DETECTED=true"
 has "intake: unsubstituted placeholder override ignored" "$(n1_ticket_intake '<TYPE_OVERRIDE from input parsing, empty if none>' 2>&1)" "RESOLVED_TYPE=bug"

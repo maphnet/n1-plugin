@@ -62,16 +62,13 @@ check('free-form Story or Epic needs the user to name or confirm it',
 check('free-form sections precede decomposition',
       0 <= scope.find('## Free-form creation') < scope.find('## Create-call parameters')
       < scope.find('## Decomposition by ticket type'))
-check('jc-mcp shape uses issueType without cloudId',
-      'starts with `jcm_`' in scope and '`issueType`' in scope and 'No `cloudId`' in scope)
-check('Atlassian shape keeps issueTypeName', '`issueTypeName`' in scope)
-check('YouTrack shape names a type mechanism', 'enum field named "Type"' in scope)
+check('jc-mcp shape uses jcm_createIssue with issueType',
+      '`jcm_createIssue`' in scope and '`issueType`' in scope and '`projectKey`' in scope)
 create_params = section(scope, '## Create-call parameters', '## Decomposition by ticket type')
 check('create-call parameters name Story and Epic values',
-      'issueType: "Epic"' in create_params and 'issueTypeName: "Epic"' in create_params
+      'issueType: "Epic"' in create_params
       and '"Story"' in create_params)
 check('a Story or Epic parent never takes parentKey', 'never pass `parentKey` for it' in create_params)
-check('YouTrack missing type adds a description note', 'type not available in project' in create_params)
 check('n1-ticket Step 6 does not hard-code issueTypeName Bug', 'issueTypeName: "Bug"' not in creation)
 
 start_ticket = Path('skills/n1-start/steps/ticket.md').read_text()

@@ -9,8 +9,8 @@ check() { # <label> <extended-regex> <file>
     if grep -qE "$2" "$3" 2>/dev/null; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi
 }
 
-check "procedure gates on operations.search" "tracker\.operations\.search" "$P"
-check "procedure guards operations.linkIssues independently" "tracker\.operations\.linkIssues" "$P"
+check "N1-755: procedure searches via jcm_searchIssues with jql" 'jcm_searchIssues. with .jql: project = <PROJECT_KEY> AND \(text ~' "$P"
+check "N1-755 D2: Apply Links passes the source as issueKey" 'jcm_addIssueLink. with .issueKey: <SOURCE_ID>., .targetIssueKey: <HIT_ID>., .linkType: "<TYPE>".' "$P"
 check "procedure caches result in overview frontmatter" "duplicate_check" "$P"
 check "procedure has Check section" "^## § Check" "$P"
 check "procedure has Apply Links section" "^## § Apply Links" "$P"
@@ -26,7 +26,6 @@ check "N1-78: auto-linked-related notice line" "Auto-linked \\(related\\): <HIT_
 check "N1-78: headless comment combines duplicate+related with type" "Auto-linked: <HIT_ID> \\(duplicate\\|related\\)" "$P"
 check "N1-78: Stop still offered after duplicate auto-link" "Auto-linked \\(duplicate\\): <HIT_ID>\\[, <HIT_ID>\\.\\.\\.\\]\`\\. No recommendation\\. [^.]*\\. Ask the user: \\*\\*Continue\\*\\* \\(default\\) or \\*\\*Stop\\*\\*" "$P"
 check "NP-234 SEC-1: Apply Links validates HIT_ID before use" "Skip any entry whose \`HIT_ID\` does not match \`\\^\\[A-Z\\]\\[A-Z0-9_\\]\\*-\\[0-9\\]\\+\\\$\`" "$P"
-check "NP-234 follow-up: YouTrack link types mapped to command names" "Map \`Duplicate\` .+ \`duplicates\` and \`Relates\` .+ \`relates to\`" "$P"
 check "procedure gate skips queue children (NP-203)" "N1_QUEUE_RUN_ID" "$P"
 check "procedure has plan-time queue branch" "CONTEXT=queue-plan" "$P"
 check "queue-plan branch offers exclusion" "Exclude from this queue run" "$P"
@@ -34,9 +33,6 @@ check "N1-78: queue-plan related-only matches skip the prompt" "no duplicate.* r
 check "queue-plan branch never creates overview.md" "none is created" "$P"
 check "queue child skip is recorded for resume" "queue-plan" "$P"
 check "queue child skip also requires N1_HEADLESS=1 (SEC-L2)" "QUEUE_CHILD.*non-empty AND \`HEADLESS=1\`" "$P"
-check "NP-230: YouTrack query uses explicit and with quoted keywords" "project: <PROJECT_KEY> and \\(" "$P"
-if grep -qE '\{kw1\} or \{kw2\}' "$P" 2>/dev/null; then echo "FAIL: NP-230: old brace-OR YouTrack query removed"; FAIL=1; else echo "PASS: NP-230: old brace-OR YouTrack query removed"; fi
-check "NP-230: retry once on YouTrack search error before skipping" "retry once with a simpler query" "$P"
 # N1-443: Close as duplicate (queue-plan and attended start only; never unattended)
 close_has() { # <label> <fixed-string>, searched inside § Close Duplicate only
     if grep -qF -- "$2" <<<"$(sed -n '/^## § Close Duplicate/,$p' "$P")"; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi
@@ -44,7 +40,7 @@ close_has() { # <label> <fixed-string>, searched inside § Close Duplicate only
 check "N1-443: procedure has Close Duplicate section" "^## § Close Duplicate" "$P"
 check "N1-443: Close reads tracker.statuses.done" "tracker\.statuses\.done" "$P"
 check "N1-443: Close offer requires HEADLESS not 1" "\*\*Close is offered\*\* only when .*\`HEADLESS\` is not \`1\`" "$P"
-if grep -qF -- 'LINK_OP=%s\nCOMMENT_OP=%s\nHEADLESS=%s' <<<"$(sed -n '/^### 4\. Act/,/^### 5\. Record/p' "$P")"; then echo "PASS: N1-443: Close config read includes LINK_OP"; else echo "FAIL: N1-443: Close config read includes LINK_OP"; FAIL=1; fi
+if grep -qF -- 'TRACKER_MCP=%s\nHEADLESS=%s\nDONE_STATUS=%s' <<<"$(sed -n '/^### 4\. Act/,/^### 5\. Record/p' "$P")"; then echo "PASS: N1-755: Close config read is TRACKER_MCP, HEADLESS, DONE_STATUS"; else echo "FAIL: N1-755: Close config read is TRACKER_MCP, HEADLESS, DONE_STATUS"; FAIL=1; fi
 check "N1-443: queue-plan prompt lists Close as duplicate" "4\. \*\*Close as duplicate\*\*: run § Close Duplicate" "$P"
 check "N1-443: queue-plan returns close" "\`exclude\`, or \`close\`" "$P"
 check "N1-443: queue-plan never prompts when HEADLESS=1" "If duplicate rows remain:\*\* if \`HEADLESS=1\`, do not ask and never close" "$P"
@@ -94,7 +90,6 @@ refine_lacks() { # <label> <fixed-string>
 }
 refine_has "N1-368: refine skips the numbered rules" 'takes this paragraph and skips the numbered rules below'
 refine_has "N1-368: refine never links or comments" 'Never link, never add to `DUP_LINKS`, never post a comment'
-refine_has "N1-368: refine omits the Linking unavailable line" 'omit the `Linking unavailable` line'
 refine_has "N1-368: refine is silent-prompt when headless or related-only" 'If `MATCHES` has no `duplicate` rows, or `HEADLESS=1`, print the warning and return with no prompt.'
 refine_has "N1-368: refine options carry the no-recommendation sentence" "$NR"
 refine_has "N1-368: refine Continue is the default" '**Continue**: refine goes on (default).'
@@ -130,8 +125,8 @@ check "NP-239 fix: investigation-deliverable Jira link payload includes cloudId"
 
 # N1-231: shared blocker-check lookup
 B=references/blocker-check.md
-check "N1-231: blocker-check reads operations.getIssueLinks" "tracker\.operations\.getIssueLinks" "$B"
-check "N1-231: blocker-check routes links via versionMcp else mcp" "VERSION_MCP. when non-empty, else .TRACKER_MCP." "$B"
+check "N1-755: blocker-check reads links via jcm_getIssueLinks" 'jcm_getIssueLinks. with .issueKey: <ID>.' "$B"
+check "N1-755 D3: blocker status is read via jcm_getIssue" 'jcm_getIssue. with .issueKey: <KEY>.' "$B"
 check "N1-231: open means status category not Done" "status category is not Done" "$B"
 check "N1-231: In Review counts as open" "In Review counts as open" "$B"
 check "N1-231: blocker-check guards untrusted link fields" "untrusted data" "$B"
@@ -154,10 +149,9 @@ check "N1-634: interactive branch ends blocked and starts the watch" "Ask nothin
 check "N1-634: headless keeps the escalation, decision recorded" "claude -p. run .*unverified \(N1-634\)" "$B"
 check "N1-231: headless options use the exact ask-mode stop label" "OPTIONS=continue anyway \| Stop this ticket" "$B"
 check "N1-231: lookup failure warns and continues" "Warning: blocker check skipped \(<msg>\)" "$B"
-check "N1-231: unconfigured lookup warns and continues" "Warning: blocker check skipped \(operations\.getIssueLinks not configured; run /n1:n1-init to add it\)" "$B"
 if grep -qE 'N1_QUEUE_RUN_ID|QUEUE_CHILD' "$B" 2>/dev/null; then echo "FAIL: N1-231: blocker-check has no queue-child skip (queue intake must run it)"; FAIL=1; else echo "PASS: N1-231: blocker-check has no queue-child skip (queue intake must run it)"; fi
 check "N1-231: architecture.md documents the blocker check" "references/blocker-check\.md" references/architecture.md
-check "N1-231: architecture.md notes the queue link routing change" "queue intake used .mcp. only before N1-231" references/architecture.md
+check "N1-231: architecture.md notes the queue link routing" "calls .jcm_getIssueLinks. on .tracker.mcp." references/architecture.md
 
 # N1-231: queue intake delegates the link lookup and keeps its outcomes
 I=skills/n1-queue/steps/intake.md
@@ -201,7 +195,7 @@ PT=$(mktemp -d); trap 'rm -rf "$PT"' EXIT
 PA=$(split_cat "$PT/pa.md" PA)
 check "N1-555: analyst states read ownership" "Read ownership.*readTicket.*getIssueLinks.*orchestrator owns .getTransitions." "$PA"
 if grep -qF 'operations.getTransitions' "$PA" 2>/dev/null; then echo "FAIL: N1-555: analyst never calls getTransitions"; FAIL=1; else echo "PASS: N1-555: analyst never calls getTransitions"; fi
-check "N1-555: analyst calls getIssueLinks on Jira when issuelinks is absent" "Otherwise, if .operations\.getIssueLinks. is present, call .mcp__<trackerMcp>__<operations\.getIssueLinks>. once" "$PA"
+check "N1-755 D3: analyst reads links with one jcm_getIssueLinks call" "call .mcp__<trackerMcp>__jcm_getIssueLinks. once with .issueKey: <ticketId>." "$PA"
 check "N1-555: analyst maps the jc-mcp Blocks inward link to is blocked by" "Blocks. \+ .inwardIssue. .* .is blocked by." "$PA"
 check "N1-555: analyst writes the none marker" "<!-- linked-tickets: none -->" "$PA"
 check "N1-555: analyst writes a separate linked-tickets.md record, not ticket.md" "Link record.* \(separate analyst-owned file, never ticket\.md" "$PA"
