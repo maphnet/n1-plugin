@@ -555,9 +555,27 @@ for pre in "cat" "cat > doc.md" "cat >> \"\$OV\"" "tee f" "jq ." "gh pr create -
 done
 c="$(printf "gh pr comment 1 --body-file - <<'E'\nit doesn't regress\n| bash x | y |\nE")"
 eq "n1-781 AC2: n1:pr-worker allows prose body to: gh pr comment --body-file -" 0 "$(polx n1:pr-worker Bash "$c")"
+# N1-781 (SEC-1/SEC-2/TQ-1): a literal receiver word rebound to a shell, a kept delimiter line that continues a pipe into a
+# shell, a second heredoc stage to a non-literal receiver, and nested unlexable bodies deny; chained literal stages allow
+pl="git -C 'a b' push # it's; x"
+for pre in "cat() { bash; }; cat <<'E'" "function tee { bash; }; tee <<'E'" "hash -p /bin/bash cat; cat <<'E'" \
+    "alias cat=bash; cat <<'E'" "export PATH=/x:\$PATH; cat <<'E'" "coproc bash; cat <<'E' >&\"\${COPROC[1]}\"" \
+    "cat <<'E'; \$B <<'F'" "cat <<'E' && \$B <<-'F'"; do
+    c="$(printf "B=bash; %s\n%s\nE\n%s\nF" "$pre" "$pl" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-781 SEC-1: $w denies rebound/multi-heredoc: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+for d in cat tee jq; do
+    c="$(printf "$d <<'%s' |\n%s\n%s\nbash" "$d" "$pl" "$d")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-781 SEC-2: $w denies delimiter-continued pipe into shell ($d)" 2 "$(polx $w Bash "$c")"; done
+done
+for pre in "git add -A && git commit -F- <<'E'\nit's fine\nE" "cat <<'E' > a.md; cat <<'F' > b.md\nit's fine\nE\nit's fine\nF"; do
+    c="$(printf "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-781 TQ-1: $w allows chained literal receivers: ${pre:0:40}" 0 "$(polx $w Bash "$c")"; done
+done
 # N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s (sub-second clock), payload from a file (argv is too small)
 for r in "B=bash; \$B" cat; do
     { printf "%s <<'E'\n" "$r"; yes "it's a line; x" | head -n 13999; echo E; } > "$T/big.sh"
+    [ "$r" = cat ] && { printf "%s <<'E'\n" "$r"; i=0; while [ $i -lt 13999 ]; do echo "echo x $i"; i=$((i+1)); done; echo "it's"; echo E; } > "$T/big.sh"
     want=0; [ "$r" = cat ] || want=2
     for w in n1:pr-worker n1:tail-worker; do
         jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \

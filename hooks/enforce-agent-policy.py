@@ -870,6 +870,15 @@ def _literal_receiver(words) -> bool:
     return False
 
 
+_REBIND_RE = re.compile(
+    r"\w[\w.-]*\s*\(\s*\)|(?:^|[\s;&|({])(?:function|alias|hash|enable|shopt|coproc|mkfifo|exec|export|declare|typeset|local|readonly|eval|builtin|command|env)\b"
+    r"|(?:^|[\s;&|({])(?:PATH|BASH_ENV|ENV|SHELLOPTS)\+?=|[0-9]*[<>]&\s*(?!(?:[12]|-)(?:\s|$|[;&|]))\S")
+
+
+def _base(w: str) -> str:
+    return re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1]
+
+
 def _heredoc_literal_sink(masked_head: str) -> bool:
     """N1-781 (D1): True only when every stage that reads a heredoc body (a `<<` stage and every stage piped to or from it,
     `|` and `|&`; `||` is not a pipe) is a _literal_receiver without `<(`, `>(` or `$(`. Anything else, or no heredoc
@@ -893,6 +902,9 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
         if not prev_empty:
             cur.append(parts[i])
     chains.append(cur)
+    if _REBIND_RE.search(masked) or any(_base(w) in (_SHELLS - {".", "source"}) | _INTERPS or _base(w).startswith("python")
+                                       for w in re.findall(r"[^\s;&|<>()]+", masked)):
+        return False  # SEC-1: a receiver word may be rebound to a shell in the same command (function, alias, hash, PATH, coproc)
     found = False
     for chain in chains:
         if not any("<<" in s.replace("<<<", "") for s in chain):
@@ -975,7 +987,7 @@ def _doc_views(cmd: str):
     head, last = [], 0
     for a, b in bodies:
         head.append(cmd[last:a])
-        head.append(cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1] + ("\n" if cmd[a:b].endswith("\n") else ""))
+        head.append("\n" if cmd[a:b].endswith("\n") else "")  # SEC-2: no delimiter text, it would read as a pipe stage
         last = b
     head.append(cmd[last:])
     masked_head = _mask("".join(head))
