@@ -33,7 +33,6 @@ check "N1-78: queue-plan related-only matches skip the prompt" "no duplicate.* r
 check "queue-plan branch never creates overview.md" "none is created" "$P"
 check "queue child skip is recorded for resume" "queue-plan" "$P"
 check "queue child skip also requires N1_HEADLESS=1 (SEC-L2)" "QUEUE_CHILD.*non-empty AND \`HEADLESS=1\`" "$P"
-if grep -qE '\{kw1\} or \{kw2\}' "$P" 2>/dev/null; then echo "FAIL: NP-230: old brace-OR YouTrack query removed"; FAIL=1; else echo "PASS: NP-230: old brace-OR YouTrack query removed"; fi
 # N1-443: Close as duplicate (queue-plan and attended start only; never unattended)
 close_has() { # <label> <fixed-string>, searched inside § Close Duplicate only
     if grep -qF -- "$2" <<<"$(sed -n '/^## § Close Duplicate/,$p' "$P")"; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi

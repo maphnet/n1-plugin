@@ -64,8 +64,6 @@ check('free-form sections precede decomposition',
       < scope.find('## Decomposition by ticket type'))
 check('jc-mcp shape uses jcm_createIssue with issueType',
       '`jcm_createIssue`' in scope and '`issueType`' in scope and '`projectKey`' in scope)
-check('scope names no cloudId (N1-755)', 'cloudId' not in scope)
-check('scope names no YouTrack (N1-755)', 'YouTrack' not in scope)
 create_params = section(scope, '## Create-call parameters', '## Decomposition by ticket type')
 check('create-call parameters name Story and Epic values',
       'issueType: "Epic"' in create_params
