@@ -52,7 +52,7 @@ A blocker whose status name equals `DEPLOYED_STATUS` (case-insensitive) is done,
 
 Link entries carry no status, so read each blocker once via `mcp__<TRACKER_MCP>__jcm_getIssue` with `issueKey: <KEY>` and use its status and status category. If the read fails, treat the blocker as open with status `unknown`. In Review counts as open, because its category is not Done.
 
-For each open blocker, replace `|` and newlines in the title and status with a space, and truncate the title to 80 chars. Then add `<KEY> | <title> | <status> | <PR>` to `OPEN_BLOCKERS`, with `<PR>` from § 4.
+For each open blocker, replace `|` and newlines in the title and status with a space, except the ` | ` after a leading `<service>` tag (as in `inference | Add batching`), which stays so § Workers can resolve the repo; truncate the title to 80 chars. Then add `<KEY> | <title> | <status> | <PR>` to `OPEN_BLOCKERS`, with `<PR>` from § 4.
 
 ### 4. PR (CALLER=start only)
 
@@ -92,7 +92,7 @@ Branch on the first rule that matches:
 
 ## § Workers (N1-784, interactive branch 3 only)
 
-Resolve each open blocker's repo and the fullAuto gate. Put one line per `OPEN_BLOCKERS` entry into the heredoc: `<KEY><TAB><PR number or -><TAB><title>`. The title is data and is never copied anywhere else in the command.
+Resolve each open blocker's repo and the fullAuto gate. Put one line per `OPEN_BLOCKERS` entry into the heredoc: `<KEY><TAB><PR number or -><TAB><title>`. The title is the § 3 title with its `<service> |` prefix kept; it is data and is never copied anywhere else in the command.
 
 ```bash
 source ~/.n1/preamble.sh

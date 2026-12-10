@@ -300,8 +300,8 @@ n1_spawn_worker() {
     # target. yes = after handoff:ok, write this session's handle to <home>/memory/<KEY>/.notify-handle (the run
     # mails it); no = remove a handle the handoff wrote. Prints one line, rc 0:
     #   spawn:ok <workspace> <handle> mail:yes|mail:no | spawn:skip (covered|workspace) | spawn:failed (<reason>)
-    # covered = a workspace exists and its handle is this session's. ok + parent: "spawned: <KEY> <workspace>" is
-    # appended to the caller's memory/<parent>/overview.md (D12). Skills call this, never n1_orca_handoff (W1).
+    # covered = a workspace exists and its handle is this session's. ok + parent: "spawned: <KEY> <workspace> <handle>" (covered: the
+    # existing record) is appended to the caller's memory/<parent>/overview.md (D12). Skills call this, never n1_orca_handoff (W1).
     local key="${1:-}" home="${2:-}" mail="${3:-}" parent="${4:-}" cur repo="" out name
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || { echo "spawn:failed (invalid ticket id)"; return 0; }
     case "$mail" in yes|no) ;; *) echo "spawn:failed (invalid mail)"; return 0 ;; esac
@@ -335,10 +335,18 @@ n1_spawn_worker() {
         echo "spawn:${r#handoff:} mail:$m"
     )
     printf '%s\n' "$out"
+    [ -n "$parent" ] && [ -f "$cur/memory/$parent/overview.md" ] || return 0
+    local ov="$cur/memory/$parent/overview.md" hdl="" line=""
     case "$out" in
-        "spawn:ok "*) read -r _ name _ <<<"$out"
-            [ -n "$parent" ] && [ -f "$cur/memory/$parent/overview.md" ] \
-                && printf 'spawned: %s %s\n' "$key" "$name" >> "$cur/memory/$parent/overview.md" ;;
+        "spawn:ok "*) read -r _ name hdl _ <<<"$out"
+            [[ "$hdl" =~ ^[A-Za-z0-9._:-]+$ ]] || hdl=""
+            line="spawned: $key $name${hdl:+ $hdl}" ;;
+        "spawn:skip (covered)")
+            # N1-784 CR-5: a worker another ticket of this session started also resumes this parent; reuse its record.
+            grep -qE "^spawned: $key( |$)" "$ov" && return 0
+            line=$(grep -hm1 -E "^spawned: $key " "$cur"/memory/*/overview.md 2>/dev/null)
+            [ -n "$line" ] || line="spawned: $key covered" ;;
     esac
+    [ -z "$line" ] || printf '%s\n' "$line" >> "$ov"
     return 0
 }

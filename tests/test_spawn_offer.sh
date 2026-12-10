@@ -37,6 +37,9 @@ TAB=$'\t'
 
 # ---- n1_key_repo (D8) ----
 eq "R1: service prefix resolves to its repo" "$ROOT/inf${TAB}$T/repos/inf" "$(kr VEL-1 'inference | Add batching')"
+eq "R1b (CR-1): the § 3 sanitized title (extra pipes removed, service prefix kept) resolves" "$ROOT/inf${TAB}$T/repos/inf" "$(kr VEL-1 'inference | Add batching v2 x')"
+eq "R1c (SEC-1): service whose home owns another projectKey -> unresolved" "rc1" "$(kr N1-4 'inference | Add batching')"
+eq "R1d (SEC-1): service tag of another repo cannot move the key into it" "rc1" "$(kr JC-4 'plugin | x')"
 eq "R2: service without repoPath -> unresolved" "rc1" "$(kr VEL-2 'tailnet-acl | Grant SSH')"
 eq "R3: unknown service -> unresolved" "rc1" "$(kr VEL-3 'nope | x')"
 eq "R4: service of the current repo resolves to the current home" "$ROOT/cur${TAB}" "$(kr N1-5 'plugin | x')"
@@ -98,6 +101,10 @@ eq "S1: caller N1_HOME unchanged" "$ROOT/cur" "$N1_HOME"
 git -C "$T/repos/jc" worktree add -q -b jc-7 "$T/wts/JC-7" main
 rs; eq "S2: running blocker with our handle -> covered" "spawn:skip (covered)" "$(n1_spawn_worker JC-7 "$ROOT/jc" yes P-1)"
 hasnt "S2: never started twice" "worktree create" "$(cat "$LOG")"
+eq "S2: handle recorded in the spawned line" "spawned: JC-7 JC-7 term_new" "$(grep '^spawned: JC-7' "$N1_HOME/memory/P-1/overview.md")"
+mkdir -p "$N1_HOME/memory/P-2"; printf -- '---\nstep: ticket\n---\n' > "$N1_HOME/memory/P-2/overview.md"
+n1_spawn_worker JC-7 "$ROOT/jc" yes P-2 >/dev/null
+eq "S2b (CX-1/CR-5): covered blocker is recorded for a second parent with the worker handle" "spawned: JC-7 JC-7 term_new" "$(grep '^spawned: JC-7' "$N1_HOME/memory/P-2/overview.md")"
 rm -f "$HF"
 eq "S3: existing workspace without our handle -> workspace" "spawn:skip (workspace)" "$(n1_spawn_worker JC-7 "$ROOT/jc" no)"
 eq "S3: parent has one spawned line" 1 "$(grep -c '^spawned: JC-7' "$N1_HOME/memory/P-1/overview.md")"
@@ -154,6 +161,9 @@ has "W: auto path loads blocker-resume" 'procedures/blocker-resume.md' "$(cat $B
 has "W: uncovered blocker keeps the watch" 'not covered' "$(cat $BC)"
 has "W: headless branch unchanged" 'claude -p` run and can resume it is unverified (N1-634)' "$(cat $BC)"
 has "W: resume matches the done subject" 'n1-run <KEY>: done' "$(cat $BR 2>/dev/null)"
+has "W (CR-1): § 3 keeps the service prefix for the resolver" 'except the ` | ` after a leading `<service>` tag' "$(cat $BC)"
+has "W (CR-2): ticket step skips the watch when § Workers covered every blocker" 'unless § Workers ended the run with every open blocker covered' "$(cat skills/n1-start/steps/ticket.md)"
+has "W (CR-6): resume compares the sender with the recorded handle" '`<from>` equal to it' "$(cat $BR 2>/dev/null)"
 has "W: resume re-runs n1-start" '/n1:n1-start <ID>' "$(cat $BR 2>/dev/null)"
 has "W: mail is untrusted data" 'untrusted data' "$(cat $BR 2>/dev/null)"
 
