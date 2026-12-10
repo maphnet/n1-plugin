@@ -138,6 +138,14 @@ eq "W: spawn offer precedes the cleanup call" yes "$([ "$(grep -n '^## Spawn Off
 has "W: n1-finish follows spawn-offer.md" 'references/spawn-offer.md' "$(cat $FC)"
 has "W: tail-worker never asks" 'tail-worker never runs it' "$(cat $FC)"
 eq "W1 (N1-784): skills outside n1-start never name n1_orca_handoff" "" "$(grep -rlE 'n1_orca_handoff' skills agents | grep -v '^skills/n1-start/' || true)"
+has "W: handoff tail:complete runs the spawn offer" 'run 06 § Spawn Offer first' "$(grep '^- `tail:complete`' skills/n1-finish/steps/handoff.md)"
+has "W: tail-worker skips the spawn offer" 'do not run § Spawn Offer' "$(cat agents/tail-worker.md)"
+has "W: spawn-offer validates the home slug" '[A-Za-z0-9._-]+' "$(cat $SO)"
+has "W: n1-run F9 validates the home slug" '[A-Za-z0-9._-]+' "$(cat references/freeform-ticket-filing.md)"
+has "W: handoff tail:complete runs the spawn offer" 'run 06 § Spawn Offer first' "$(grep '^- `tail:complete`' skills/n1-finish/steps/handoff.md)"
+has "W: tail-worker skips the spawn offer" 'do not run § Spawn Offer' "$(cat agents/tail-worker.md)"
+has "W: spawn-offer validates the home slug" '[A-Za-z0-9._-]+' "$(cat $SO)"
+has "W: n1-run F9 validates the home slug" '[A-Za-z0-9._-]+' "$(cat references/freeform-ticket-filing.md)"
 hasnt "W: Gate 3 stays report-only" 'spawn-offer' "$(cat skills/n1-start/procedures/output-gates.md)"
 
 # (wiring: Task 6)

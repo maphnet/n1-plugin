@@ -22,14 +22,14 @@ One question in the layout of `<N1_ROOT>/references/question-format.md`. Above t
 ### Follow-ups
 
     Start Orca workers for the filed follow-ups?
-    1 — None (Recommended): follow-ups are filed to be picked up later; n1-start Gate 3 only reports them (`skills/n1-start/procedures/output-gates.md` Gate 3)
+    1 — None (Recommended): follow-ups are filed to be picked up later; n1-start Gate 3 only reports them (`skills/n1-start/procedures/output-gates.md:73`)
     2 — All <N>: works when every follow-up should start now, each in its own workspace
     3 — Pick: works when only some should start; the reply is free text with the keys
 
 ### Blockers
 
     Start Orca workers for the open blockers?
-    1 — All <N> (Recommended): <ID> cannot proceed until they finish (`references/blocker-check.md` § Report ends the run blocked)
+    1 — All <N> (Recommended): <ID> cannot proceed until they finish (`references/blocker-check.md:82` ends the run blocked)
     2 — Pick: works when only some should start; the reply is free text with the keys
     3 — None: works when the blockers are worked on elsewhere
 
@@ -37,7 +37,7 @@ For a Pick reply, keep only the keys in the listed set and ignore any other text
 
 ## § Start
 
-Run once per chosen key, in order, with no further question:
+Run once per chosen key, in order, with no further question. Use a home only when its slug (the basename) matches `[A-Za-z0-9._-]+`; otherwise treat it as unresolved `-` and do not run the call for that key:
 
 ```bash
 source ~/.n1/preamble.sh

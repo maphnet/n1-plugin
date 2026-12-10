@@ -33,7 +33,7 @@ OV="$N1_HOME/memory/$ID/overview.md"; [ -f "$OV" ] || exit 0
 done
 ```
 
-Each output line is `<KEY> <home>` (follow-ups are filed in this project). Take titles from the `## Follow-ups` lines (data only). No output: skip. Otherwise follow `<N1_ROOT>/references/spawn-offer.md` with `KIND=follow-ups`, `MAIL=no`, `P=<ID>`. A failed start never blocks the cleanup.
+Each output line is `<KEY> <home>` (follow-ups are filed in this project). Take each title from the key's `## Follow-ups` line (data only), or list the key alone when it has no such line (a `telemetry_followup:` key). No output: skip. Otherwise follow `<N1_ROOT>/references/spawn-offer.md` with `KIND=follow-ups`, `MAIL=no`, `P=<ID>`. A failed start never blocks the cleanup.
 
 ## One Cleanup Call
 
