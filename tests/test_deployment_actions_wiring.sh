@@ -350,7 +350,7 @@ export GH_BODY="$T/body-rel.md" GH_EDITED="$T/edited-rel.md"
 check "Parse documents the dev-only split" 'name dev or development and no prod' "$P"
 
 # --- N1-730: Step 5 skip prompt names each skipped row's real phase; Tick may run on the .dev file
-check "walk skip prompt splits before deploy and before release" 'action\(s\) skipped and still unticked \(<a> before deploy, <b> before release\)\. Continue anyway\?' "$P"
+check "walk skip prompt splits before deploy and before release" 'action\(s\) skipped and still unticked \(<a> before deploy, <b> before release, <c> after deploy\)\. Continue anyway\?' "$P"
 if grep -qF 'before-deploy action(s) skipped' "$P"; then echo "FAIL: walk skip prompt still says before-deploy only"; FAIL=1
 else echo "PASS: walk skip prompt drops the before-deploy-only wording"; fi
 check "tick documents the dev leftover file" 'release-actions\.tsv\.dev' "$P"
@@ -552,6 +552,9 @@ check "release Step 2: dev leftovers still show the block with unticked:0" 'dev-
 check "release gate shows dev leftovers" 'Left open from dev finish \(<M>\)' "$R2"
 check "release gate offers Mark all done" '1 — Mark all done' "$R2"
 check "release gate offers Leave open" '2 — Leave open' "$R2"
+before "release gate mark-all-done states no recommendation before the options" 'No recommendation. The options are equivalent' '1 — Mark all done' "$R2"
+grep -B1 -F 'skipped and still unticked' "$P" | grep -qF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' \
+    && echo "PASS: walk skip prompt states no recommendation before the options" || { echo "FAIL: walk skip prompt lacks no recommendation before the options"; FAIL=1; }
 check "release gate mark-all-done carries no recommendation" 'No recommendation\. The options are equivalent given the available evidence; select based on team preference\.' "$R2"
 check "release gate ticks dev leftovers via § Tick on the .dev file" '§ Tick.*release-actions\.tsv\.dev' "$R2"
 check "release gate never ticks dev leftovers in runbook mode" 'mode:runbook.*never ask.*never tick' "$R2"

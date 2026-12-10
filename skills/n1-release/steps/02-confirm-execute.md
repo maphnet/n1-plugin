@@ -55,11 +55,11 @@ If 3 -> STOP.
 ```
 These rows live in `$N1_HOME/scratch/release-actions.tsv.dev`; they are not in § Conflicts or Edit and never reach the Step 5 walk or Step 8b. When the user picks 1 and § Parse printed `mode:walk`, ask once before Step 4:
 ```
+No recommendation. The options are equivalent given the available evidence; select based on team preference.
 <M> action(s) left open from dev finish. Mark them done in their PR bodies?
 1 — Mark all done
 2 — Leave open
 ```
-No recommendation. The options are equivalent given the available evidence; select based on team preference.
 On 1, run `<N1_ROOT>/references/deployment-actions-rows.md` § Tick once per row `K` from 1 to `<M>` with `OUT=$N1_HOME/scratch/release-actions.tsv.dev`, report each `ticked`, `tick-failed` or `tick-missing` result, and keep going after a failure. On 2, change nothing. Remember `T` (rows ticked) and `O` (rows still open) for the Step 9 report. In `mode:runbook` (queue or headless), never ask and never tick: `T=0`, `O=<M>`.
 
 **Headless:** under `N1_HEADLESS=1`, apply `<N1_ROOT>/skills/n1-start/procedures/autonomy-headless.md § Headless Guard`. This is the release confirmation gate, which is on the stop list, so it escalates and never auto-resolves. When `$N1_HOME/scratch/release-blockers.tsv` has a `not done` row, the escalation text includes the blocker warning lines above (N1-539); take them from the file as text and never paste titles or statuses into a shell command. When § Parse printed `dev-leftover:<M>` above 0, the escalation text also lists the `Left open from dev finish` lines; they are never ticked.

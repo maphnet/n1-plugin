@@ -89,9 +89,10 @@ This is an unconditional gate. Ask the user for every item except a `check` item
 - **Skip** (including skipping a failed command or check) leaves the item unticked; a later run offers it again.
 - **Abort** stops the walk; nothing after it runs.
 
-When `PHASE=before` and at least one item was skipped, ask once after the last item. `<a>` counts skipped rows with column 2 `before`, `<b>` those with column 2 `release` (the label mapping above); omit a part whose count is 0:
+When `PHASE=before` and at least one item was skipped, ask once after the last item. `<a>` counts skipped rows with column 2 `before`, `<b>` those with column 2 `release`, `<c>` those with column 2 `after` (rows moved to before by Edit; the label mapping above); omit a part whose count is 0:
 ```
-<K> action(s) skipped and still unticked (<a> before deploy, <b> before release). Continue anyway?
+No recommendation. The options are equivalent given the available evidence; select based on team preference.
+<K> action(s) skipped and still unticked (<a> before deploy, <b> before release, <c> after deploy). Continue anyway?
 1 — Yes, continue
 2 — No, stop here
 ```
