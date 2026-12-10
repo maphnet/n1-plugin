@@ -209,6 +209,19 @@ has "approve label fence uses the helper" 'n1_groom_label_keys' $A
 has "approve searches already-labeled tickets" 'AND labels = "need-refine"' $A
 has "edit recomputes the Label line" 'run the `groom:label` fence again' $A
 has "edit drop excludes the key from the Label line" 'label-drop.txt' $A
+# N1-748: transitions read before the table, Step 5 lookup rules by reference
+before "transitions read before the table" '## Transitions' '## Table' $A
+has "approve reads transitions" 'jcm_getTransitions' $A
+has "transitions reuse the Step 5 lookup rules" '05-apply.md` item 1' $A
+has "one probe per status" 'one ticket per distinct `pool.tsv` status' $A
+has "failed transitions read keeps the action" 'treat every action from that status as supported' $A
+has "no Backlog transition empties the Backlog group" 'found no Backlog transition' $A
+has "unsupported obsolete close falls back to Close (done)" 'becomes `Close (done)`' $A
+has "fallback Why keeps the real verdict" 'its Why starting `obsolete:`' $A
+has "no close transition gives a Decision row" 'action is `Decision`' $A
+has "decision row tells the user to close by hand" 'close it by hand' $A
+has "edit rejects unsupported actions" 'transition from <status>; row unchanged.' $A
+has "apply writes nothing for a Decision row" 'record `skipped: decision`' $G/steps/05-apply.md
 
 # --- 05-apply.md
 Y=$G/steps/05-apply.md

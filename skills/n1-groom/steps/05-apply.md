@@ -4,6 +4,8 @@ Only after the user chose Approve. Process the rows of `table.md` in table order
 
 ## Per row
 
+A `Decision` row (Step 4 found no close transition) writes nothing: no tracker call, no comment; record `skipped: decision` and go to the next row.
+
 1. **Transition lookup** (Close, Move to To Do, Move to Backlog rows). Call `mcp__<TRACKER_MCP>__jcm_getTransitions` on the key. The transition whose name or target status matches, case-insensitively:
    - Close (done): `DONE_STATUS`, looked up as in `<N1_ROOT>/skills/n1-finish/steps/04-close-ticket.md` item 1 (never the Won't Do order). `DONE_STATUS` empty: no match.
    - Close (obsolete): the first match in the close order of `<N1_ROOT>/skills/n1-refine/steps/00-list.md` Step 7 **Move** (`Won't Do` first).
