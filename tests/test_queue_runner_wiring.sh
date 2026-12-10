@@ -806,7 +806,7 @@ test_queue_chain_wiring() {
 test_queue_integration_wiring() {
     local r="$REPO_ROOT/scripts/n1-queue-run.sh"
     assert_eq "queue-wiring: no story-only RUN_MODE gate" 0 "$(grep -c '\[ "\$RUN_MODE" = story \]' "$r" || true)"
-    assert_eq "queue-wiring: six RUN_MODE integration gates" 6 "$(grep -c '\[ -n "\$RUN_MODE" \]' "$r" || true)"
+    assert_eq "queue-wiring: seven RUN_MODE integration gates (N1-768 expire_waiting)" 7 "$(grep -c '\[ -n "\$RUN_MODE" \]' "$r" || true)"
     assert_eq "queue-wiring: final_pr passes the kind to body and cmd" 2 "$(grep -c '"\$body" "\$draft" "\$RUN_MODE")\|"\$SBID" "\$body" "\$RUN_MODE")' "$r" || true)"
     assert_eq "queue-wiring: n1-finish close step skips queue/ heads" yes \
         "$(grep -qF 'starts with `queue/`' "$REPO_ROOT/skills/n1-finish/steps/04-close-ticket.md" && echo yes || echo no)"
@@ -846,6 +846,22 @@ test_stale_memory_wiring() {
 
 
 
+# N1-768: both held/gated expiry sites of the Orca loop go through expire_waiting, which records hand merges (reconcile,
+# not in RUN_MODE) and re-checks eligibility before it skips anything. The parked-branch site has no tick-level test.
+test_expire_waiting_wiring() {
+    local r="$REPO_ROOT/scripts/n1-queue-run.sh" body
+    body=$(sed -n '/^expire_waiting() {/,/^}/p' "$r")
+    assert_eq "N1-768: expire_waiting defined" "yes" "$([ -n "$body" ] && echo yes || echo no)"
+    assert_eq "N1-768: both expiry sites call expire_waiting" "2" "$(grep -cE '^[[:space:]]+[^#[:space:]].*\bexpire_waiting\b' "$r" || true)"
+    assert_eq "N1-768: gated expiry only inside expire_waiting" "1" "$(grep -c 'n1_queue_gated_expire "\$QUEUE"' "$r" || true)"
+    assert_eq "N1-768: held expiry (Orca loop) only inside expire_waiting" "yes" \
+        "$(grep -q 'n1_queue_held_expire "\$QUEUE"' <<< "$body" && echo yes || echo no)"
+    assert_eq "N1-768: reconcile skipped in RUN_MODE" "1" "$(grep -c '\[ -n "\$RUN_MODE" \] || n1_queue_reconcile "\$QUEUE" force' <<< "$body" || true)"
+    assert_eq "N1-768: reconcile and re-check precede expiry" "yes" \
+        "$(awk '/n1_queue_reconcile/ { r = NR } /n1_queue_eligible_rows/ { e = NR } /n1_queue_held_expire/ { h = NR }
+            END { print (r && e && h && r < e && e < h) ? "yes" : "no" }' <<< "$body")"
+}
+
 n1_only_filter
 test_plan_wiring
 test_list_input_wiring
@@ -870,6 +886,7 @@ test_queue_id_wiring
 test_queue_chain_wiring
 test_queue_integration_wiring
 test_stale_memory_wiring
+test_expire_waiting_wiring
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

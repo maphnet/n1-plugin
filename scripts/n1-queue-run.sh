@@ -1676,6 +1676,22 @@ owed_waiting() {
     done
 }
 
+# expire_waiting — N1-768: the bounded wait for held and gated rows ran out. pr_merge_poll only logs a merge, so first
+# record PRs merged by hand since the last settle (reconcile: Runs Outcome merged after the owned/in-repo checks; RUN_MODE
+# merges go through story_merge and record themselves, as in the Done section), then re-check eligibility. Returns 1 when a
+# row became eligible (nothing expired, HELD_WAIT reset; the next tick launches it), else expires held and gated rows and
+# returns 0. A gh failure leaves the rows to expire as before. Uses run_orca's QUEUE/MERGE/HELD_WAIT (dynamic scope).
+expire_waiting() {
+    [ -n "$RUN_MODE" ] || n1_queue_reconcile "$QUEUE" force || true
+    if [ -n "$(n1_queue_eligible_rows "$QUEUE" "$MERGE")" ]; then
+        HELD_WAIT=0
+        echo "held rows not expired: a predecessor merge was recorded at expiry"
+        return 1
+    fi
+    n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"
+    echo "held rows expired (blocker not merged)"
+}
+
 # pr_merge_poll — N1-676 D3: every MERGE_POLL_SECS, each Plan row at status pr (worker live or not) whose Runs outcome is
 # not merged and whose attested PR URL belongs to its repo, reads MERGED and is the ticket's own (N1-624 n1_queue_pr_owned) gets one ticket_finished outcome=merged event.
 # Event only: no Runs write, no settle, no chain (chain_merged, the owed sweep and reconcile act on their own guards and
@@ -2103,17 +2119,21 @@ run_orca() {
                 # drain keeps the old bounded exit, so --stop and halt still end the runner.
                 HELD_WAIT=0
                 if [ "$SINCE_PARK" -ge "$TIMEOUT_SECS" ]; then
-                    [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; echo "held rows expired (blocker not merged)"; }
+                    if [ "$HELD" -gt 0 ]; then expire_waiting || true; fi
                     if [ -n "$HALT_DRAIN" ]; then echo "awaiting-human rows left for the user; queue done"; break; fi
                 fi
             elif [ "$HELD" -gt 0 ] && [ "$HELD_WAIT" -lt "$TIMEOUT_SECS" ]; then
                 HELD_WAIT=$((HELD_WAIT + CHARGE))
             else
-                [ "$HELD" -gt 0 ] && { n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"; echo "held rows expired (blocker not merged)"; }
-                # N1-674 D1: an owed worker past its expiry (live, so never settled above) keeps the runner alive; it ends
-                # via worker_done, the merged sweep, the idle settle or a proven exit. N1-760: a deferred one handed to a
-                # human (.owed-reason- marker) does not: its bounded wait (OWED_WAIT) is over.
-                [ -n "$(owed_waiting)" ] && [ -z "$HALT_DRAIN" ] || break
+                # N1-768: a merge recorded at expiry released a row: keep running so the next tick launches it.
+                if [ "$HELD" -gt 0 ] && ! expire_waiting; then
+                    :
+                else
+                    # N1-674 D1: an owed worker past its expiry (live, so never settled above) keeps the runner alive; it ends
+                    # via worker_done, the merged sweep, the idle settle or a proven exit. N1-760: a deferred one handed to a
+                    # human (.owed-reason- marker) does not: its bounded wait (OWED_WAIT) is over.
+                    [ -n "$(owed_waiting)" ] && [ -z "$HALT_DRAIN" ] || break
+                fi
             fi
         fi
         SINCE_PARK=$((SINCE_PARK + CHARGE))

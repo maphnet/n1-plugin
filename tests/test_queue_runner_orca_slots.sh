@@ -445,6 +445,46 @@ test_merge_poll_repo_fail_two_rows() {
     rm -rf "$tmp"
 }
 
+# N1-768 fixture <tmp> <gh-state>: T-1 at pr with its PR on the Runs row, not owed (no overview, no sentinel); T-2 after
+# T-1; merge mode on (fullAuto + mergeOnFinish), so T-2 waits for T-1's Runs Outcome merged. The merge poll only logs,
+# so nothing records T-1's merge before the 60 s bounded wait (subtaskTimeoutMinutes = 1) runs out; N1_QUEUE_TEST_MAX_TICKS=8 leaves ticks to launch T-2 after the recorded merge.
+gated_expiry_fixture() {
+    local tmp="$1"
+    mk_bg "$tmp" oq "T-1:done" "T-2:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.autonomy.fullAuto = true | .finishWork.mergeOnFinish = true | .queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 1'
+    sed -i 's/^## Runs$/## Schedule\n| Ticket | After |\n|--------|-------|\n| T-2 | T-1 |\n\n## Runs/' "$tmp/queue.md"
+    n1_queue_row_status "$tmp/queue.md" 1 pr
+    echo "| T-1 | 2026-12-10T00:00:00Z | 0 | pr | https://github.com/o/r/pull/7 | orca:task-T-1/d-T-1 |" >> "$tmp/queue.md"
+    echo "$2" > "$tmp/fake/gh-state"; echo o/r > "$tmp/fake/gh-repo"
+}
+
+# N1-768 AC1. Bug caught: the bounded wait ran out and the gated successor was skipped "blocker not merged" although its
+# predecessor's PR was merged by hand (list-adec24ba N1-723/N1-724): the merge was only logged, never recorded.
+test_gated_expiry_merged_predecessor_launches() {
+    local tmp; tmp=$(mktemp -d)
+    gated_expiry_fixture "$tmp" MERGED
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 N1_QUEUE_TEST_MERGE_POLL_SECS=0 > /dev/null
+    assert_eq "gated-expiry merged: predecessor merge recorded" "merged" "$(_n1_queue_run_outcome "$tmp/queue.md" T-1)"
+    assert_eq "gated-expiry merged: successor launched" "1" "$(grep -cx 'task-T-2' "$tmp/fake/started" 2>/dev/null || echo 0)"
+    assert_eq "gated-expiry merged: successor not skipped" "no" "$([ "$(plan_cell "$tmp/queue.md" 2 8)" = skip ] && echo yes || echo no)"
+    assert_eq "gated-expiry merged: nothing expired" "0" "$(grep -c 'held rows expired' "$tmp/output.txt" || true)"
+    rm -rf "$tmp"
+}
+
+# N1-768 AC3. Bug caught (regression guard): a predecessor whose PR is really open must still expire its successor.
+test_gated_expiry_open_predecessor_skips() {
+    local tmp; tmp=$(mktemp -d)
+    gated_expiry_fixture "$tmp" OPEN
+    assert_eq "gated-expiry open: runner exits after the bounded wait" "0" \
+        "$(run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 N1_QUEUE_TEST_MERGE_POLL_SECS=0)"
+    assert_eq "gated-expiry open: successor skipped" "skip" "$(plan_cell "$tmp/queue.md" 2 8)"
+    assert_eq "gated-expiry open: reason names the open predecessor" \
+        "predecessor T-1 not released (not at PR or not merged)" "$(plan_cell "$tmp/queue.md" 2 9)"
+    assert_eq "gated-expiry open: successor never launched" "0" "$(grep -cx 'task-T-2' "$tmp/fake/started" 2>/dev/null || echo 0)"
+    assert_eq "gated-expiry open: Runs outcome unchanged" "pr" "$(_n1_queue_run_outcome "$tmp/queue.md" T-1)"
+    rm -rf "$tmp"
+}
+
 n1_only_filter
 test_orca_owed_holds_slot
 test_orca_failed_row_keeps_slots
@@ -471,6 +511,8 @@ test_merge_poll_other_ticket_pr
 test_merge_poll_repo_fail_advances_timer
 test_merge_poll_unattested_url
 test_merge_poll_repo_fail_two_rows
+test_gated_expiry_merged_predecessor_launches
+test_gated_expiry_open_predecessor_skips
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
