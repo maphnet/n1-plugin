@@ -3298,6 +3298,45 @@ test_status_table_owed() {
         "$(awk -F'\t' '$1=="T-1"{print $2} $1=="T-5"{print $3}' <<< "$out" | paste -sd'|')"
 }
 
+# N1-768 AC2. Bug caught: gated expiry named a merged predecessor (Plan status pr, Runs Outcome merged) as the
+# blocker (list-adec24ba: N1-712 #518 named instead of the open predecessor).
+test_gated_expire_names_unreleased() {
+    local d q; d=$(mktemp -d); q="$d/q.md"
+    cat > "$q" <<'EOT'
+---
+step: run
+---
+## Plan
+| # | Ticket | Title | Repo | N1 Home | Model | Status | Reason |
+|---|--------|-------|------|---------|-------|--------|--------|
+| 1 | T-1 | a | /r | /h | sonnet | pr | |
+| 2 | T-3 | c | /r | /h | sonnet | pr | |
+| 3 | T-5 | e | /r | /h | sonnet | escalated | obsolete |
+| 4 | T-2 | b | /r | /h | sonnet | pending | |
+| 5 | T-4 | d | /r | /h | sonnet | pending | |
+
+## Schedule
+| Ticket | After |
+|--------|-------|
+| T-2 | T-1, T-5, T-3 |
+| T-4 | T-1, T-5 |
+
+## Runs
+| Ticket | Started | Exit | Outcome | PR | Session |
+|--------|---------|------|---------|----|---------|
+| T-1 | 2026-12-10T00:00:00Z | 0 | merged | https://x/pr/1 | s1 |
+| T-3 | 2026-12-10T00:00:00Z | 0 | pr | https://x/pr/3 | s3 |
+EOT
+    n1_queue_gated_expire "$q"
+    assert_eq "N1-768: merged and obsolete predecessors passed over, open one named" \
+        "predecessor T-3 not released (not at PR or not merged)" "$(plan_cell "$q" 4 9)"
+    assert_eq "N1-768: all-released row names no predecessor" \
+        "predecessor not released (not at PR or not merged)" "$(plan_cell "$q" 5 9)"
+    assert_eq "N1-768: merged T-1 named in no Reason" "0" "$(grep -c 'predecessor T-1 ' "$q" || true)"
+    assert_eq "N1-768: both gated rows skipped" "skip skip" "$(plan_cell "$q" 4 8) $(plan_cell "$q" 5 8)"
+    rm -rf "$d"
+}
+
 n1_only_filter
 test_parse_service
 test_find_repo
@@ -3383,6 +3422,7 @@ test_pred_table
 test_pred_find
 test_owed_reason
 test_status_table_owed
+test_gated_expire_names_unreleased
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

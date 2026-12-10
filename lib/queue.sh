@@ -924,11 +924,16 @@ n1_queue_eligible_rows() {
 n1_queue_gated_expire() {
     # Usage: n1_queue_gated_expire <queue.md> — N1-303: the runner's bounded wait ran out with no pending row
     # eligible; every pending row left (all gated on a ## Schedule predecessor) is skipped. It stays tagged.
+    # N1-768: the Reason names the first predecessor that is not released. done-before-run, no-pr, pr with Runs Outcome
+    # merged (a merged row keeps Plan status pr) and escalated obsolete (N1-362) count as released, as in
+    # n1_queue_eligible_rows with merge mode on. Reads queue.md only (no gh).
     local q="$1" num t p st blk
     while IFS=$'\t' read -r num t _; do
         blk=""
         for p in $(n1_queue_schedule_rows "$q" | awk -F'\t' -v t="$t" '$1 == t { gsub(/,/, " ", $2); print $2 }'); do
             st=$(n1_queue_ticket_status "$q" "$p")
+            [ "$st" = escalated ] && n1_queue_ticket_obsolete "$q" "$p" && continue
+            [ "$st" = pr ] && [ "$(_n1_queue_run_outcome "$q" "$p")" = merged ] && continue
             case "$st" in done-before-run|no-pr) ;; *) blk="$p"; break ;; esac
         done
         n1_queue_row_status "$q" "$num" skip "predecessor ${blk:+$blk }not released (not at PR or not merged)"
