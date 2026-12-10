@@ -904,10 +904,13 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
 
 
 def _doc_views(cmd: str):
-    """N1-722: heredoc bodies of a command that hands text to an interpreter (any route: `bash <<E`, `. /dev/stdin <<E`,
-    `cat <<E | bash`) may be shell code: their masked forms (quotes masked), to be read as commands. None when a body does not
-    lex as shell (known false deny: an interpreter heredoc with an unbalanced quote). The sink is read from the command with its
-    bodies cut down to the delimiter line (CR-4): prose in a `gh pr create --body-file -` body never makes it an interpreter."""
+    """N1-722/N1-764: every heredoc body that lexes as shell may be shell code, whatever starts the shell (`bash <<E`,
+    `. /dev/stdin <<E`, `cat <<E | bash`, `$B <<E`, `builtin source /dev/stdin <<E`, `coproc bash <<E`, `{ bash; } <<E`,
+    `... done <<E`): its masked and space-lexed forms are read as commands. The sink is read from the command with its bodies
+    cut down to the delimiter line (CR-4) and decides only what an unlexable body does: None when the command hands text to an
+    interpreter (known false deny: an interpreter heredoc with an unbalanced quote), otherwise that body stays data, so an
+    apostrophe in a `gh pr create --body-file -` or `git commit -F-` body is not denied (N1-498). Too deep or over budget is
+    None for any sink (SEC-8)."""
     bodies: list = []
     _lex(cmd, ";", bodies)
     if not bodies:
@@ -919,8 +922,7 @@ def _doc_views(cmd: str):
         head.append(cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1] + ("\n" if cmd[a:b].endswith("\n") else ""))
         last = b
     head.append(cmd[last:])
-    if _worker_sink(_mask("".join(head))) != 1:
-        return []
+    sink1 = _worker_sink(_mask("".join(head))) == 1
     docs, work = [], [(cmd[a:b], 1) for a, b in bodies]
     while work:  # nested heredocs inside a shell body are shell code too (SEC-6)
         t, depth = work.pop()
@@ -930,7 +932,13 @@ def _doc_views(cmd: str):
         sub = []
         m, ok = _lex(t, ";", sub)
         if not ok:
-            return None
+            if sink1:
+                return None
+            budget -= len(t)
+            for ln in t.split("\n"):  # N1-764 CX-1: an unlexable line must not hide the lexable lines around it
+                if _lex(ln, ";")[1]:
+                    docs += [_mask(ln), _lex(ln, " ")[0]]
+            continue  # prose stays data; unlexable lines are skipped, the others are read as commands
         docs += [m, _lex(t, " ")[0]]
         work += [(t[a:b], depth + 1) for a, b in sub]
     return docs
@@ -953,7 +961,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
         return True
     spans: list = []
     sink = _worker_sink(masked, spans)
-    docs = _doc_views(cmd) if sink == 1 else []
+    docs = _doc_views(cmd)  # N1-764: lexable bodies are read as code for any sink
     if docs is None:
         return True
     if sink == 2 or _POINTER_REDIR_RE.search(re.sub(r"[\"'\\]", "", masked)):
@@ -988,8 +996,11 @@ _LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+pus
 
 def _tail_doc_hit(cmd: str) -> bool:
     cmd = cmd.replace("\\\n", "")
-    docs = _doc_views(cmd) if _worker_sink(_mask(cmd)) == 1 else []
-    return docs is None or any(TAIL_DENY_RE.search(d) for d in docs)
+    try:  # SEC-2: fail closed like _worker_deny
+        docs = _doc_views(cmd)  # N1-764: lexable bodies are read as code for any sink
+        return docs is None or any(TAIL_DENY_RE.search(d) for d in docs)
+    except Exception:
+        return True
 
 
 def merge_deny(payload: dict, config: dict, config_file: str = "") -> int:
