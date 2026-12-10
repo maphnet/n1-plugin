@@ -228,8 +228,8 @@ tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")
 case "$tracker_mcp" in
     "") ;;
     *)
-        # N1-754: setup records only a detected jc-mcp server (any name), so a configured server is jc-mcp; fixed jc-mcp tool list from N1_JCM_OPS (lib/config.sh); no other tracker config keys are read
-        tracker_tools=$(printf '%s' "$N1_JCM_OPS" | jq -r '[.[]] | unique | join(", ")' 2>/dev/null || true)
+        # N1-754/N1-758: a configured server is jc-mcp; fixed jc-mcp tool list (keep in sync with references/architecture.md § Tracker Routing); no other tracker config keys are read
+        tracker_tools="jcm_addComment, jcm_addIssueLink, jcm_createArticle, jcm_createIssue, jcm_createVersion, jcm_editIssue, jcm_getArticle, jcm_getCurrentUser, jcm_getIssue, jcm_getIssueChangelog, jcm_getIssueLinks, jcm_getIssues, jcm_getTransitions, jcm_listVersions, jcm_lookupUser, jcm_releaseVersion, jcm_searchIssues, jcm_transitionIssue, jcm_updateArticle"
         context="${context}
 
 TRACKER ROUTING (from N1 config — authoritative, do not override):

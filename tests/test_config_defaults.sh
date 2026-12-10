@@ -152,53 +152,14 @@ assert_eq "T57: dotless nested key value" "ready" "$(n1_config_val 'git.prMode')
 assert_eq "T58: absent dotless key is empty" "" "$(n1_config_val 'git.nope')"
 assert_eq "T59: underscore-led key" "u" "$(n1_config_val '_x')"
 
-# N1-749: jc-mcp tracker operations default to jcm_* tool names; config values win.
+# N1-758: no jc-mcp op defaults; tracker.operations/versionMcp return only what the file holds.
 export N1_HOME="$TMPDIR_TEST/jcm"; mkdir -p "$N1_HOME"
-echo '{"tracker":{"type":"jira","mcp":"maphnet-jc-mcp"}}' > "$N1_HOME/config.json"
-for pair in readTicket=jcm_getIssue getComments=jcm_getIssue batchRead=jcm_getIssues \
-    getTransitions=jcm_getTransitions moveStatus=jcm_transitionIssue addComment=jcm_addComment \
-    search=jcm_searchIssues createIssue=jcm_createIssue getCurrentUser=jcm_getCurrentUser \
-    lookupUser=jcm_lookupUser assign=jcm_editIssue editTicket=jcm_editIssue \
-    linkIssues=jcm_addIssueLink getIssueLinks=jcm_getIssueLinks getChangelog=jcm_getIssueChangelog \
-    createArticle=jcm_createArticle getArticle=jcm_getArticle updateArticle=jcm_updateArticle \
-    createVersion=jcm_createVersion releaseVersion=jcm_releaseVersion listVersions=jcm_listVersions; do
-    assert_eq "N1-749: jc-mcp default ${pair%%=*}" "${pair#*=}" "$(n1_config_val ".tracker.operations.${pair%%=*}")"
-done
-assert_eq "N1-749: dotless op path gets the default" "jcm_getIssues" "$(n1_config_val 'tracker.operations.batchRead')"
-assert_eq "N1-749: op outside the table stays empty" "" "$(n1_config_val '.tracker.operations.addToSprint')"
-assert_eq "N1-749: empty versionMcp falls back to tracker.mcp" "maphnet-jc-mcp" "$(n1_config_val '.tracker.versionMcp')"
-ops=$(n1_config_ops '.tracker.operations')
-assert_eq "N1-749: merged map lists all 21 defaults" "21" "$(printf '%s' "$ops" | tr ',' '\n' | grep -c '=')"
-case "$ops" in "readTicket=jcm_getIssue, getComments=jcm_getIssue, batchRead=jcm_getIssues"*) r=ok;; *) r="$ops";; esac
-assert_eq "N1-749: merged map starts with the table order" "ok" "$r"
-
-echo '{"tracker":{"type":"jira","mcp":"maphnet-jc-mcp","versionMcp":"other-jc-mcp","operations":{"batchRead":"custom_read","search":"","addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
-assert_eq "N1-749: config value overrides the default" "custom_read" "$(n1_config_val '.tracker.operations.batchRead')"
-assert_eq "N1-749: empty-string value falls back to the default" "jcm_searchIssues" "$(n1_config_val '.tracker.operations.search')"
-assert_eq "N1-749: op outside the table still read from config" "jcm_addToActiveSprint" "$(n1_config_val '.tracker.operations.addToSprint')"
-assert_eq "N1-749: explicit versionMcp wins" "other-jc-mcp" "$(n1_config_val '.tracker.versionMcp')"
-ops=$(n1_config_ops '.tracker.operations')
-case "$ops" in *"batchRead=custom_read"*) r=ok;; *) r="$ops";; esac
-assert_eq "N1-749: merged map keeps the config value" "ok" "$r"
-case "$ops" in *"search=jcm_searchIssues"*) r=ok;; *) r="$ops";; esac
-assert_eq "N1-749: merged map replaces an empty config value" "ok" "$r"
-case "$ops" in *"addToSprint=jcm_addToActiveSprint") r=ok;; *) r="$ops";; esac
-assert_eq "N1-749: merged map appends config-only keys" "ok" "$r"
-assert_eq "N1-749: merged map has 22 entries" "22" "$(printf '%s' "$ops" | tr ',' '\n' | grep -c '=')"
-
-# explicit file argument: predicate reads the same file, not N1_HOME's config
-echo '{"tracker":{"type":"youtrack","mcp":"youtrack"}}' > "$N1_HOME/config.json"
-mkdir -p "$TMPDIR_TEST/jcm-other"
-echo '{"tracker":{"type":"jira","mcp":"jc-mcp"}}' > "$TMPDIR_TEST/jcm-other/config.json"
-assert_eq "N1-749: file argument selects the jc-mcp predicate" "jcm_getIssues" "$(n1_config_val '.tracker.operations.batchRead' "$TMPDIR_TEST/jcm-other/config.json")"
-
-# YouTrack and Atlassian configs are unchanged
-assert_eq "N1-749: YouTrack op stays empty" "" "$(n1_config_val '.tracker.operations.batchRead')"
-assert_eq "N1-749: YouTrack versionMcp stays empty" "" "$(n1_config_val '.tracker.versionMcp')"
-assert_eq "N1-749: YouTrack ops map stays empty" "" "$(n1_config_ops '.tracker.operations')"
-echo '{"tracker":{"type":"jira","mcp":"plugin_atlassian_atlassian","versionMcp":"jc-mcp","operations":{"readTicket":"getJiraIssue"}}}' > "$N1_HOME/config.json"
-assert_eq "N1-749: Atlassian op stays empty even with a jc-mcp versionMcp" "" "$(n1_config_val '.tracker.operations.batchRead')"
-assert_eq "N1-749: Atlassian ops map unchanged" "readTicket=getJiraIssue" "$(n1_config_ops '.tracker.operations')"
+echo '{"tracker":{"mcp":"maphnet-jc-mcp"}}' > "$N1_HOME/config.json"
+assert_eq "N1-758: no op default" "" "$(n1_config_val '.tracker.operations.readTicket')"
+assert_eq "N1-758: no versionMcp default" "" "$(n1_config_val '.tracker.versionMcp')"
+assert_eq "N1-758: n1_config_ops removed" "no" "$(declare -F n1_config_ops >/dev/null && echo yes || echo no)"
+echo '{"tracker":{"mcp":"maphnet-jc-mcp","operations":{"batchRead":"custom_read"}}}' > "$N1_HOME/config.json"
+assert_eq "N1-758: a set key still reads as a plain value" "custom_read" "$(n1_config_val '.tracker.operations.batchRead')"
 
 printf '\nResults: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
