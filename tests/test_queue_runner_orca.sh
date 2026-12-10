@@ -1344,10 +1344,10 @@ test_orca_clean_wait_finishes() {
     echo "working working working done" > "$tmp/fake/states.T-A.fin"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
     touch "$tmp/fake/clean-hang.T-A"
-    # The first poll sleep after the clean launch plays the clean finishing late.
+    # Only clean_wait naps CLEAN_POLL_SECS (1 under the test override); that sleep plays the clean finishing late.
     cat > "$tmp/bin/sleep" <<'EOF'
 #!/bin/sh
-if [ ! -f "$FAKE_DIR/late-done" ] && grep -q 'T-A n1-clean launched' "$FAKE_DIR/../output.txt" 2>/dev/null; then
+if [ "$1" = 1 ] && [ ! -f "$FAKE_DIR/late-done" ] && grep -q 'T-A n1-clean launched' "$FAKE_DIR/../output.txt" 2>/dev/null; then
     touch "$FAKE_DIR/late-done"
     printf -- '- **Cleanup:** worktree:removed, branch:deleted (/w)\n' >> "$FAKE_N1H/memory/T-A/overview.md"
     echo "late-clean" >> "$FAKE_DIR/events"
@@ -1357,6 +1357,8 @@ EOF
     chmod +x "$tmp/bin/sleep"
     assert_eq "clean-wait-finishes: exit 0" "0" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_CLEAN_WAIT_SECS=30)"
     assert_eq "clean-wait-finishes: the late clean ran" "1" "$(count_x "$tmp/fake/events" 'late-clean')"
+    assert_eq "clean-wait-finishes: the late clean came after the launch" "launch late-clean" \
+        "$(grep -o 'launch n1-oq-T-A-1-clean\|late-clean' "$tmp/fake/events" | sed 's/ n1-oq.*//' | paste -sd' ')"
     assert_eq "clean-wait-finishes: no pending note" no \
         "$(jq -r 'select(.event == "queue_done") | .reason' "$tmp/events.jsonl" | grep -q 'cleanup pending' && echo yes || echo no)"
     assert_eq "clean-wait-finishes: no timeout line" no "$(grep -q 'n1-clean still running' "$tmp/output.txt" && echo yes || echo no)"
