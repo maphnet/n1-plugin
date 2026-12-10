@@ -384,9 +384,14 @@ done
 for c in 'FOO="a b" echo hi' 'echo "say \"hi\""' "echo 'it'" 'echo \"x' 'git log --format="%h %s" -n 3' \
     'git log --format="$(echo "%h %s")" -n 3' 'git status  # what'"'"'s changed' 'echo "$(ls -d "$HOME"/x* 2>/dev/null)"' \
     "$(printf 'cat <<EOF\nit%ss\nEOF\necho ok' "'")" 'IFS=$'"'"'\t'"'"' read -r A B < <(echo x)' "echo \$'a\\'b;c'" "$(printf 'cat >> f <<%sEOF%s\nit%ss "x\nEOF' "'" "'" "'")" \
-    "$(printf 'cat <<%s%s\nbody\n\necho ok' "'" "'")" \
+    "$(printf 'cat <<%s%s\nbody\n\necho ok' "'" "'")" "$(printf 'cat <<-EOF\n\tit%ss\n\tEOF\necho ok' "'")" \
     'echo "${x:-y}"' 'BASE="${BASE:-$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed '"'s@^refs/@@'"')}"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-643: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-724: `<<` with no parsable delimiter fails closed. The quote pairs across the heredoc lines, so without the `bad` flag
+# the denied command is hidden from the lexer; only tail-worker is isolated (pr-worker also denies it in the quote-stripped view)
+for c in "$(printf 'cat <<$X\n%s\nn1_review_pin x --confirmed\n%s\n$X' "'" "'")" "$(printf 'cat <<\n%s\nn1_review_pin x --confirmed\n%s' "'" "'")"; do
+    eq "n1-724: tail-worker denies unparsable heredoc delimiter: ${c:0:30}" 2 "$(polx n1:tail-worker Bash "$c")"
 done
 # N1-722: skipped text (comment, unquoted heredoc body) hiding non-pointer worker denies fails closed
 for c in "$(printf 'cat <<EOF\n$(n1_review_pin %sx;%s --confirmed)\nEOF' "'" "'")" \

@@ -701,8 +701,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
                     quoted = m.group(2) is not None or m.group(3) is not None or "\\" in m.group(0)
                     pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None), not quoted))
                     st["doc"] = True
-                elif sub:
-                    st["bad"] = True
+                else:
+                    st["bad"] = True  # no parsable delimiter (`<<$X`, `<<` at end) or `<<` in a substitution
                 i = m.end() if m else i + 2
             elif c == "\n" and pending:
                 i += 1
