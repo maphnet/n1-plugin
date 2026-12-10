@@ -727,6 +727,16 @@ n1_queue_review_failed_rows() {
     done < <(n1_queue_pending_rows "$1" pr)
 }
 
+n1_queue_merged_rows() {
+    # Usage: n1_queue_merged_rows <queue.md> — N1-752: one <ticket> per pr Plan row whose Runs Outcome is merged (the
+    # same landed rule as --status). Plan Status stays pr; the runner digest counts these as merged, not as PR.
+    local num t
+    while IFS=$'\t' read -r num t _; do
+        [ "$(_n1_queue_run_outcome "$1" "$t")" = merged ] && printf '%s\n' "$t"
+    done < <(n1_queue_pending_rows "$1" pr)
+    return 0
+}
+
 n1_queue_parked_rows() {
     # Usage: n1_queue_parked_rows <queue.md>
     # awaiting-human rows still parked on a live question (same columns as

@@ -151,6 +151,8 @@ max_concurrent: <MAX_CONCURRENT>
 | 1 | <KEY> |  | <repo> | <n1 home> | <model> | pending |  |
 ...
 
+The merge result of a `pr` row is recorded in `## Runs` Outcome, not in Plan Status.
+
 ## Excluded
 | Ticket | Reason |
 |--------|--------|
