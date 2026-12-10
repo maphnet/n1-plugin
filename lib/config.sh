@@ -322,6 +322,17 @@ n1_fullauto_enabled() {
     fi
 }
 
+n1_spawn_gate() {
+    # Usage: n1_spawn_gate <home-a> <home-b> — N1-784 D4: prints auto when autonomy.fullAuto and
+    # finishWork.mergeOnFinish are both JSON true in both homes (read with N1_HOME=<home>), else ask.
+    local h
+    for h in "${1:-}" "${2:-}"; do
+        [ -n "$h" ] && [ "$(export N1_HOME="$h"; n1_fullauto_enabled)" = true ] \
+            && [ "$(export N1_HOME="$h"; n1_finish_merge_enabled)" = true ] || { echo ask; return 0; }
+    done
+    echo auto
+}
+
 n1_release_autorun_enabled() {
     # N1-301. Prints true only when release.autoRun is the JSON boolean true (the string "true" is false;
     # n1_config_val would print true for both). autoRun skips per-step "Run this?" prompts in custom
