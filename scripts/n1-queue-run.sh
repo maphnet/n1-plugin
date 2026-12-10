@@ -2251,7 +2251,9 @@ RF=$(n1_queue_review_failed_rows "$QUEUE" | wc -l | tr -d ' ')
 # N1-708: a final PR whose Note holds `waits: ` waits for a human; it is not a Plan row, so count_rows misses it.
 # Read through the fail-closed reader with events + run id, and count Notes, not events: a --run resume never double counts.
 FW=$(n1_queue_final_prs "$QUEUE" "$N1_QUEUE_DIR/events.jsonl" "$RUN_ID" | awk -F'\t' '$5 ~ /waits: /' | wc -l | tr -d ' ')
-DIGEST="$(( $(count_rows pr) - RF )) PR / $([ "$NOPR" = 0 ] || printf '%s no-PR / ' "$NOPR")$(( $(count_rows 'awaiting-human|escalated') + RF + FW )) awaiting / $(count_rows failed) failed"
+# N1-752: a pr row whose Runs Outcome is merged has landed (Plan Status stays pr): count it as merged, not as PR. RF excludes merged rows.
+MG=$(n1_queue_merged_rows "$QUEUE" | wc -l | tr -d ' ')
+DIGEST="$(( $(count_rows pr) - MG - RF )) PR / $([ "$MG" = 0 ] || printf '%s merged / ' "$MG")$([ "$NOPR" = 0 ] || printf '%s no-PR / ' "$NOPR")$(( $(count_rows 'awaiting-human|escalated') + RF + FW )) awaiting / $(count_rows failed) failed"
 # N1-270: close the runner's coordinator terminal unless a row still waits on an answer (--answer replies from it,
 # and the waiting worker's next message must still land in a terminal that discards the nudge). A crash or halt
 # leaves it open on purpose.

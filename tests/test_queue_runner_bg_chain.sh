@@ -25,6 +25,8 @@ test_bg_chain_merges() {
     # T-B's PR is already MERGED when its chain runs (the child chained itself): no second finish.
     assert_eq "chain: no finish launch for an already-merged PR" 0 "$(count_x "$tmp/fake/events" 'launch n1-bgq-T-B-2-fin')"
     assert_eq "chain: T-B Runs outcome merged" merged "$(runs_outcome "$tmp/queue.md" T-B)"
+    assert_eq "chain: digest counts merged rows as merged, not PR (N1-752)" "0 PR / 2 merged / 0 awaiting / 0 failed" \
+        "$(jq -r 'select(.event=="queue_done") | .reason' "$tmp/events.jsonl")"
     assert_eq "chain: merged events" "T-A,T-B" \
         "$(jq -r 'select(.event == "ticket_finished" and .outcome == "merged") | .ticket' "$tmp/events.jsonl" | paste -sd,)"
     assert_eq "chain: marker holds the run id and launch state" "$(n1_read_frontmatter "$tmp/queue.md" run_id),launched" "$(head -n2 "$tmp/.chained-T-A" | paste -sd,)"
@@ -301,6 +303,8 @@ test_bg_chain_finish_stops() {
     assert_eq "chain-stop: one finish launch" 1 "$(count_x "$tmp/fake/events" 'launch n1-bgq-T-A-1-fin')"
     assert_eq "chain-stop: outcome pr" pr "$(runs_outcome "$tmp/queue.md" T-A)"
     assert_eq "chain-stop: Plan status pr" pr "$(plan_cell "$tmp/queue.md" 1 8)"
+    assert_eq "chain-stop: digest keeps the unmerged row as PR (N1-752)" "1 PR / 0 awaiting / 0 failed" \
+        "$(jq -r 'select(.event=="queue_done") | .reason' "$tmp/events.jsonl")"
     assert_eq "chain-stop: reason recorded" "finish:finish-stopped" "$(plan_cell "$tmp/queue.md" 1 9)"
     assert_eq "chain-stop: no merged event" "" \
         "$(jq -r 'select(.outcome == "merged") | .ticket' "$tmp/events.jsonl")"
