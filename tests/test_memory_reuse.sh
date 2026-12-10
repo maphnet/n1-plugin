@@ -204,10 +204,12 @@ assert_eq "retitled live ticket keeps its memory" "yes" "$([ -f "$M/N733-1/ticke
 mk N733-2 implementation "$C1"
 assert_eq "reused key (title+created differ) archived" "$M/N733-2-old" "$(n1_memory_reuse_check "$M/N733-2" "$UNREL" "$C2")"
 
-# 27. Legacy memory without ticket_created: kept, and no backfill on a title mismatch
+# 27. Legacy memory without ticket_created: finished step falls back to title-only (archived); in-flight kept, no backfill
 mk N733-3 done
-assert_eq "legacy memory without ticket_created kept" "" "$(n1_memory_reuse_check "$M/N733-3" "$UNREL" "$C2")"
-assert_eq "no backfill on title mismatch" "" "$(n1_read_frontmatter "$M/N733-3/overview.md" ticket_created)"
+assert_eq "legacy done memory archived on title mismatch" "$M/N733-3-old" "$(n1_memory_reuse_check "$M/N733-3" "$UNREL" "$C2")"
+mk N733-3b implementation
+assert_eq "legacy in-flight memory kept" "" "$(n1_memory_reuse_check "$M/N733-3b" "$UNREL" "$C2")"
+assert_eq "no backfill on title mismatch" "" "$(n1_read_frontmatter "$M/N733-3b/overview.md" ticket_created)"
 
 # 28. Matching title, different created -> kept (title predicate says related)
 mk N733-4 done "$C1"

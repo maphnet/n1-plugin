@@ -205,7 +205,8 @@ _n1_created_epoch() {
 # a different ticket, moves the dir to <dir>-old (then -old-2 .. -old-50, never overwriting) and prints
 # the new path. N1-733: when <fresh_created> is passed (even empty), archiving also needs overview.md
 # ticket_created and <fresh_created> to both parse and differ as epochs; a missing or unparsable side keeps
-# the memory (a retitled live ticket keeps its created). With a matching title and no stored ticket_created,
+# the memory (a retitled live ticket keeps its created), except legacy memory (no stored ticket_created) at a
+# finished step, which falls back to the title-only decision. With a matching title and no stored ticket_created,
 # a valid <fresh_created> is backfilled. Omitting the arg keeps the title-only check. Prints nothing and leaves
 # memory untouched otherwise, including any empty/missing input (fail open to "related"). Returns non-zero only if mv fails.
 n1_memory_reuse_check() {
@@ -221,7 +222,12 @@ n1_memory_reuse_check() {
         fi
         return 0
     fi
-    if [ "$gate" = 1 ]; then { [ -n "$fe" ] && [ -n "$se" ] && [ "$fe" != "$se" ]; } || return 0; fi
+    if [ "$gate" = 1 ]; then
+        # Legacy memory (no ticket_created) of a finished run: title-only decision (N1-56 reused key)
+        local st; st=$(n1_read_frontmatter "$dir/overview.md" step 2>/dev/null || true)
+        if [ -z "$stored" ] && case "$st" in done|finish|investigation-deliverable) true;; *) false;; esac; then :
+        else { [ -n "$fe" ] && [ -n "$se" ] && [ "$fe" != "$se" ]; } || return 0; fi
+    fi
     for n in $(seq 1 50); do
         target="${dir}-old"; [ "$n" -gt 1 ] && target="${target}-${n}"
         [ -e "$target" ] && continue
