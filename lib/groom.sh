@@ -173,7 +173,8 @@ n1_groom_carry() {
 #   /n1:n1-refine <KEY>                 per non-premise REFINE row whose labeled.tsv result is not ok (the picker cannot list it)
 #   /n1:n1-refine <KEY> --investigate   a REFINE row whose reason (after the class=..; ev=..; sum=..; fitwhy=..; prefix) starts with "premise:"
 #   Run attended: /n1:n1-start <KEY>    Now tickets with fit=no; the fit reason (fitwhy=, else "not fit for unattended run") on the next line
-#   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped)
+#   Not applied (...): <keys>           Now/Next tickets whose applied.md result is not ok (failed, skipped), except a
+#                                       `Move to Backlog` row with `skipped: no transition`: the ticket stayed in To Do, unchanged
 # Missing files read as empty; rows whose first field is not a ticket key are skipped. Always rc 0.
 n1_groom_suggest() {
     local rank="${1:-}" rows="${2:-}" applied="${3:-}" labeled="${4:-}"
@@ -199,12 +200,12 @@ n1_groom_suggest() {
             }
             next
         }
-        phase == 2 { res[$1] = $3; next }
+        phase == 2 { res[$1] = $3; act[$1] = $2; next }
         phase == 4 { if ($2 !~ /^ok/) nolab[$1] = 1; next }
         phase == 3 {
             if (($2 != "Now" && $2 != "Next") || ($1 in seen)) next
             seen[$1] = 1; k = $1; p = ($5 ~ KRE) ? $5 : ""
-            if ((k in res) && res[k] !~ /^ok/) { un = un " " k; if (p != "") bad[p] = 1; next }
+            if ((k in res) && res[k] !~ /^ok/ && !(res[k] ~ /^skipped: no transition/ && act[k] == "Move to Backlog")) { un = un " " k; if (p != "") bad[p] = 1; next }
             f = (k in fit) ? fit[k] : "yes"
             if (f == "no") {
                 if (p != "") bad[p] = 1

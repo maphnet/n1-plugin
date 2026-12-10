@@ -247,6 +247,27 @@ OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
 lacks "suggest: failed child blocks parent --story" "$OUT" "--story S-5"
 has "suggest: failed child still listed" "$OUT" "Not applied (fix and re-run n1-groom): P-3"
 
+# N1-748: a Move to Backlog skipped for lack of a transition counts as unchanged; failed and other skips stay Not applied
+{ row B-1 TODO Now none yes; row B-2 TODO Now none yes; row B-3 TODO Now none yes; } > "$SG/rows.tsv"
+printf 'B-1\tNow\tr\t\t\nB-2\tNow\tr\t\t\nB-3\tNow\tr\t\t\n' > "$SG/rank.tsv"
+printf 'B-1\tMove to Backlog\tskipped: no transition\nB-2\tMove to Backlog\tfailed: 429\nB-3\tMove to To Do\tskipped: no transition\n' > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+eq "suggest N1-748: skipped Backlog move queued, failed and skipped To Do move not applied" \
+"/n1:n1-queue B-1 --plan
+Not applied (fix and re-run n1-groom): B-2 B-3" "$OUT"
+# N1-748: a skipped no-transition Backlog child does not block its parent's --story; a failed one does
+{ row C-1 TODO Now none yes; row C-2 TODO Now none yes; } > "$SG/rows.tsv"
+printf 'C-1\tNow\tr\t\tS-7\nC-2\tNow\tr\t\tS-7\n' > "$SG/rank.tsv"
+printf 'C-1\tMove to Backlog\tskipped: no transition\n' > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+eq "suggest N1-748: skipped Backlog child keeps parent --story" \
+"/n1:n1-queue --story S-7 --plan
+  (runs every open Sub-task of S-7)" "$OUT"
+printf 'C-1\tMove to Backlog\tfailed: x\n' > "$SG/applied.md"
+OUT=$(n1_groom_suggest "$SG/rank.tsv" "$SG/rows.tsv" "$SG/applied.md")
+lacks "suggest N1-748: failed Backlog child blocks parent --story" "$OUT" "--story S-7"
+has "suggest N1-748: failed Backlog child listed" "$OUT" "Not applied (fix and re-run n1-groom): C-1"
+
 # missing files: nothing printed, rc 0
 OUT=$(n1_groom_suggest "$SG/none1" "$SG/none2" "$SG/none3"); rc=$?
 eq "suggest: missing files rc 0" 0 $rc
