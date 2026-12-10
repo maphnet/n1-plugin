@@ -28,14 +28,14 @@ fence() {
 
 # --- SKILL.md dispatcher
 has "skill name" 'name: n1-groom' $G/SKILL.md
-has "Jira-only message" 'n1-groom supports Jira only.' $G/SKILL.md
 has "preamble prints the not-configured marker" 'N1_NOT_CONFIGURED' $G/SKILL.md
 has "gate sources lib/groom.sh" 'source "$N1_ROOT/lib/groom.sh"' $G/SKILL.md
 has "gate reads queue.maxTickets" 'n1_queue_val maxTickets' $G/SKILL.md
 has "gate resolves the default-branch head" 'n1_groom_head --fetch' $G/SKILL.md
 has "gate prints headless state" 'N1_HEADLESS' $G/SKILL.md
-has "gate prints EDIT_OP" "EDIT_OP=\$(n1_config_val '.tracker.operations.editTicket')" $G/SKILL.md
-has "gate prints VERSION_MCP" "VERSION_MCP=\$(n1_config_val '.tracker.versionMcp')" $G/SKILL.md
+lacks "gate reads no op config" '.tracker.operations' $G/SKILL.md
+lacks "gate reads no versionMcp or type" 'versionMcp' $G/SKILL.md
+lacks "gate reads no tracker.type" '.tracker.type' $G/SKILL.md
 has "skill allows only the need-refine label" 'write no label except `need-refine`' $G/SKILL.md
 lacks "skill drops the blanket label ban" 'never write labels' $G/SKILL.md
 lacks "no argument-hint (no arguments)" 'argument-hint' $G/SKILL.md
@@ -217,18 +217,17 @@ has "apply reads Why from the detail block" '`Why this action:` line' $Y
 has "apply reads Evidence from the detail block" '`Evidence:` line' $Y
 has "comment marker line" 'n1-groom:<date>' $Y
 has "comment never starts with pipeline markers" 'never starts with Refined by N1 or Briefed by N1' $Y
-has "transition lookup first" 'TRANS_OP' $Y
+has "transition lookup first" 'jcm_getTransitions' $Y
 has "done close uses DONE_STATUS" 'Close (done): `DONE_STATUS`' $Y
 has "done close never uses the Won't Do order" "never the Won't Do order" $Y
 has "skill gate prints DONE_STATUS" "DONE_STATUS=\$(n1_config_val '.tracker.statuses.done')" $G/SKILL.md
 before "duplicate close links before its move" '2. **Link**' '2b. **Move**' $Y
-has "empty link op skips the row" 'skipped: no link op' $Y
 has "link failure fails the row" 'failed: could not link' $Y
 has "invalid link key fails the row" 'failed: no valid link key' $Y
-has "brief gets the search tool" '<SEARCH_TOOL>' $B
-has "brief gets cloudId" 'cloudId=<CLOUD_ID>' $B
-has "dispatch fills CLOUD_ID" '<CLOUD_ID>' $V
-has "dispatch fills SEARCH_TOOL" '<SEARCH_TOOL>' $V
+has "brief gets the search tool" 'mcp__<TRACKER_MCP>__jcm_searchIssues' $B
+has "brief gets the read tool" 'mcp__<TRACKER_MCP>__jcm_getIssue' $B
+lacks "brief passes no cloudId" 'cloudId' $B
+has "dispatch fills TRACKER_MCP" '<TRACKER_MCP>' $V
 has "unapplied comment rows are proposed again" 'comment was never applied' $G/steps/04-approve.md
 has "story children stay under the Now cap" 'the cap still holds: children that no longer fit' $G/steps/03-rank.md
 has "close transition order from n1-refine" 'skills/n1-refine/steps/00-list.md' $Y
@@ -359,5 +358,9 @@ has "suggest fence prints the list command" '/n1:n1-queue A-1 --plan' "$ST/out"
 has "suggest fence reports PLAN.md" 'plan=' "$ST/out"
 has "suggest fence writes the PLAN.md summary" 'summary: 2026-01-02 | groomed 1 | closes 0 | Now: A-1' "$ST/home/groom/2026-01-02/PLAN.md"
 rm -rf "$ST"
+
+for f in $G/SKILL.md $G/procedures/*.md $G/steps/*.md; do
+    if grep -qEi 'youtrack|cloud_?id|tracker\.(type|operations|cloudId|versionMcp)\b|versionMcp|VERSION_MCP|<[A-Z_]+_(OP|TOOL)>|_OP=' "$f"; then echo "FAIL: N1-758: $f is jc-mcp only"; FAIL=1; else echo "PASS: N1-758: $f is jc-mcp only"; fi
+done
 
 exit $FAIL

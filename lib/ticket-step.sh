@@ -60,7 +60,7 @@ _n1_ticket_write_url() {
 n1_ticket_persist() {
     # Usage: n1_ticket_persist '<type override or empty>' — after the final <ID>: ticket.md dependency check, return signals,
     # overview.md frontmatter (tier, type, type_matched_by, variant, story, original_status, story_convert), ticket context.
-    # Prints TIER= (return's tier:, default standard), SESSION_NAME=, ASSIGN_TO_CREATOR= and ADD_TO_SPRINT=yes|no (yes only with tracker.mcp and the hand-set tracker.operations.addToSprint).
+    # Prints TIER= (return's tier:, default standard), SESSION_NAME=, ASSIGN_TO_CREATOR= and ADD_TO_SPRINT=yes|no (yes only with tracker.mcp and tracker.addToSprint=true).
     local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
     local SIGNAL_LINE PAIRS MAX SESSION_NAME SC TIER TYPE ASSIGN_TO_CREATOR ADD_TO_SPRINT
     _n1_ticket_parse "${1:-}"
@@ -85,7 +85,7 @@ n1_ticket_persist() {
     n1_write_context
     echo "TIER=$TIER"; echo "SESSION_NAME=$SESSION_NAME"
     ASSIGN_TO_CREATOR=$(n1_config_val ".tracker.assignToCreator"); ADD_TO_SPRINT=no
-    [ -n "$(n1_config_val ".tracker.mcp")" ] && [ -n "$(n1_config_val ".tracker.operations.addToSprint")" ] && ADD_TO_SPRINT=yes   # opt-in, not defaulted (n1-init 03-tracker.md)
+    [ -n "$(n1_config_val ".tracker.mcp")" ] && [ "$(n1_config_val ".tracker.addToSprint")" = true ] && ADD_TO_SPRINT=yes   # opt-in boolean, off by default (n1-init 03-tracker.md)
     printf 'ASSIGN_TO_CREATOR=%s\nADD_TO_SPRINT=%s\n' "$ASSIGN_TO_CREATOR" "$ADD_TO_SPRINT"
     return 0
 }

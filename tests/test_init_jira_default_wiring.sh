@@ -41,15 +41,15 @@ JCM_BLOCK=$(awk '/^Set config \(jc-mcp\):/{f=1; next} f && /^```$/{exit} f' "$T"
 case "$JCM_BLOCK" in *'"mcp": "<JCM_SERVER>"'*) echo "PASS: 03 jc-mcp config block extracted";; *) echo "FAIL: 03 jc-mcp config block extracted"; FAIL=1;; esac
 case "$JCM_BLOCK" in *'"operations"'*) echo "FAIL: 03 jc-mcp config writes no operations key (N1-749)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no operations key (N1-749)";; esac
 case "$JCM_BLOCK" in *'"type"'*|*'"versionMcp"'*|*'"cloudId"'*) echo "FAIL: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)";; esac
-check "03 jc-mcp config points at the lib/config.sh defaults" 'No `type`, `operations`, `cloudId` or `versionMcp` keys: `lib/config.sh` resolves every jc-mcp operation' "$T"
+check "03 jc-mcp config names fixed jcm tools" 'Skills name the fixed `jcm_\*` tools directly' "$T"
 
-# Docs: jc-mcp default, Atlassian alternative
+# Docs: jc-mcp is the only tracker backend (N1-758)
 R=README.md
 A=references/architecture.md
-check "README requirements name jc-mcp as the default" 'Jira \(jc-mcp, default, or the Atlassian MCP\)' "$R"
-before "README tracker table lists jc-mcp first" '^\| Jira \| jc-mcp .*\| Supported \(default\) \|$' '^\| Jira \| `plugin_atlassian_atlassian` \| Supported \(alternative\) \|$' "$R"
-check "README says existing Atlassian configs keep working" 'Existing Atlassian MCP configs keep working' "$R"
-before "architecture presets list jc-mcp first" '^\| Jira \(jc-mcp, default\) \|' '^\| Jira \(Atlassian MCP, alternative\) \|' "$A"
+check "README tracker table lists jc-mcp" '^\| Jira \| jc-mcp ' "$R"
+refute "README has no YouTrack row" '^\| YouTrack ' "$R"
+refute "README names no lib/config.sh op defaults" '`lib/config.sh` defaults' "$R"
+refute "README promotes Sentry to Jira only" 'Jira/YouTrack' "$R"
 refute "architecture drops the stale jira-velosity example" 'jira-velosity' "$A"
 
 P=skills/n1-init/steps/01-prerequisites.md
@@ -58,5 +58,8 @@ check "01 keeps the Post-Deploy Verification Gap Check" '^### Post-Deploy Verifi
 refute "01 reads no tracker type, operations or versionMcp" 'tracker\.(type|operations|versionMcp|cloudId)' "$P"
 check "01 summary prints the server name" 'Tracker: <tracker\.mcp> \(<tracker\.projectKey>\) \| None' "$P"
 refute "09 gates on no tracker.type" 'tracker\.type|versionMcp' skills/n1-init/steps/09-finish-release.md
+refute "n1-init text names no YouTrack (N1-758)" '[Yy]ou[Tt]rack' skills/n1-init/SKILL.md
+refute "15 names no YouTrack (N1-758)" '[Yy]ou[Tt]rack' skills/n1-init/steps/15-confirm.md
+refute "02 names no YouTrack or Atlassian MCP (N1-758)" '[Yy]ou[Tt]rack|Atlassian MCP' "$D"
 
 exit "$FAIL"

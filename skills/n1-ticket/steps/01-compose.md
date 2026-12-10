@@ -31,20 +31,15 @@ A type the user explicitly named (e.g. "create an Epic") sets `TICKET_TYPE` inst
 
 ```bash
 TRACKER_MCP=$(n1_config_val '.tracker.mcp')
-TRACKER_TYPE=$(n1_config_val '.tracker.type')
 PROJECT_KEY=$(n1_config_val '.tracker.projectKey')
 ```
 
 If `TRACKER_MCP` is empty or null, tell the user: "No tracker configured. Run `/n1:n1-init` to set up a tracker." **STOP.**
 
-Read tracker operations:
+Read the assign flag:
 ```bash
-CREATE_ISSUE_OP=$(n1_config_val '.tracker.operations.createIssue')
-GET_USER_OP=$(n1_config_val '.tracker.operations.getCurrentUser')
-ASSIGN_OP=$(n1_config_val '.tracker.operations.assign')
 ASSIGN_TO_CREATOR=$(n1_config_val '.tracker.assignToCreator')
 ```
-Relay any `Warning:` line printed above to the user once; the warning is not repeated at creation.
 
 ## Step 4: Light Analysis
 

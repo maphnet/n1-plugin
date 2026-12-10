@@ -35,4 +35,7 @@ if grep -q "addToSprint" skills/n1-start/procedures/autonomy-headless.md; then
 else
     echo "PASS: autonomy-headless omits addToSprint"
 fi
+check "n1-init documents the boolean flag" '`tracker\.addToSprint` to `true`' skills/n1-init/steps/03-tracker.md
+check "architecture documents the boolean flag" 'tracker\.addToSprint' references/architecture.md
+if grep -qE 'tracker\.operations' lib/ticket-step.sh; then echo "FAIL: ticket-step reads no tracker.operations"; FAIL=1; else echo "PASS: ticket-step reads no tracker.operations"; fi
 exit "$FAIL"

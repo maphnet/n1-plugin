@@ -65,7 +65,7 @@ Display all detection results as one consolidated block before any questions:
 Detected environment:
   Stack: <language(s)>, <framework>, <test runner>, <linter>, <CI system>
   Docker: <yes (compose) / yes / no>
-  Tracker: <Jira via jc-mcp (<server>) / Jira via Atlassian MCP (MCP connected) / Jira via jc-mcp and Atlassian MCP / YouTrack (MCP found) / None detected>
+  Tracker: <Jira via jc-mcp (<server>) / None detected>
   Observability: <provider [confidence], ...> or "None detected"
   Startup: <file> -> <command> or "None detected"
   Worktree setup: <command> or "none"

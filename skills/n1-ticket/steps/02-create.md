@@ -4,25 +4,7 @@
 
 **Pre-creation scope check:** re-run the `<N1_ROOT>/references/ticket-scope.md` classification on the latest confirmed scope before Step 7. A changed `SCOPE_TYPE` updates `TICKET_TYPE` per `01-compose.md` Step 2, and Step 7 uses the new type; unresolved scope returns to analysis/discovery. No tracker write happens before this check.
 
-If `TICKET_TYPE` is `Bug`, `Story` or `Epic`:
-
-**Jira:** these are native issue types; pass `TICKET_TYPE` as the type in Step 8 (parameter name per the configured create op, see `<N1_ROOT>/references/ticket-scope.md` § Create-call parameters).
-
-**YouTrack:** Query project issue types to check that the type exists:
-
-```bash
-GET_PROJECT_FIELDS_OP=$(n1_config_val '.tracker.operations.getProjectFields')
-```
-
-If `GET_PROJECT_FIELDS_OP` is non-empty:
-- Call `mcp__<TRACKER_MCP>__<GET_PROJECT_FIELDS_OP>` with `projectId: <PROJECT_KEY>`
-- Look for a field of type "enum" named "Type" that includes the `TICKET_TYPE` value
-- If the value exists: use it when creating the issue
-- If it does not exist: fall back to default issue type and add a note in the description: "**Note:** <TICKET_TYPE> type not available in project — created as default type." Set `CREATED_TYPE` to Task and print the same note in Step 7 and Step 9.
-
-`CREATED_TYPE` is `TICKET_TYPE` unless the fallback above applied.
-
-If `GET_PROJECT_FIELDS_OP` is empty: skip type querying. Use `TICKET_TYPE` as-is and print this note with the Type in Step 7: "<TICKET_TYPE> type availability could not be verified (getProjectFields operation not configured)."
+If `TICKET_TYPE` is `Bug`, `Story` or `Epic`: these are native Jira issue types; pass `TICKET_TYPE` as `issueType` in Step 8 (see `<N1_ROOT>/references/ticket-scope.md` § Create-call parameters). `CREATED_TYPE` is `TICKET_TYPE`.
 
 The detected type is shown in Step 7.
 
@@ -55,7 +37,7 @@ n1-ticket creates exactly one ticket and never child tickets; never pass `parent
 
 **Ticket tagging:** apply `<N1_ROOT>/references/ticket-tagging.md` § Resolve to build `summary` and the description.
 
-**Jira formatting:** If `TRACKER_TYPE == "jira"`, convert any checkbox syntax in the description before creating: replace `- [ ] ` with `- ` and `- [x] ` with `- ` (Jira does not support GitHub-flavored Markdown checkboxes and silently strips the brackets).
+**Jira formatting:** convert any checkbox syntax in the description before creating: replace `- [ ] ` with `- ` and `- [x] ` with `- ` (Jira does not support GitHub-flavored Markdown checkboxes and silently strips the brackets).
 
 **Escape description for JSON:**
 ```bash
@@ -64,35 +46,18 @@ DESC_ESCAPED=$(escape_json_val "$DESCRIPTION")
 
 **Create the ticket:**
 
-- **Jira, `CREATE_ISSUE_OP` starts with `jcm_`** (jc-mcp; see `<N1_ROOT>/references/ticket-scope.md` § Create-call parameters):
-  1. Call `mcp__<TRACKER_MCP>__<CREATE_ISSUE_OP>` with: `projectKey: <PROJECT_KEY>`, `issueType` (set to `TICKET_TYPE`), `summary`, `description`. No `cloudId`.
+- Call `mcp__<TRACKER_MCP>__jcm_createIssue` (see `<N1_ROOT>/references/ticket-scope.md` § Create-call parameters) with: `projectKey: <PROJECT_KEY>`, `issueType` (set to `TICKET_TYPE`), `summary`, `description`.
 
-- **Jira, any other op:**
-  1. Resolve `cloudId`:
-     ```bash
-     CLOUD_ID=$(n1_config_val '.tracker.cloudId')
-     ```
-     If `CLOUD_ID` is empty, call `mcp__<TRACKER_MCP>__getAccessibleAtlassianResources` and extract the `id` field.
-  2. Set `issueTypeName` to `TICKET_TYPE`.
-  3. Call `mcp__<TRACKER_MCP>__<CREATE_ISSUE_OP>` with: `cloudId`, `projectKey: <PROJECT_KEY>`, `issueTypeName`, `summary`, `description`.
-
-- **YouTrack:**
-  1. Call `mcp__<TRACKER_MCP>__<CREATE_ISSUE_OP>` with: `project: <PROJECT_KEY>`, `summary`, `description`; if Step 6 verified the `TICKET_TYPE` value (Bug, Story or Epic), also set the project's "Type" field to it.
-
-If a Jira create fails because the project has no `<TICKET_TYPE>` issue type, print the tracker's error and stop; nothing is created and the type is never downgraded silently. Re-running and picking **Create as Task** at Step 7 files it as a Task.
+If a create fails because the project has no `<TICKET_TYPE>` issue type, print the tracker's error and stop; nothing is created and the type is never downgraded silently. Re-running and picking **Create as Task** at Step 7 files it as a Task.
 
 **Label:** apply `<N1_ROOT>/references/ticket-tagging.md` § Label after create with `<ticketId>`.
 
 **Assign to creator** (if configured):
 
-Skip if ANY of: `ASSIGN_TO_CREATOR` is `false`, `GET_USER_OP` is empty, `ASSIGN_OP` is empty (warning already shown at compose).
+Skip if `ASSIGN_TO_CREATOR` is `false`.
 
-1. Call `mcp__<TRACKER_MCP>__<GET_USER_OP>` (no args).
-   - Jira: extract `account_id`
-   - YouTrack: extract `login`
-2. Call `mcp__<TRACKER_MCP>__<ASSIGN_OP>`:
-   - Jira: `cloudId`, `issueIdOrKey: <ticketId>`, `assignee_account_id: <account_id>`
-   - YouTrack: `issueId: <ticketId>`, `assigneeLogin: <login>`
+1. Call `mcp__<TRACKER_MCP>__jcm_getCurrentUser` (no args) and extract the account id.
+2. Call `mcp__<TRACKER_MCP>__jcm_editIssue` with `issueKey: <ticketId>` and `fields: {"assignee": {"accountId": "<account id>"}}`.
 3. On failure: warn, do not roll back.
 
 **Link matches:** if `DUP_LINKS` is non-empty, follow `<N1_ROOT>/references/duplicate-check.md` § Apply Links with `SOURCE_ID=<ticketId>`.

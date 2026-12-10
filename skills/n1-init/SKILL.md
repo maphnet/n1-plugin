@@ -35,7 +35,7 @@ Execute steps in order. Read each step file and follow its instructions before p
 2. **Analyze Repository** — detect stack, worktree setup, enrich CLAUDE.md, host checks
    Read `<N1_ROOT>/skills/n1-init/steps/02-analyze-repo.md`
 
-3. **Tracker Setup** — Jira/YouTrack/None, KB configuration, assign-to-creator
+3. **Tracker Setup** — Jira via jc-mcp or None, KB configuration, assign-to-creator
    Read `<N1_ROOT>/skills/n1-init/steps/03-tracker.md`
 
 4. **Git Configuration** — default branch, branch pattern, PR mode
