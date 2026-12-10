@@ -19,22 +19,16 @@ Check if `$N1_HOME/memory/<input>/overview.md` exists.
 source ~/.n1/preamble.sh
 TYPE=$(n1_read_type "$N1_HOME/memory/$ID/overview.md")
 ```
-**ID reuse check** — if `<input>` is a tracker ID and `readTicket` is configured, at any `step` (a reused key's old run can stop at `finish`, `investigation-deliverable` or any in-flight step, N1-56): fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` and its `created` field to `$N1_HOME/memory/.fresh-created-$ID.txt` (siblings of `$N1_HOME/memory/$ID/`, so an archive can't sweep them in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
+**ID reuse check** — if `<input>` is a tracker ID and `readTicket` is configured, at any `step` (a reused key's old run can stop at `finish` or `investigation-deliverable`, N1-56): fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` and its `created` field to `$N1_HOME/memory/.fresh-created-$ID.txt` (siblings of `$N1_HOME/memory/$ID/`, so an archive can't sweep them in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
 ```bash
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/memory.sh"
 STEP=$(n1_read_frontmatter "$N1_HOME/memory/$ID/overview.md" "step")
 ARCHIVED=$(n1_memory_reuse_check "$N1_HOME/memory/$ID" "$(cat "$N1_HOME/memory/.fresh-title-$ID.txt")" "$(cat "$N1_HOME/memory/.fresh-created-$ID.txt" 2>/dev/null)")
 rm -f "$N1_HOME/memory/.fresh-title-$ID.txt" "$N1_HOME/memory/.fresh-created-$ID.txt"
-LEFTOVER=""
-if [ -n "$ARCHIVED" ]; then
-  if [ "$(git branch --show-current)" = "<TARGET>" ]; then LEFTOVER=current
-  elif ! n1_archive_stale_branch "<TARGET>" "${ARCHIVED##*/$ID}" >/dev/null; then LEFTOVER=failed; fi
-fi
-[ -z "$LEFTOVER" ] || printf '%s\n' "$LEFTOVER" > "$N1_HOME/memory/.leftover-branch-$ID.txt"
-echo "ARCHIVED=$ARCHIVED LEFTOVER=$LEFTOVER"
+echo "ARCHIVED=$ARCHIVED"
 ```
-`<TARGET>` is the working branch for `<ID>` (as in `workspace-isolation.md`); renaming it keeps the new ticket off the old commits. Every archived run (any `step`) gets the branch/worktree rename, so the new ticket never starts on the old commits; the old worktree moves to `<path><suffix>`. `LEFTOVER=current` (the session is on `<TARGET>`: a rename would move its own checkout) or `failed` (target name taken, worktree locked, main checkout) leaves the branch and records the marker for the Workspace step. Archiving needs a title mismatch and a different `created` than overview `ticket_created` (N1-733): a retitled live ticket keeps its memory, and in-flight memory without `ticket_created` is kept (backfilled when the title matches); a finished run (`done`, `finish`, `investigation-deliverable`) without it is archived on a title mismatch alone. Non-empty `ARCHIVED`: tell the user old memory moved there, continue as **Not exists**. Empty `ARCHIVED` (including a failed archive move): resume as today. Non-empty `ARCHIVED` and empty `LEFTOVER`: if `git show-ref --verify --quiet refs/remotes/origin/<TARGET>`, add a run note: the old ticket's remote branch remains and the n1-pr push of the new `<TARGET>` is rejected until it is deleted or renamed.
+`<TARGET>` is the working branch for `<ID>` (as in `workspace-isolation.md`). Non-empty `ARCHIVED` (any `step`): run `procedures/leftover-branch.md § Archive` (renames the old branch, N1-734). Archiving needs a title mismatch and a different `created` than overview `ticket_created` (N1-733): a retitled live ticket keeps its memory, and in-flight memory without `ticket_created` is kept (backfilled when the title matches); a finished run (`done`, `finish`, `investigation-deliverable`) without it is archived on a title mismatch alone. Non-empty `ARCHIVED`: tell the user old memory moved there, continue as **Not exists**. Empty `ARCHIVED` (including a failed archive move): resume as today.
 
 Step `escalated` + non-headless: print `## Escalations`, move to `inProgress` (if `tracker.statuses.blocked` set), reset step per `procedures/autonomy-headless.md`.
 
@@ -65,7 +59,7 @@ source "$N1_ROOT/lib/memory.sh"
 B="<TARGET>"; [ "$(git branch --show-current)" = "$B" ] && B=""
 n1_memory_stale_state "$N1_HOME/memory/$ID" "$B" ""
 ```
-Output `branch`: write `branch` to `$N1_HOME/memory/.leftover-branch-$ID.txt` and tell the user `<TARGET>` already exists (locally or on origin) without memory for `<ID>`, so it may hold another ticket's commits; the Workspace step in `steps/ticket.md` stops or asks before the branch is reused. Never rename it here: a worktree may hold it. The current-branch guard skips a worktree already prepared on `<TARGET>` for this run. Then create `$N1_HOME/memory/<ID>/`.
+Remove any old `$N1_HOME/memory/.leftover-branch-$ID.txt` first. Output `branch`: write `branch` to `$N1_HOME/memory/.leftover-branch-$ID.txt` and tell the user `<TARGET>` already exists (locally or on origin) without memory for `<ID>`, so it may hold another ticket's commits; `procedures/leftover-branch.md` stops or asks before the branch is reused. Never rename it here: a worktree may hold it. The current-branch guard skips a worktree already prepared on `<TARGET>` for this run. Then create `$N1_HOME/memory/<ID>/`.
 
 ## Loop-Counter Durability
 
