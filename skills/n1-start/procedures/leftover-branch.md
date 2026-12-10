@@ -32,6 +32,6 @@ Empty `LEFT` (a marker with no branch behind it is removed): continue. Skip also
 Else headless escalates per `procedures/autonomy-headless.md` (category none, step `ticket`, question `<TARGET> may hold another ticket's commits (<LEFT>)`, options: rename or delete it then re-run; continue on it), keeping the marker, no silent continue. Attended asks the same with options 1. Rename or delete it yourself, then continue; 2. Continue on it, it is this ticket's branch; 3. Stop. Text: "No recommendation. The options are equivalent given the available evidence; select based on team preference."
 - 1: rerun the snippet; if `LEFT` is still set, ask again, else continue.
 - 2: record an `[asked]` ledger row (Question `Leftover branch`, answer `Continue on it`), `rm -f "$MK"`, continue.
-- 3: `rm -f "$MK"`, `n1_step_end "ticket" 1 skipped '{"skip_reason":"leftover_branch"}'`, STOP.
+- 3: keep the marker (a later run resumes the fresh memory and must still hit this check), `n1_step_end "ticket" 1 skipped '{"skip_reason":"leftover_branch"}'`, STOP.
 
 Never rename here.
