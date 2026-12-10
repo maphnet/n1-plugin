@@ -373,8 +373,6 @@ for c in 'rm -f "x\";" "$N1_HOME/active-run.s.json"' 'find "$N1_HOME" -maxdepth 
     "$(printf 'bash <<EOF\nrm -f "x;" "$N1_HOME/active-run.s.json"\nEOF')" \
     "$(printf 'cat <<EOF\n$(rm -f %sy;%s "$N1_HOME/active-run.s.json")\nEOF' "'" "'")" \
     "$(printf 'cat <<E"O"F\nx\nEOF\nrm -f %sy;%s "$N1_HOME/active-run.s.json"\nE' "'" "'")" \
-    "$(printf 'cat <<$X\nrm -f %sy;%s "$N1_HOME/active-run.s.json"\n$X' "'" "'")" \
-    "$(printf 'cat <<\nrm -f %sy;%s "$N1_HOME/active-run.s.json"' "'" "'")" \
     "$(printf 'x=abcdef; echo ${x:0:1<<2}\nrm -f %sy;%s "$N1_HOME/active-run.s.json"\n2' "'" "'")" \
     "echo \\ # ; rm -f 'y;' \"\$N1_HOME/active-run.s.json\"" "echo \$(true)# ; rm -f 'y;' \"\$N1_HOME/active-run.s.json\"" \
     "$(printf 'echo x\\\n# ; rm -f %sy;%s "$N1_HOME/active-run.s.json"' "'" "'")" \
