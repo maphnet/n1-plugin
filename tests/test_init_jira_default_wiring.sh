@@ -58,5 +58,8 @@ check "01 keeps the Post-Deploy Verification Gap Check" '^### Post-Deploy Verifi
 refute "01 reads no tracker type, operations or versionMcp" 'tracker\.(type|operations|versionMcp|cloudId)' "$P"
 check "01 summary prints the server name" 'Tracker: <tracker\.mcp> \(<tracker\.projectKey>\) \| None' "$P"
 refute "09 gates on no tracker.type" 'tracker\.type|versionMcp' skills/n1-init/steps/09-finish-release.md
+refute "n1-init text names no YouTrack (N1-758)" '[Yy]ou[Tt]rack' skills/n1-init/SKILL.md
+refute "15 names no YouTrack (N1-758)" '[Yy]ou[Tt]rack' skills/n1-init/steps/15-confirm.md
+refute "02 names no YouTrack or Atlassian MCP (N1-758)" '[Yy]ou[Tt]rack|Atlassian MCP' "$D"
 
 exit "$FAIL"

@@ -9,7 +9,7 @@ N1 is ready.
 State directory: ~/.n1/<project-name>/
 Worktree setup: <command or "none">
 
-Tracker: Jira (TRID) / YouTrack / None
+Tracker: Jira (TRID) / None
 Default branch: main
 Branch pattern: {prefix}-{id}
 Ticket tagging: payments-api / disabled
