@@ -998,8 +998,11 @@ def _doc_views(cmd: str):
         last = b
     head.append(cmd[last:])
     masked_head = _mask("".join(head))
-    for x, y in blank:  # SEC-2: then blank it (length-preserving), delimiter text would read as a pipe stage
-        masked_head = masked_head[:x] + " " * (y - x) + masked_head[y:]
+    parts, prev = [], 0  # SEC-2: then blank it (length-preserving), delimiter text would read as a pipe stage
+    for x, y in blank:  # one pass: spans are ordered and disjoint
+        parts += [masked_head[prev:x], " " * (y - x)]
+        prev = y
+    masked_head = "".join(parts) + masked_head[prev:]
     sink1 = _worker_sink(masked_head) == 1
     literal = None  # lazy: the receiver check runs only when some body does not lex
     docs, work = [], [(cmd[a:b], 1) for a, b in bodies]
