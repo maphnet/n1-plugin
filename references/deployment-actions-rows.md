@@ -89,9 +89,10 @@ This is an unconditional gate. Ask the user for every item except a `check` item
 - **Skip** (including skipping a failed command or check) leaves the item unticked; a later run offers it again.
 - **Abort** stops the walk; nothing after it runs.
 
-When `PHASE=before` and at least one item was skipped, ask once after the last item:
+When `PHASE=before` and at least one item was skipped, ask once after the last item. `<a>` counts skipped rows with column 2 `before`, `<b>` those with column 2 `release`, `<c>` those with column 2 `after` (rows moved to before by Edit; the label mapping above); omit a part whose count is 0:
 ```
-<K> before-deploy action(s) skipped and still unticked. Continue anyway?
+No recommendation. The options are equivalent given the available evidence; select based on team preference.
+<K> action(s) skipped and still unticked (<a> before deploy, <b> before release, <c> after deploy). Continue anyway?
 1 — Yes, continue
 2 — No, stop here
 ```
@@ -149,7 +150,7 @@ A `tick-failed` or `tick-missing` after a pass still drops the row; the PR body 
 
 ## § Tick
 
-Marks row `K` as done in its PR body. It runs only after a shell item exits 0, the user confirms a manual item, or a check passes (§ Check step 4). The match is scoped to the row's **original** PR-body phase (column 2), not its current execution phase (column 3): it only flips a line under the heading that matches column 2 of row `K` (`before` → `### Before deploy`, `after` → `### After deploy`, `release` → `### Before release`). Any other column-2 value prints `tick-missing:#<N>` without fetching or editing the PR. This keeps ticking correct even after § Edit moves a row's execution phase (column 3) without moving the text in the PR body.
+Marks row `K` as done in its PR body. It runs only after a shell item exits 0, the user confirms a manual item, or a check passes (§ Check step 4). The match is scoped to the row's **original** PR-body phase (column 2), not its current execution phase (column 3): it only flips a line under the heading that matches column 2 of row `K` (`before` → `### Before deploy`, `after` → `### After deploy`, `release` → `### Before release`). Any other column-2 value prints `tick-missing:#<N>` without fetching or editing the PR. This keeps ticking correct even after § Edit moves a row's execution phase (column 3) without moving the text in the PR body. n1-release Step 3 also runs it on dev leftovers with `OUT=$N1_HOME/scratch/release-actions.tsv.dev` (same row format, N1-730).
 
 ```bash
 source ~/.n1/preamble.sh
