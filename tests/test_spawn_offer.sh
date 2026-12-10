@@ -62,6 +62,66 @@ echo '{"autonomy":{"fullAuto":"true"},"finishWork":{"mergeOnFinish":true}}' > "$
 eq "G: string true is not true" ask "$(n1_spawn_gate "$T/ga" "$T/gb")"
 eq "G: caller N1_HOME unchanged" "$ROOT/cur" "$N1_HOME"
 
-# (n1_spawn_worker cases: Task 4; wiring: Tasks 5-6)
+# ---- n1_spawn_worker ----
+STUB="$T/orca"; LOG="$T/orca.log"
+cat > "$STUB" <<'EOF'
+#!/usr/bin/env bash
+printf '<%s>' "$@" >> "$STUB_LOG"; echo >> "$STUB_LOG"
+case "$1 $2" in
+  "status --json") echo '{"ok":true,"result":{"runtime":{"reachable":true}}}' ;;
+  "jira connection") echo '{"ok":true,"result":{"connected":true}}' ;;
+  "worktree create") [ -n "${STUB_CREATE_FAIL:-}" ] && { echo '{"ok":false,"error":{"message":"create failed"}}'; exit 1; }
+                     echo '{"ok":true,"result":{"worktree":{"path":"/x"},"handle":"term_new"}}' ;;
+  *) echo '{"ok":true,"result":{}}' ;;
+esac
+EOF
+chmod +x "$STUB"
+export STUB_LOG="$LOG" ORCA_CLI_COMMAND="$STUB" ORCA_TERMINAL_HANDLE=term_blocked
+rs() { : > "$LOG"; }
+# scratch repo for the current home: n1_find_workspace reads `git worktree list` of the cwd, so the tests must not run inside the plugin repo
+git init -q -b main "$T/repos/cur"; git -C "$T/repos/cur" commit -q --allow-empty -m init; cd "$T/repos/cur"
+# target repo with a home: git repo $T/repos/jc, home $ROOT/jc (key JC); current home $ROOT/cur, parent P-1
+git init -q -b main "$T/repos/jc"; git -C "$T/repos/jc" commit -q --allow-empty -m init
+echo '{"tracker":{"projectKey":"JC","mcp":"jc-mcp"},"repoPath":"'"$T/repos/jc"'"}' > "$ROOT/jc/config.json"
+mkdir -p "$N1_HOME/memory/P-1"; printf -- '---\nstep: ticket\n---\n' > "$N1_HOME/memory/P-1/overview.md"
+HF="$ROOT/jc/memory/JC-7/.notify-handle"
+
+rs; OUT=$(n1_spawn_worker JC-7 "$ROOT/jc" yes P-1)
+eq "S1: other repo, mail yes -> ok" "spawn:ok JC-7 term_new mail:yes" "$OUT"
+has "S1: created in the target repo" "<--no-parent><--repo><path:$T/repos/jc>" "$(cat "$LOG")"
+has "S1: --reference from the target home's tracker.mcp" "<--reference><JC-7>" "$(cat "$LOG")"
+has "S1: resume prompt" "</n1:n1-start JC-7 --no-handoff>" "$(cat "$LOG")"
+eq "S1: cross-home handle written" term_blocked "$(cat "$HF" 2>/dev/null)"
+has "S1: parent records the spawn" "spawned: JC-7 JC-7" "$(cat "$N1_HOME/memory/P-1/overview.md")"
+eq "S1: caller N1_HOME unchanged" "$ROOT/cur" "$N1_HOME"
+
+git -C "$T/repos/jc" worktree add -q -b jc-7 "$T/wts/JC-7" main
+rs; eq "S2: running blocker with our handle -> covered" "spawn:skip (covered)" "$(n1_spawn_worker JC-7 "$ROOT/jc" yes P-1)"
+hasnt "S2: never started twice" "worktree create" "$(cat "$LOG")"
+rm -f "$HF"
+eq "S3: existing workspace without our handle -> workspace" "spawn:skip (workspace)" "$(n1_spawn_worker JC-7 "$ROOT/jc" no)"
+eq "S3: parent has one spawned line" 1 "$(grep -c '^spawned: JC-7' "$N1_HOME/memory/P-1/overview.md")"
+
+rs; OUT=$(n1_spawn_worker N1-9 "$ROOT/cur" no P-1)
+eq "S4: current repo, mail no -> ok" "spawn:ok N1-9 term_new mail:no" "$OUT"
+hasnt "S4: no --repo for the current repo" "<--repo>" "$(cat "$LOG")"
+eq "S4: no handle for mail no" no "$([ -e "$N1_HOME/memory/N1-9/.notify-handle" ] && echo yes || echo no)"
+
+mkdir -p "$N1_HOME/memory/N1-10"
+rs; n1_spawn_worker N1-10 "$ROOT/cur" no >/dev/null
+eq "S5: mail no removes the handle the handoff wrote into an existing memory dir" no \
+    "$([ -e "$N1_HOME/memory/N1-10/.notify-handle" ] && echo yes || echo no)"
+
+rs; eq "S6: headless -> no handle, mail:no" "spawn:ok JC-8 term_new mail:no" "$(N1_HEADLESS=1 n1_spawn_worker JC-8 "$ROOT/jc" yes)"
+rs; eq "S7: create failure -> failed" "spawn:failed (create failed)" "$(STUB_CREATE_FAIL=1 n1_spawn_worker JC-11 "$ROOT/jc" yes)"
+eq "S7: no handle left after a failure" no "$([ -e "$ROOT/jc/memory/JC-11/.notify-handle" ] && echo yes || echo no)"
+eq "S8: invalid key" "spawn:failed (invalid ticket id)" "$(n1_spawn_worker 'JC-1;x' "$ROOT/jc" yes)"
+eq "S9: home without config" "spawn:failed (no config)" "$(n1_spawn_worker JC-1 "$T/none" yes)"
+eq "S10: other home without repoPath" "spawn:failed (no repoPath)" "$(n1_spawn_worker TP-1 "$ROOT/tp" yes)"
+eq "S11: invalid mail flag" "spawn:failed (invalid mail)" "$(n1_spawn_worker JC-1 "$ROOT/jc" maybe)"
+eq "S12: workspace manager inactive" "spawn:failed (workspace manager inactive)" \
+    "$( (unset ORCA_CLI_COMMAND _N1_ORCA_ACTIVE; n1_spawn_worker JC-12 "$ROOT/jc" yes) )"
+
+# (wiring: Tasks 5-6)
 
 exit $FAIL
