@@ -190,15 +190,38 @@ n1_memory_title_mismatch() {
     return 0
 }
 
-# n1_memory_reuse_check <memory_dir> <fresh_title>
+# _n1_created_epoch <value> — epoch seconds of an ISO-8601 instant (tracker `created`, N1-733); prints nothing for
+# any other value. Regex first (untrusted text; date -d alone accepts words like "tomorrow"), then GNU date -d.
+# Epochs absorb offset/precision differences between calls (+0300 vs Z), so a retitle never reads as "differs".
+_n1_created_epoch() {
+    local v="${1:-}" re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:?[0-9]{2})?$'
+    [[ "$v" =~ $re ]] || return 0
+    date -d "$v" +%s 2>/dev/null || true
+}
+
+# n1_memory_reuse_check <memory_dir> <fresh_title> [<fresh_created>]
 # Ticket-ID reuse guard (NP-235). At any overview.md `step` (N1-56: a reused key's old run may stop at
 # finish or investigation-deliverable), when n1_memory_title_mismatch says the stored memory belongs to
 # a different ticket, moves the dir to <dir>-old (then -old-2 .. -old-50, never overwriting) and prints
-# the new path. Prints nothing and leaves memory untouched otherwise, including any empty/missing input
-# (fail open to "related"). Returns non-zero only if mv fails.
+# the new path. N1-733: when <fresh_created> is passed (even empty), archiving also needs overview.md
+# ticket_created and <fresh_created> to both parse and differ as epochs; a missing or unparsable side keeps
+# the memory (a retitled live ticket keeps its created). With a matching title and no stored ticket_created,
+# a valid <fresh_created> is backfilled. Omitting the arg keeps the title-only check. Prints nothing and leaves
+# memory untouched otherwise, including any empty/missing input (fail open to "related"). Returns non-zero only if mv fails.
 n1_memory_reuse_check() {
-    local dir="${1%/}" fresh="${2:-}" n target
-    n1_memory_title_mismatch "$dir" "$fresh" || return 0
+    local dir="${1%/}" fresh="${2:-}" gate=0 stored="" fe="" se="" n target
+    if [ $# -ge 3 ]; then
+        gate=1; fe=$(_n1_created_epoch "${3:-}")
+        stored=$(n1_read_frontmatter "$dir/overview.md" ticket_created 2>/dev/null || true)
+        se=$(_n1_created_epoch "$stored")
+    fi
+    if ! n1_memory_title_mismatch "$dir" "$fresh"; then
+        if [ "$gate" = 1 ] && [ -f "$dir/overview.md" ] && [ -z "$stored" ] && [ -n "$fe" ]; then
+            n1_write_frontmatter "$dir/overview.md" ticket_created "$3" >/dev/null 2>&1 || true
+        fi
+        return 0
+    fi
+    if [ "$gate" = 1 ]; then { [ -n "$fe" ] && [ -n "$se" ] && [ "$fe" != "$se" ]; } || return 0; fi
     for n in $(seq 1 50); do
         target="${dir}-old"; [ "$n" -gt 1 ] && target="${target}-${n}"
         [ -e "$target" ] && continue
