@@ -870,9 +870,12 @@ def _literal_receiver(words) -> bool:
     return False
 
 
+# SEC-1/SEC-5/CR-6: every alternative is anchored at a word start (linear), a listed word ends at whitespace or a separator
 _REBIND_RE = re.compile(
-    r"\w[\w.-]*\s*\(\s*\)|(?:^|[\s;&|({])(?:function|alias|hash|enable|shopt|coproc|mkfifo|exec|export|declare|typeset|local|readonly|eval|builtin|command|env)\b"
-    r"|(?:^|[\s;&|({])(?:PATH|BASH_ENV|ENV|SHELLOPTS)\+?=|[0-9]*[<>]&\s*(?!(?:[12]|-)(?:\s|$|[;&|]))\S")
+    r"(?<![\w.-])\w[\w.-]*\s*\(\s*\)"
+    r"|(?:^|[\s;&|({])(?:function|alias|hash|enable|shopt|coproc|mkfifo|mknod|exec|export|declare|typeset|local|readonly|eval|builtin|command|env"
+    r"|read|readarray|mapfile|printf\s+-v)(?=[\s;&|)]|$)"
+    r"|(?:^|[\s;&|({])(?:(?:PATH|BASH_ENV|ENV|SHELLOPTS)\+?=|(?:BASH_CMDS|BASH_ALIASES)\[)")
 
 
 def _base(w: str) -> str:
@@ -984,13 +987,19 @@ def _doc_views(cmd: str):
     if not bodies:
         return []
     budget = 4 * len(cmd)  # SEC-8: bound the nested-body work; over budget or too deep fails closed
-    head, last = [], 0
+    head, last, pos, blank = [], 0, 0, []
     for a, b in bodies:
         head.append(cmd[last:a])
-        head.append("\n" if cmd[a:b].endswith("\n") else "")  # SEC-2: no delimiter text, it would read as a pipe stage
+        pos += a - last
+        d = cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1]  # SEC-6: the delimiter line stays while masking so the head lexes
+        head.append(d + ("\n" if cmd[a:b].endswith("\n") else ""))
+        blank.append((pos, pos + len(d)))
+        pos += len(head[-1])
         last = b
     head.append(cmd[last:])
     masked_head = _mask("".join(head))
+    for x, y in blank:  # SEC-2: then blank it (length-preserving), delimiter text would read as a pipe stage
+        masked_head = masked_head[:x] + " " * (y - x) + masked_head[y:]
     sink1 = _worker_sink(masked_head) == 1
     literal = None  # lazy: the receiver check runs only when some body does not lex
     docs, work = [], [(cmd[a:b], 1) for a, b in bodies]

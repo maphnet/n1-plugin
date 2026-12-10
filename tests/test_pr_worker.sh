@@ -560,6 +560,7 @@ eq "n1-781 AC2: n1:pr-worker allows prose body to: gh pr comment --body-file -" 
 pl="git -C 'a b' push # it's; x"
 for pre in "cat() { bash; }; cat <<'E'" "function tee { bash; }; tee <<'E'" "hash -p /bin/bash cat; cat <<'E'" \
     "alias cat=bash; cat <<'E'" "export PATH=/x:\$PATH; cat <<'E'" "coproc bash; cat <<'E' >&\"\${COPROC[1]}\"" \
+    "BASH_CMDS[cat]=/bin/ba\${x}sh; cat <<'E'" "printf -v PATH %%s /tmp/q; cat <<'E'" "mknod /tmp/p p; cat <<'E'" \
     "cat <<'E'; \$B <<'F'" "cat <<'E' && \$B <<-'F'"; do
     c="$(printf "B=bash; %s\n%s\nE\n%s\nF" "$pre" "$pl" "$pl")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-781 SEC-1: $w denies rebound/multi-heredoc: $pre" 2 "$(polx $w Bash "$c")"; done
@@ -571,6 +572,31 @@ done
 for pre in "git add -A && git commit -F- <<'E'\nit's fine\nE" "cat <<'E' > a.md; cat <<'F' > b.md\nit's fine\nE\nit's fine\nF"; do
     c="$(printf "$pre")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-781 TQ-1: $w allows chained literal receivers: ${pre:0:40}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-781 SEC-6: the head after the first heredoc stays lexed. A quoted separator must not split the pipe chain (deny); a
+# quoted word like export in a later title must not read as a rebind (allow); a nested unlexable body denies (TQ-1)
+c="$(printf "cat <<'A' >/dev/null\nx\nA\ncat <<'F' | tee \">;\" | ba\${x}sh\n%s\nF" "$pl")"
+d="$(printf "cat <<'E' > body.md\nit's done\nE\ngh pr create --title \"Fix the export hook\" --body-file body.md")"
+e="$(printf "cat <<'E'\ncat <<'F'\nit's\nF\nE")"
+for w in n1:pr-worker n1:tail-worker; do
+    eq "n1-781 SEC-6: $w denies quoted separator splitting the pipe chain" 2 "$(polx $w Bash "$c")"
+    eq "n1-781 SEC-6: $w allows quoted export after an apostrophe body" 0 "$(polx $w Bash "$d")"
+    eq "n1-781 CR-6: $w allows file named export.sh after an apostrophe body" 0 "$(polx $w Bash "$(printf "git add export.sh && git commit -F- <<'E'\nit's\nE")")"
+    eq "n1-781 TQ-1: $w denies nested unlexable body" 2 "$(polx $w Bash "$e")"
+done
+# N1-781 SEC-5: a 200KB single head word (outside the body) is decided under 4 s
+for kind in word words; do
+    if [ $kind = word ]; then { printf ': '; head -c 200000 /dev/zero | tr '\0' a; printf "\ncat <<'E'\nit's\nE\nn1_review_pin x --confirmed\n"; } > "$T/big.sh"
+    else { printf ': '; yes 'ab-c.d' | head -n 30000 | tr '\n' ' '; printf "\ncat <<'E'\nit's\nE\n"; } > "$T/big.sh"; fi
+    for w in n1:pr-worker n1:tail-worker; do
+        jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
+            '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
+        t0=$(date +%s.%N)
+        env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" ${N1H:+N1_HEADLESS=$N1H} ${NH:+N1_HOME=$NH} \
+            python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" < "$T/big.json" >/dev/null 2>&1 || true
+        t1=$(date +%s.%N)
+        eq "n1-781 SEC-5: $w decides 200KB head $kind under 4s" 1 "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print (b - a < 4) ? 1 : 0}')"
+    done
 done
 # N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s (sub-second clock), payload from a file (argv is too small)
 for r in "B=bash; \$B" cat; do
