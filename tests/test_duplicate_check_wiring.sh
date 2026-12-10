@@ -142,7 +142,7 @@ check "N1-610: intake description blockers honor deployed status" "status name e
 check "N1-610: run re-read counts deployed and released as done" "tracker\.statuses\.deployed. or .tracker\.statuses\.released." skills/n1-queue/steps/run.md
 check "N1-231: question shows status and PR" "<status>\[, PR #<n>\]" "$B"
 if grep -qF '**Continue anyway**' "$B"; then echo "FAIL: N1-634: interactive blocker branch asks no question"; FAIL=1; else echo "PASS: N1-634: interactive blocker branch asks no question"; fi
-check "N1-634: interactive branch ends blocked and starts the watch" "Ask nothing \(N1-634\).*blocked.*procedures/blocker-watch\.md" "$B"
+check "N1-784: interactive branch runs § Workers, ends blocked and starts the watch" "§ Workers \(N1-784\).*blocked.*procedures/blocker-watch\.md" "$B"
 check "N1-634: headless keeps the escalation, decision recorded" "claude -p. run .*unverified \(N1-634\)" "$B"
 check "N1-231: headless options use the exact ask-mode stop label" "OPTIONS=continue anyway \| Stop this ticket" "$B"
 check "N1-231: lookup failure warns and continues" "Warning: blocker check skipped \(<msg>\)" "$B"

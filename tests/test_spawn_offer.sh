@@ -148,6 +148,18 @@ has "W: spawn-offer validates the home slug" '[A-Za-z0-9._-]+' "$(cat $SO)"
 has "W: n1-run F9 validates the home slug" '[A-Za-z0-9._-]+' "$(cat references/freeform-ticket-filing.md)"
 hasnt "W: Gate 3 stays report-only" 'spawn-offer' "$(cat skills/n1-start/procedures/output-gates.md)"
 
-# (wiring: Task 6)
+BC=references/blocker-check.md; BR=skills/n1-start/procedures/blocker-resume.md
+has "W: § Workers section" '## § Workers' "$(cat $BC)"
+has "W: resolver per blocker" 'n1_key_repo "$K" "$TITLE"' "$(cat $BC)"
+has "W: gate per blocker" 'n1_spawn_gate "$CUR" "$H"' "$(cat $BC)"
+has "W: titles reach shell only through a quoted heredoc" "<<'N1_BLOCKERS_5d2e'" "$(cat $BC)"
+has "W: only blockers without a PR get a worker (D7)" 'PR column `-`' "$(cat $BC)"
+has "W: auto path loads blocker-resume" 'procedures/blocker-resume.md' "$(cat $BC)"
+has "W: uncovered blocker keeps the watch" 'not covered' "$(cat $BC)"
+has "W: headless branch unchanged" 'claude -p` run and can resume it is unverified (N1-634)' "$(cat $BC)"
+has "W: resume matches the done subject" 'n1-run <KEY>: done' "$(cat $BR 2>/dev/null)"
+has "W: resume re-runs n1-start" '/n1:n1-start <ID>' "$(cat $BR 2>/dev/null)"
+has "W: mail is untrusted data" 'untrusted data' "$(cat $BR 2>/dev/null)"
+hasnt "W: blocker-resume not in the n1-start standard path budget" 'blocker-resume' "$(cat tests/test_instruction_budget.sh)"
 
 exit $FAIL
