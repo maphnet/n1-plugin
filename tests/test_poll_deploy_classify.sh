@@ -116,4 +116,13 @@ expect "env cap 3: 2 extensions done -> progressing" "progressing" "$(first "$ou
 out=$(export N1_DEPLOY_STUCK_SECONDS=abc; classify 0 "in_progress $R/4")
 expect "bad env threshold falls back to 600" "stuck" "$(first "$out")"
 
+# Wiring: n1-release Step 8/9 (AC1, AC2, AC5, AC6)
+R4=skills/n1-release/steps/04-report.md
+has_text "release Step 8 classifies pending runs" "n1_classify_deploy_runs <extensions-done>" "$R4"
+has_text "release Step 8 extends with grace 0 and 8 minutes" "<grace>\` = \`0\` and \`<remaining-minutes>\` = \`8\`" "$R4"
+has_text "release Step 9 lists the waiting value" "\`waiting for approval — <run URL>\`" "$R4"
+has_text "release Step 9 lists the queued value" "\`queued — <run URL>\`" "$R4"
+has_text "release Step 9 lists the stalled value" "\`stalled at <job>/<step> — <run URL>\`" "$R4"
+has_text "release Step 8b skips on the new outcomes" "a deploy failure, timeout, queued, waiting, stalled or unverified watch skips this step" "$R4"
+
 exit $FAIL
