@@ -94,9 +94,10 @@ check('telemetry follow-up drops the ad hoc issuetype shape', '"issuetype"' not 
 check('telemetry follow-up stays a Task', 'type Task' in followup)
 
 ticket_create = section(creation, '**Create the ticket:**', '**Assign to creator**')
-check('n1-ticket has a jc-mcp create branch',
-      'starts with `jcm_`' in ticket_create and '`issueType`' in ticket_create)
-check('n1-ticket keeps the Atlassian create branch', '`issueTypeName`' in ticket_create)
+check('n1-ticket creates through jcm_createIssue',
+      '__jcm_createIssue`' in ticket_create and '`issueType`' in ticket_create)
+check('n1-ticket has no Atlassian create branch', '`issueTypeName`' not in ticket_create and 'cloudId' not in creation)
+check('n1-ticket has no YouTrack text', 'YouTrack' not in creation and 'TRACKER_TYPE' not in creation)
 
 # N1-297: n1-ticket files Task, Bug, Story or Epic; Story/Epic always ask; one ticket only.
 ticket_skill = Path('skills/n1-ticket/SKILL.md').read_text()
@@ -105,10 +106,6 @@ check('n1-ticket description routes Story and Epic requests', 'Story' in desc an
 step2 = section(collection, '## Step 2: Scope Routing', '## Step 3')
 check('n1-ticket Step 2 sets TICKET_TYPE from SCOPE_TYPE', 'TICKET_TYPE=<SCOPE_TYPE>' in step2)
 check('n1-ticket Step 2 has no handoff', 'handoff' not in step2.lower())
-check('YouTrack type check covers Story and Epic', 'includes the `TICKET_TYPE` value' in creation)
-step6 = section(creation, '## Step 6', '## Step 7: ')
-check('scope recheck runs before YouTrack type verification',
-      0 <= step6.find('**Pre-creation scope check:**') < step6.find('**YouTrack:**'))
 check('Task classified as Epic has a Decomposition row', '| Task | `SCOPE_TYPE=Epic` |' in scope)
 step7 = section(creation, '## Step 7: Approval Gate', '## Step 7.5')
 check('Story/Epic creation always asks',
