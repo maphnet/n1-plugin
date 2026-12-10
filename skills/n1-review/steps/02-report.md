@@ -29,6 +29,7 @@
 Update N1 memory if available:
 - Write `$N1_HOME/memory/$ID/review.md` with the final report
 - Update `$N1_HOME/memory/$ID/overview.md` checkbox: `[x] Review`
+- Clear the run marker: `source ~/.n1/preamble.sh && n1_active_run_clear_if n1-review`
 
 ## Advisory Mode: Step 4 — Present Final Report
 

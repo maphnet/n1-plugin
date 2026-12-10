@@ -87,6 +87,32 @@ assert_eq "empty ID rejected for n1-review" "marker:failed" "$(N1_SESSION_ID=sV 
 assert_eq "unknown runId rejected" "marker:failed" "$(N1_SESSION_ID=sV n1_active_run_ensure T-1 n1-start || true)"
 assert_eq "ensure without session id is unkeyed" "marker:unkeyed" "$(n1_active_run_ensure T-1 n1-review)"
 
+# --- n1_review_mark (N1-767) ---
+rm -f "$N1_HOME"/active-run*.json; mkdir -p "$N1_HOME/memory/T-20"
+assert_eq "review mark with ID arg and memory dir is keyed" "marker:keyed:T-20:n1-review" \
+  "$(N1_SESSION_ID=sR n1_review_mark T-20):$(pt sR)"
+assert_eq "review mark ID from \$ID" "marker:keyed:T-20" \
+  "$(ID=T-20 N1_SESSION_ID=sR2 n1_review_mark):$(jq -r .ticketId "$N1_HOME/active-run.sR2.json")"
+assert_eq "review mark without memory dir is skipped, no pointer" "marker:skipped:absent" \
+  "$(N1_SESSION_ID=sR3 n1_review_mark T-21):$([ -f "$N1_HOME/active-run.sR3.json" ] && echo present || echo absent)"
+BR_DIR=$(mktemp -d); git -C "$BR_DIR" init -q; git -C "$BR_DIR" checkout -q -b me/T-20
+assert_eq "review mark ID from branch name" "marker:keyed" "$(cd "$BR_DIR" && N1_SESSION_ID=sR4 n1_review_mark)"
+rm -rf "$BR_DIR"
+N1_SESSION_ID=sR5 n1_active_run_write T-20 n1-start null T-20
+assert_eq "review mark keeps an n1-start pointer" "marker:keyed:n1-start" \
+  "$(N1_SESSION_ID=sR5 n1_review_mark T-20):$(jq -r .runId "$N1_HOME/active-run.sR5.json")"
+N1_SESSION_ID=sR5 n1_active_run_clear_if n1-review
+assert_eq "clear_if n1-review leaves an n1-start pointer" present "$([ -f "$N1_HOME/active-run.sR5.json" ] && echo present || echo absent)"
+N1_SESSION_ID=sR6 n1_active_run_write T-20 n1-finish null T-20
+N1_SESSION_ID=sR6 n1_active_run_clear_if n1-review
+assert_eq "clear_if n1-review leaves an n1-finish pointer" present "$([ -f "$N1_HOME/active-run.sR6.json" ] && echo present || echo absent)"
+
+# --- N1-767 skill wiring ---
+RA="$REPO_ROOT/skills/n1-review/steps/01-analyze.md"; RR="$REPO_ROOT/skills/n1-review/steps/02-report.md"
+assert_eq "n1-review entry sets the marker" yes "$(grep -q '^n1_review_mark$' "$RA" && echo yes || echo no)"
+assert_eq "n1-review STOPs clear the marker" yes "$(grep -q 'n1_active_run_clear_if n1-review' "$RA" && echo yes || echo no)"
+assert_eq "n1-review report clears the marker" yes "$(grep -q 'n1_active_run_clear_if n1-review' "$RR" && echo yes || echo no)"
+
 # --- N1-762 skill wiring ---
 FR="$REPO_ROOT/skills/n1-finish/steps/01-resolve-target.md"
 assert_eq "n1-finish documents marker:other-run" yes "$(grep -q 'marker:other-run' "$FR" && echo yes || echo no)"

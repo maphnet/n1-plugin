@@ -37,7 +37,7 @@ run=$(n1_active_run_file 2>/dev/null) && [ -f "$run" ] || exit 0
 case "$run" in */active-run.json) exit 0 ;; esac
 id=$(jq -r '.ticketId // empty' "$run" 2>/dev/null) || exit 0
 case "$id" in ""|*[!A-Za-z0-9_-]*) exit 0 ;; esac
-[ "$(jq -r '.runId // empty' "$run" 2>/dev/null)" = n1-finish ] && exit 0
+case "$(jq -r '.runId // empty' "$run" 2>/dev/null)" in n1-finish|n1-review) exit 0 ;; esac
 branch=$(jq -r '.branch // empty' "$run" 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')
 wt=$(jq -r '.worktreePath // empty' "$run" 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')
 step=$(n1_read_frontmatter "${home}/memory/${id}/overview.md" step 2>/dev/null | LC_ALL=C tr -d '[:cntrl:]')
