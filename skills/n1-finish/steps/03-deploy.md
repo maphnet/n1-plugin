@@ -29,7 +29,23 @@ else set -- $F; N=$#; grep -qE '[^[:alnum:]_-](push|workflow_run)([^[:alnum:]_-]
 3. Outcomes (only the all-`success` outcome below dispatches post-deploy verification; the local-merge path and `precheck:none` never do):
    - **All `conclusion: success`** (token `success` and every run line is `success`) → deploy status `succeeded`. Run Step 3b before Step 4: read `<N1_ROOT>/skills/n1-finish/references/post-deploy-verification.md` now (it is not read at entry) and follow it.
    - **Any `failure`** (token `failed` with a `failure` or `timed_out` run line) → fetch logs: `gh run view <run-id> --log-failed 2>&1 | head -200` (`<run-id>` is the number at the end of the run URL). Report the failed run + URL. Add tracker comment (when tracker configured): "Deployment failed after merging <PR URL>: <run URL>". **Do not close the ticket. STOP.**
-   - **Any `cancelled`, `neutral`, `skipped`, or other non-`success` conclusion** (token `failed` without a `failure`/`timed_out` line, token `skipped`, or token `success` with any `neutral`/`skipped` run line beside the successes) → deploy status `not deployed (<conclusion>)`. Report the affected run URLs, do not dispatch post-deploy verification, and continue to Step 4. Completed non-success runs are terminal; do not keep polling them. If any run line is still `in_progress`, `queued`, `waiting` or `pending`, the deploy is still running: report those run URLs; "Deploy still running — re-run `/n1:n1-finish` to resume watching." **STOP.**
+   - **Any `cancelled`, `neutral`, `skipped`, or other non-`success` conclusion** (token `failed` without a `failure`/`timed_out` line, token `skipped`, or token `success` with any `neutral`/`skipped` run line beside the successes) → deploy status `not deployed (<conclusion>)`. Report the affected run URLs, do not dispatch post-deploy verification, and continue to Step 4. Completed non-success runs are terminal; do not keep polling them. If any run line is still `in_progress`, `queued`, `waiting` or `pending`, the deploy is still running: follow § Still running at budget end with `<extensions-done>` = `max` (no extension; pass only the still-running lines). **Do not close the ticket. STOP.**
    - **Token `none`** → deploy status `none triggered` ("no deployment workflow ran for this merge" — when `workflowName` is set, name it). This is not a failure — continue to Step 4.
-   - **Timeout with runs still in progress** (budget spent, last token `pending`) → report the still-running run URLs; "Deploy still running — re-run `/n1:n1-finish` to resume watching." **STOP.**
+   - **Timeout with runs still in progress** (budget spent, last token `pending`) → follow § Still running at budget end with `<extensions-done>` = `0` the first time; a new token from an extension goes through these outcomes again, every other exit there leaves the ticket open and **STOP**s.
    - **Budget spent, last token `unknown`** (including a `none` that followed a `pending`) → deploy status `could not verify (gh unreachable)`; this is not a deploy failure. "Could not verify the deploy — re-run `/n1:n1-finish` to resume watching." **STOP.**
+
+## Still running at budget end (N1-732)
+
+Classify the still-running runs. Pass every run line printed after the token, each single-quoted:
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/poll.sh"
+n1_classify_deploy_runs <extensions-done> '<run line>' '<run line>'
+```
+`<extensions-done>` is the number of 8-minute extensions already run after the 30-minute budget. The first output line is the verdict; each further line is `<label><TAB><run URL><TAB><job>/<step><TAB><log job id>`. `<run URL>` below is the first line whose label equals the verdict (verdict `capped`: the first line); report the other run URLs too. `<run-id>` is the number at the end of `<run URL>`. Every exit except `progressing` ends with: "Deploy not confirmed — re-run `/n1:n1-finish` to resume watching, or follow it with `gh run watch <run-id>`." Post-deploy verification and after-deploy actions do not run, and the ticket is not closed. **STOP.**
+
+- `waiting` → deploy status `waiting for approval <run URL>` (an environment approval is pending).
+- `queued` → deploy status `queued <run URL>` (the run has not started).
+- `stuck` → when `<log job id>` is set, fetch a log excerpt from that completed job: `gh run view --job <log job id> --log-failed 2>/dev/null | head -200`; if that prints nothing, `gh run view --job <log job id> --log 2>/dev/null | tail -100`. No live log tail of a running job. Report the excerpt (or "no completed-job log available"). Deploy status `stalled at <job>/<step> <run URL>`. The verdict is advisory: never cancel or rerun the run.
+- `progressing` → extend once: re-run the step 1 watch command with `<grace>` = `0` and `<remaining-minutes>` = `8` (same `workflowName` and `any`), add 1 to `<extensions-done>`, and read its token through the step 3 outcomes again. A new `pending` comes back here.
+- `capped` (both extensions spent, still progressing) → deploy status `timed out (still running) <run URL>`.

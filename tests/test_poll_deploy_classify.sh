@@ -125,4 +125,14 @@ has_text "release Step 9 lists the queued value" "\`queued — <run URL>\`" "$R4
 has_text "release Step 9 lists the stalled value" "\`stalled at <job>/<step> — <run URL>\`" "$R4"
 has_text "release Step 8b skips on the new outcomes" "a deploy failure, timeout, queued, waiting, stalled or unverified watch skips this step" "$R4"
 
+# Wiring: n1-finish Step 3 and queue chain (AC1, AC5, AC6)
+D3=skills/n1-finish/steps/03-deploy.md
+has_text "finish has the still-running section" "## Still running at budget end (N1-732)" "$D3"
+has_text "finish classifies pending runs" "n1_classify_deploy_runs <extensions-done>" "$D3"
+has_text "finish extends with grace 0 and 8 minutes" "<grace>\` = \`0\` and \`<remaining-minutes>\` = \`8\`" "$D3"
+has_text "finish non-success runs classify without extension" "with \`<extensions-done>\` = \`max\`" "$D3"
+has_text "finish lists the stalled status" "\`stalled at <job>/<step> <run URL>\`" "$D3"
+has_text "finish lists the waiting status" "\`waiting for approval <run URL>\`" "$D3"
+has_text "queue chain names the new statuses" "\`waiting for approval\`, \`queued\`, \`stalled at <job>/<step>\`, \`timed out (still running)\`" skills/n1-finish/steps/07-queue-chain.md
+
 exit $FAIL
