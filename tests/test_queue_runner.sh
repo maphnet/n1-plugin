@@ -3334,6 +3334,10 @@ EOT
         "predecessor not released (not at PR or not merged)" "$(plan_cell "$q" 5 9)"
     assert_eq "N1-768: merged T-1 named in no Reason" "0" "$(grep -c 'predecessor T-1 ' "$q" || true)"
     assert_eq "N1-768: both gated rows skipped" "skip skip" "$(plan_cell "$q" 4 8) $(plan_cell "$q" 5 8)"
+    # CR-2: with merge off (the predecessor's home does not merge) an unmerged pr predecessor is released, so not named
+    n1_queue_row_status "$q" 4 pending; n1_queue_gated_expire "$q" false
+    assert_eq "N1-768: non-merging home: unmerged pr predecessor not named" \
+        "predecessor not released (not at PR or not merged)" "$(plan_cell "$q" 4 9)"
     rm -rf "$d"
 }
 

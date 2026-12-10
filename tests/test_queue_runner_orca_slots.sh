@@ -465,6 +465,7 @@ test_gated_expiry_merged_predecessor_launches() {
     gated_expiry_fixture "$tmp" MERGED
     run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=8 N1_QUEUE_TEST_MERGE_POLL_SECS=0 > /dev/null
     assert_eq "gated-expiry merged: predecessor merge recorded" "merged" "$(_n1_queue_run_outcome "$tmp/queue.md" T-1)"
+    assert_eq "gated-expiry merged: default-branch sync ran (fails in the non-git fixture, recorded on the row)" "finish:sync-failed" "$(plan_cell "$tmp/queue.md" 1 9)"
     assert_eq "gated-expiry merged: successor launched" "1" "$(grep -cx 'task-T-2' "$tmp/fake/started" 2>/dev/null || echo 0)"
     assert_eq "gated-expiry merged: successor not skipped" "no" "$([ "$(plan_cell "$tmp/queue.md" 2 8)" = skip ] && echo yes || echo no)"
     assert_eq "gated-expiry merged: nothing expired" "0" "$(grep -c 'held rows expired' "$tmp/output.txt" || true)"

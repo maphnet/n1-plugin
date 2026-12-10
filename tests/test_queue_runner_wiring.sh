@@ -856,7 +856,7 @@ test_expire_waiting_wiring() {
     assert_eq "N1-768: gated expiry only inside expire_waiting" "1" "$(grep -c 'n1_queue_gated_expire "\$QUEUE"' "$r" || true)"
     assert_eq "N1-768: held expiry (Orca loop) only inside expire_waiting" "yes" \
         "$(grep -q 'n1_queue_held_expire "\$QUEUE"' <<< "$body" && echo yes || echo no)"
-    assert_eq "N1-768: reconcile skipped in RUN_MODE" "1" "$(grep -c '\[ -n "\$RUN_MODE" \] || n1_queue_reconcile "\$QUEUE" force' <<< "$body" || true)"
+    assert_eq "N1-768: reconcile skipped in RUN_MODE" "1" "$(grep -c '\[ -n "\$RUN_MODE" \] || rec=\$(n1_queue_reconcile "\$QUEUE" force' <<< "$body" || true)"
     assert_eq "N1-768: reconcile and re-check precede expiry" "yes" \
         "$(awk '/n1_queue_reconcile/ { r = NR } /n1_queue_eligible_rows/ { e = NR } /n1_queue_held_expire/ { h = NR }
             END { print (r && e && h && r < e && e < h) ? "yes" : "no" }' <<< "$body")"

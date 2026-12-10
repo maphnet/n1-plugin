@@ -1682,13 +1682,20 @@ owed_waiting() {
 # row became eligible (nothing expired, HELD_WAIT reset; the next tick launches it), else expires held and gated rows and
 # returns 0. A gh failure leaves the rows to expire as before. Uses run_orca's QUEUE/MERGE/HELD_WAIT (dynamic scope).
 expire_waiting() {
-    [ -n "$RUN_MODE" ] || n1_queue_reconcile "$QUEUE" force || true
+    local rec="" t row
+    [ -n "$RUN_MODE" ] || rec=$(n1_queue_reconcile "$QUEUE" force) || true
+    [ -z "$rec" ] || printf '%s\n' "$rec"
+    # the successor branches from the local default: sync each recorded merge first, as chain_merged does
+    for t in $(printf '%s\n' "$rec" | sed -n 's/^reconciled: \(.*\) merged$/\1/p'); do
+        row=$(n1_queue_pending_rows "$QUEUE" pr | awk -F'\t' -v t="$t" '$2 == t' | tail -1)
+        [ -z "$row" ] || chain_sync "$(cut -f1 <<< "$row")" "$t" "$(cut -f3 <<< "$row")" "$(cut -f4 <<< "$row")"
+    done
     if [ -n "$(n1_queue_eligible_rows "$QUEUE" "$MERGE")" ]; then
         HELD_WAIT=0
         echo "held rows not expired: a predecessor merge was recorded at expiry"
         return 1
     fi
-    n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE"
+    n1_queue_held_expire "$QUEUE"; n1_queue_gated_expire "$QUEUE" "$MERGE"
     echo "held rows expired (blocker not merged)"
 }
 
