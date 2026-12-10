@@ -148,6 +148,20 @@ test_orca_owed_released_to_human() {
     rm -rf "$tmp"
 }
 
+# N1-770 AC5. Bug caught: a subtask-timeout failed row (no PR) was reported "still running after their PR".
+test_orca_owed_failed_notice_wording() {
+    local tmp; tmp=$(mktemp -d)
+    orca_resumed_row "$tmp"
+    cfg_set "$tmp" '.queue.maxConcurrent = 1 | .queue.subtaskTimeoutMinutes = 1'
+    wl_set "$tmp" "$(wl_row T-A running)"
+    find "$tmp/n1home/memory/T-A" -type f -exec touch -d '2 hours ago' {} +   # idle: the timeout gate does not hold it
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=16 > /dev/null
+    assert_eq "owed-failed: row failed" "failed|subtask-timeout" "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
+    assert_eq "owed-failed: notice says without a PR with the row status" "1" "$(grep -c 'still running without a PR (row failed)' "$tmp/output.txt" || true)"
+    assert_eq "owed-failed: no 'after their PR' wording" "0" "$(grep -c 'after their PR' "$tmp/output.txt" || true)"
+    rm -rf "$tmp"
+}
+
 # Same-tick race: the notice and the first pr observation land on one poll, so the row is still in-progress in the event loop.
 test_orca_stop_finished_same_tick_releases() {
     local tmp; tmp=$(mktemp -d)
@@ -496,6 +510,7 @@ test_orca_stop_finished_releases_pr_slot
 test_orca_stop_finished_same_tick_releases
 test_orca_stop_finished_keeps_in_progress
 test_orca_owed_released_to_human
+test_orca_owed_failed_notice_wording
 test_orca_stop_notice_then_resume_no_chain
 test_orca_stop_notice_deferral_survives_restart
 test_orca_slot_held_told

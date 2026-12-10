@@ -1666,12 +1666,16 @@ orca_idle_settle() {
 
 # owed_waiting — N1-760: the OWED tasks the runner still waits on past the owed expiry. A deferred task (dispatch released)
 # whose ticket has an .owed-reason- marker was handed to a human (worker_owed mail), so it is left out. Uses run_orca's
-# OWED/DEFERRED (dynamic scope).
+# OWED/DEFERRED (dynamic scope). N1-770: optional filter "pr" / "other" keeps tasks whose row status is / is not pr.
 owed_waiting() {
-    local TASK T
+    local TASK T ST
     for TASK in $OWED; do
         IFS=$'\t' read -r T _ <<< "$(orca_row_of_task "$TASK")"
         [[ "$DEFERRED" == *" $TASK "* ]] && [ -n "$T" ] && [ -f "$N1_QUEUE_DIR/.owed-reason-$T" ] && continue
+        if [ -n "${1:-}" ]; then
+            ST=$(n1_queue_ticket_status "$QUEUE" "$T")
+            if [ "$1" = pr ]; then [ "$ST" = pr ] || continue; else [ "$ST" != pr ] || continue; fi
+        fi
         printf '%s ' "$TASK"
     done
 }
@@ -1765,7 +1769,7 @@ run_orca() {
     ORCA_LOOP=1
     # N1-268: a marker from another run (a dead runner's era) never stops this one; the current run's own marker stays
     [ "$(cat "$N1_QUEUE_DIR/.stop" 2>/dev/null)" = "$RUN_ID" ] || rm -f "$N1_QUEUE_DIR/.stop"
-    local LIVE="" LIVE_OK=0 DONE=" " STOPPED=" " SETTLED=" " OWED=" " DEFERRED=" " SEEN=" " OWED_NOTED="" FAILS=0 HELD_WAIT=0 SINCE_PARK=0 OWED_WAIT=0 ORCA_TICKS=0 HOLD_WAIT=0 HOLD_NOTED="" LAST_PRCHK=0 W=""
+    local LIVE="" LIVE_OK=0 DONE=" " STOPPED=" " SETTLED=" " OWED=" " DEFERRED=" " SEEN=" " OWED_NOTED="" WO="" FAILS=0 HELD_WAIT=0 SINCE_PARK=0 OWED_WAIT=0 ORCA_TICKS=0 HOLD_WAIT=0 HOLD_NOTED="" LAST_PRCHK=0 W=""
     local -a WORKED=() STALLED=()
     POLL=$(n1_queue_val pollSeconds)
     # N1-303: the plan pins max_concurrent; live config is read only for a plan made before it (legacy).
@@ -2019,15 +2023,26 @@ run_orca() {
             if [ "${WORKED[NUM]}" -gt "$TIMEOUT_SECS" ]; then
                 # ponytail: an Orca worker is never stopped without proof of exit, so a timed-out row fails without a
                 # deferred retry (a relaunch could duplicate a live worker); the user stops the worker in Orca.
-                [ -n "$TASK" ] && OWED="$OWED$TASK "
                 # N1-267: a worker that already opened its PR (pr step still waiting on CI/review) is a pr, not a
                 # timeout. It stays owed: settle releases it and runs the chain once it reports done or exits.
                 OPEN_PR=$(n1_queue_child_open_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-}")
                 # N1-638: a PR that already merged (worker stopped without reporting) is a pr too, never a timeout.
                 [ -n "$OPEN_PR" ] || OPEN_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}")
                 if [ -n "$OPEN_PR" ]; then
+                    [ -n "$TASK" ] && OWED="$OWED$TASK "
                     finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "pr" "" "" "$OPEN_PR"
                 else
+                    # N1-770: a live worker with recent activity (commit, ticket memory, subagent) is not timed out; the
+                    # row stays in-progress (dependents held) and a later PR takes the normal path. Capped at 2x
+                    # subtaskTimeoutMinutes; no liveness proof, an idle worker or a missing task fails as before.
+                    if [ "${WORKED[NUM]}" -le $((2 * TIMEOUT_SECS)) ] && [ -n "$TASK" ] && [ "$LIVE_OK" = 1 ] \
+                        && awk -F'\t' -v d="$DISP" '$1 == d && $3 == "live" { f = 1 } END { exit !f }' <<< "$LIVE" \
+                        && n1_queue_recent_activity "$N1H" "$TICKET" "$(( STALL_SECS > 0 ? STALL_SECS : 600 ))"; then
+                        INFLIGHT=$((INFLIGHT + 1))
+                        hb_rebase "$TICKET"
+                        continue
+                    fi
+                    [ -n "$TASK" ] && OWED="$OWED$TASK "
                     finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "failed" "" "subtask-timeout" "" nodefer
                 fi
                 continue
@@ -2096,11 +2111,16 @@ run_orca() {
                     if [ "$L" = exited ] || { [ -z "$L" ] && [ "$LIVE_OK" = 1 ]; }; then orca_settle "$TASK"; fi
                 done
                 if [ "$OWED" != " " ] && [ -z "$OWED_NOTED" ]; then
-                    OWED_NOTED=1; W=$(owed_waiting)
+                    OWED_NOTED=1; W=$(owed_waiting pr); WO=$(owed_waiting other)
                     # N1-760: only live (not handed-off) owed workers are "still running"; the others were mailed with a reason.
+                    # N1-770: a non-pr row (subtask-timeout failed) is worded by its status, not "after their PR".
+                    if [ -n "$WO" ]; then
+                        IFS=$'\t' read -r T _ <<< "$(orca_row_of_task "${WO%% *}")"
+                        echo "Queue $QUEUE_ID: worker(s) ${WO% } still running without a PR (row $(n1_queue_ticket_status "$QUEUE" "$T")); not released. The runner keeps waiting; /n1:n1-queue --stop $QUEUE_ID ends it"
+                    fi
                     if [ -n "$W" ]; then
                         echo "Queue $QUEUE_ID: worker(s) ${W% } still running after their PR; not released. The runner keeps waiting; /n1:n1-queue --stop $QUEUE_ID ends it"
-                    else
+                    elif [ -z "$WO" ]; then
                         echo "Queue $QUEUE_ID: owed row(s) left for a human after their PR (/n1:n1-queue --status $QUEUE_ID); the runner stops waiting on them"
                     fi
                 fi
