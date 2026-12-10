@@ -553,6 +553,8 @@ for pre in "cat" "cat > doc.md" "cat >> \"\$OV\"" "tee f" "jq ." "gh pr create -
     c="$(printf "%s <<'E'\nit doesn't regress\n| bash x | y |\nE" "$pre")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-781 AC2: $w allows prose body to: $pre" 0 "$(polx $w Bash "$c")"; done
 done
+c="$(printf "gh pr comment 1 --body-file - <<'E'\nit doesn't regress\n| bash x | y |\nE")"
+eq "n1-781 AC2: n1:pr-worker allows prose body to: gh pr comment --body-file -" 0 "$(polx n1:pr-worker Bash "$c")"
 # N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s (sub-second clock), payload from a file (argv is too small)
 for r in "B=bash; \$B" cat; do
     { printf "%s <<'E'\n" "$r"; yes "it's a line; x" | head -n 13999; echo E; } > "$T/big.sh"
