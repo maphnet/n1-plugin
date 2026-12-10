@@ -64,38 +64,40 @@ retry() { N1_QUEUE_MAIL_SYNC=1 ORCA_CLI_COMMAND="$STUB" ORCA_TERMINAL_HANDLE=ter
 nonempty() { [ -s "$1" ] && echo yes || echo no; }
 
 test_type_table() {
-    local row e o r want
-    while IFS='|' read -r e o r want; do
+    local e o r cls want
+    while IFS='|' read -r e o r cls; do
+        assert_eq "class: $e/$o/$r" "$cls" "$(_n1_queue_mail_class "$e" "$o" "$r")"
+        want=""; [ -n "$cls" ] && want=status
         assert_eq "type: $e/$o/$r" "$want" "$(_n1_queue_mail_type "$e" "$o" "$r")"
-    done <<'EOF'
-escalated|||escalation
-worker_owed|||escalation
-stalled|||escalation
-halted|||escalation
-queue_done|||escalation
-worker_stopped||stopped (errored) exit 1|escalation
+    done <<'EOF2'
+escalated|||waking
+worker_owed|||waking
+stalled|||waking
+halted|||waking
+queue_done|||waking
+worker_stopped||stopped (errored) exit 1|waking
 worker_stopped||finished|
-ticket_finished|pr||escalation
-ticket_finished|failed||escalation
-ticket_finished|stopped||escalation
-ticket_finished|merged||status
-ticket_finished|closed||status
-ticket_finished|deferred||status
-ticket_finished|no-pr||status
-ticket_finished|brand-new||status
-answered|||status
-escalation_retracted|||status
-ticket_comment|||status
-ticket_replan|||status
-slot_held|||status
-ticket_add_rejected|||status
-final_pr_merge|waits|waits: codex-instructions-changed|status
+ticket_finished|pr||waking
+ticket_finished|failed||waking
+ticket_finished|stopped||waking
+ticket_finished|merged||passive
+ticket_finished|closed||passive
+ticket_finished|deferred||passive
+ticket_finished|no-pr||passive
+ticket_finished|brand-new||passive
+answered|||passive
+escalation_retracted|||passive
+ticket_comment|||passive
+ticket_replan|||passive
+slot_held|||passive
+ticket_add_rejected|||passive
+final_pr_merge|waits|waits: codex-instructions-changed|passive
 final_pr_merge|merged|merged|
 answer_delivered|||
 unblocked|||
 ticket_started|||
 halt_draining|||
-EOF
+EOF2
 }
 
 test_send_argv() {
@@ -105,7 +107,9 @@ test_send_argv() {
     local log; log=$(cat "$ORCA_STUB_LOG")
     has "argv: orchestration send" "<orchestration><send>" "$log"
     has "argv: to the recorded handle" "<--to><term_main>" "$log"
-    has "argv: escalation type" "<--type><escalation>" "$log"
+    has "argv: escalated is sent as status" "<--type><status>" "$log"
+    has "argv: escalated carries priority high" "<--priority><high>" "$log"
+    lacks "argv: no escalation type" "<--type><escalation>" "$log"
     has "argv: from the writer's own terminal" "<--from><term_coord>" "$log"
     has "argv: subject" "<--subject><n1-queue send1: T-1 escalated>" "$log"
     has "argv: body is the watch text" "<--body><n1-queue send1: T-1 needs you: Pick A or B>" "$log"
@@ -114,10 +118,39 @@ test_send_argv() {
     reset_stub
     ev "$q" ticket_finished ticket=T-2 outcome=merged pr=https://x/pr/2
     has "argv: merged is passive status" "<--type><status>" "$(cat "$ORCA_STUB_LOG")"
+    lacks "argv: merged has no priority" "<--priority>" "$(cat "$ORCA_STUB_LOG")"
     has "argv: merged body" "<--body><n1-queue send1: T-2 finished: merged https://x/pr/2>" "$(cat "$ORCA_STUB_LOG")"
     reset_stub
     ev "$q" queue_done reason="2 PRs"
     has "argv: queue_done subject has no ticket" "<--subject><n1-queue send1: queue_done>" "$(cat "$ORCA_STUB_LOG")"
+}
+
+# N1-769: every event is --type status; the waking events add --priority high, the passive ones carry no priority.
+argv_of() { local q="$1"; shift; reset_stub; ev "$q" "$@" 2>/dev/null; cat "$ORCA_STUB_LOG"; }
+wake_argv() {
+    assert_eq "priority: $1 sent once" 1 "$(printf '%s' "$2" | grep -c .)"
+    has "priority: $1 is status" "<--type><status>" "$2"
+    has "priority: $1 is high" "<--priority><high>" "$2"
+}
+passive_argv() {
+    assert_eq "priority: $1 sent once" 1 "$(printf '%s' "$2" | grep -c .)"
+    has "priority: $1 is status" "<--type><status>" "$2"
+    lacks "priority: $1 has none" "<--priority>" "$2"
+}
+test_priority_argv() {
+    local q; q=$(newq prio1 term_main)
+    wake_argv escalated "$(argv_of "$q" escalated ticket=T-1 reason="Pick A or B")"
+    wake_argv worker_owed "$(argv_of "$q" worker_owed ticket=T-2)"
+    wake_argv stalled "$(argv_of "$q" stalled ticket=T-3 reason="no beacon")"
+    wake_argv "worker_stopped errored" "$(argv_of "$q" worker_stopped ticket=T-4 reason="stopped (errored) exit 1")"
+    wake_argv "ticket_finished pr" "$(argv_of "$q" ticket_finished ticket=T-5 outcome=pr pr=https://x/pr/5)"
+    wake_argv "ticket_finished failed" "$(argv_of "$q" ticket_finished ticket=T-6 outcome=failed reason=x)"
+    wake_argv "ticket_finished stopped" "$(argv_of "$q" ticket_finished ticket=T-7 outcome=stopped reason=x)"
+    wake_argv halted "$(argv_of "$q" halted reason="operator stop")"
+    wake_argv queue_done "$(argv_of "$q" queue_done reason="2 PRs")"
+    passive_argv ticket_comment "$(argv_of "$q" ticket_comment ticket=T-8 reason="please rename")"
+    passive_argv "ticket_finished merged" "$(argv_of "$q" ticket_finished ticket=T-9 outcome=merged pr=https://x/pr/9)"
+    reset_stub
 }
 
 test_one_finished_mail_per_ticket() {
@@ -337,6 +370,48 @@ test_failed_escalation_retries() {
     assert_eq "retry: delivered escalation stays deduped" 2 "$(calls)"
 }
 
+# N1-769 D3: Orca rejects the sender for good; logged once, never retried, dedupe key kept.
+SNA_OUT='{"ok":false,"error":{"code":"sender_not_assignee","message":"sender is not the assignee"}}'
+test_sender_not_assignee_permanent() {
+    local q; q=$(newq sna1 term_main)
+    reset_stub; export ORCA_STUB_OUT="$SNA_OUT"
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    retry "$q"
+    assert_eq "permanent: sent once, not retried" 1 "$(calls)"
+    assert_eq "permanent: one .mail-failed row" 1 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    has "permanent: row names the code" "sender_not_assignee" "$(cut -f5 "$q/.mail-failed")"
+    assert_eq "permanent: no pending row" no "$(nonempty "$q/.mail-pending")"
+    reset_stub
+}
+
+test_sender_not_assignee_escalated_keeps_key() {
+    local q; q=$(newq sna2 term_main)
+    reset_stub; export ORCA_STUB_OUT="$SNA_OUT"
+    ev "$q" escalated ticket=T-1 reason="same q" 2>/dev/null
+    ev "$q" escalated ticket=T-1 reason="same q" 2>/dev/null
+    assert_eq "permanent escalated: identical event not re-mailed" 1 "$(calls)"
+    assert_eq "permanent escalated: one .mail-failed row" 1 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    has "permanent escalated: dedupe key kept" "T-1" "$(cat "$q/.mail-relayed" 2>/dev/null)"
+    reset_stub
+}
+
+test_sender_not_assignee_stderr_fallback() {
+    local q; q=$(newq sna3 term_main)
+    reset_stub; export ORCA_STUB_RC=1 ORCA_STUB_ERR="error: sender_not_assignee"
+    ev "$q" stalled ticket=T-3 reason="no beacon" 2>/dev/null
+    assert_eq "permanent stderr: no pending row" no "$(nonempty "$q/.mail-pending")"
+    assert_eq "permanent stderr: one .mail-failed row" 1 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    reset_stub
+}
+
+test_other_error_code_still_retries() {
+    local q; q=$(newq sna4 term_main)
+    reset_stub; export ORCA_STUB_OUT='{"ok":false,"error":{"code":"timeout","message":"slow"}}'
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    assert_eq "other code: pending row kept for retry" 1 "$(wc -l < "$q/.mail-pending" | tr -d ' ')"
+    reset_stub
+}
+
 test_record_fail_closed() {
     local q out rc; q=$(newq rc1 term_main)
     mkdir "$q/.mail-relayed"; touch "$q/.mail-relayed/x"; chmod -w "$q/.mail-relayed" "$q"
@@ -469,6 +544,7 @@ test_record_resume
 test_status_line
 test_type_table
 test_send_argv
+test_priority_argv
 test_no_handle_no_mail
 test_one_finished_mail_per_ticket
 test_silent_events
@@ -486,6 +562,10 @@ test_runner_retry_wiring
 test_retry_recovers_work_file
 test_escalation_dedupe
 test_failed_escalation_retries
+test_sender_not_assignee_permanent
+test_sender_not_assignee_escalated_keeps_key
+test_sender_not_assignee_stderr_fallback
+test_other_error_code_still_retries
 test_record_fail_closed
 test_strip_and_cut
 test_background_send
