@@ -288,6 +288,7 @@ for v in terminal session message; do
     OUT8=$( (cd "$F8" && N1_QUEUE_DIR="$QD" N1_QUEUE_RUN_ID=r1 FAKE_ORCA_RM_CALLER=$v FAKE_ORCA_RM_SNAP="$N1_HOME/memory/$ID8/overview.md" \
         n1_clean_ticket "$ID8" finish "fb8$v" "$(git -C "$M" rev-parse "fb8$v")" main 2>/dev/null) | paste -sd, -)
     eq "F8 ($v): deferred tokens" "worktree:deferred (removed by the queue runner or n1-clean --ticket $ID8),branch:kept (checked out in $F8)" "$OUT8"
+    eq "F8 ($v): rm ran and snapshot taken" yes "$([ -f "$FAKE/rm-snap" ] && echo yes || echo no)"
     hasnt "F8 ($v): no pre-record before the rm" "Cleanup:" "$(cat "$FAKE/rm-snap" 2>/dev/null)"
     has "F8 ($v): overview Cleanup line deferred" "- **Cleanup:** worktree:deferred (removed by the queue runner or n1-clean --ticket $ID8), branch:kept (checked out in $F8) ($F8)" "$(cat "$N1_HOME/memory/$ID8/overview.md")"
     eq "F8 ($v): one ticket_cleanup event, outcome success" "success" "$(jq -r 'select(.event == "ticket_cleanup") | .outcome' "$QD/events.jsonl" 2>/dev/null | paste -sd, -)"
