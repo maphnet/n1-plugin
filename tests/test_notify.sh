@@ -77,23 +77,23 @@ test_read_handle() {
 test_step_mail_points() {
     printf 'term_start\n' > "$D/.notify-handle"; rm -f "$D/.notify-failed"
     reset; n1_notify_step T-1 plan success
-    has "step: plan end is passive" "<--to><term_start><--type><status>" "$(cat "$LOG")"
+    has "step: plan end is passive" "<--to><term_start><--type><status><--subject>" "$(cat "$LOG")"
     has "step: from the run's terminal" "<--from><term_run>" "$(cat "$LOG")"
     reset; n1_notify_step T-1 pr success
-    has "step: PR created wakes" "<--type><escalation>" "$(cat "$LOG")"
+    has "step: PR created wakes" "<--type><status><--priority><high>" "$(cat "$LOG")"
     has "step: PR mail names the PR" "PR created https://github.com/o/r/pull/7" "$(cat "$BODIES")"
     reset; n1_notify_step T-1 pr skipped
-    has "step: pr skipped is passive" "<--type><status>" "$(cat "$LOG")"
+    has "step: pr skipped is passive" "<--type><status><--subject>" "$(cat "$LOG")"
     lacks "step: pr skipped is not PR created" "PR created" "$(cat "$BODIES")"
     reset; n1_notify_step T-1 ci skipped
-    has "step: ci skipped is passive" "<--type><status>" "$(cat "$LOG")"
+    has "step: ci skipped is passive" "<--type><status><--subject>" "$(cat "$LOG")"
     reset; n1_notify_step T-1 ci success
-    has "step: CI end (run end) wakes" "<--type><escalation>" "$(cat "$LOG")"
+    has "step: CI end (run end) wakes" "<--type><status><--priority><high>" "$(cat "$LOG")"
     reset; n1_notify_step T-1 review escalated
-    has "step: escalated wakes" "<--type><escalation>" "$(cat "$LOG")"
+    has "step: escalated wakes" "<--type><status><--priority><high>" "$(cat "$LOG")"
     has "step: failure text" "needs attention" "$(cat "$BODIES")"
     reset; n1_notify_step T-1 qa failed
-    has "step: failed wakes" "<--type><escalation>" "$(cat "$LOG")"
+    has "step: failed wakes" "<--type><status><--priority><high>" "$(cat "$LOG")"
     reset; assert_eq "step: send failure -> rc 0" 0 "$(STUB_RC=1 n1_notify_step T-1 plan success; echo $?)"
     assert_eq "step: send failure recorded" 1 "$(wc -l < "$D/.notify-failed" | tr -d ' ')"
     rm -f "$D/.notify-handle"; reset; n1_notify_step T-1 pr success
@@ -106,7 +106,7 @@ test_step_mail_points() {
 test_end() {
     printf 'term_start\n' > "$D/.notify-handle"; printf 'msg_q9\n' > "$D/.notify-pending"
     reset; n1_notify_end T-1
-    has "end: wake mail" "<--type><escalation>" "$(cat "$LOG")"
+    has "end: wake mail" "<--type><status><--priority><high>" "$(cat "$LOG")"
     has "end: text" "run finished" "$(cat "$BODIES")"
     assert_eq "end: handle removed" no "$(exists "$D/.notify-handle")"
     assert_eq "end: pending removed" no "$(exists "$D/.notify-pending")"
@@ -117,7 +117,7 @@ test_end() {
 test_handoff_mail() {
     printf 'term_start\n' > "$D/.notify-handle"
     reset; assert_eq "handoff mail: yes when replies wake" mail:yes "$(_N1_NOTIFY_REPLY_WAKES=1 ORCA_TERMINAL_HANDLE=term_start n1_notify_handoff_mail T-1 'ws-1')"
-    has "handoff mail: status to the handle" "<--to><term_start><--type><status>" "$(cat "$LOG")"
+    has "handoff mail: status to the handle" "<--to><term_start><--type><status><--subject>" "$(cat "$LOG")"
     reset; assert_eq "handoff mail: send failure -> no" mail:no "$(_N1_NOTIFY_REPLY_WAKES=1 STUB_RC=1 ORCA_TERMINAL_HANDLE=term_start n1_notify_handoff_mail T-1 ws-1)"
     reset; assert_eq "handoff mail: default (probe FAIL) -> no" mail:no "$(ORCA_TERMINAL_HANDLE=term_start n1_notify_handoff_mail T-1 ws-1)"
     reset; assert_eq "handoff mail: D8 -> no" mail:no "$(_N1_NOTIFY_REPLY_WAKES=0 ORCA_TERMINAL_HANDLE=term_start n1_notify_handoff_mail T-1 ws-1)"
@@ -186,7 +186,7 @@ test_question_mail() {
     reset; assert_eq "question: no message id -> rc 1" 1 "$(STUB_SEND='{"ok":true,"result":{}}' n1_notify_question T-1 >/dev/null 2>&1; echo $?)"
     reset; assert_eq "question: bad message id -> rc 1" 1 "$(STUB_SEND='{"ok":true,"result":{"messageId":"a b"}}' n1_notify_question T-1 >/dev/null 2>&1; echo $?)"
     reset; assert_eq "question: D8 -> rc 1" 1 "$(_N1_NOTIFY_REPLY_WAKES=0 n1_notify_question T-1 >/dev/null 2>&1; echo $?)"
-    has "question: D8 mails a wake notice" "<--type><escalation>" "$(cat "$LOG")"
+    has "question: D8 mails a wake notice" "<--type><status><--priority><high>" "$(cat "$LOG")"
     lacks "question: D8 has no reply route" "orchestration reply" "$(cat "$BODIES")"
     rm -f "$D/.notify-handle"; reset
     assert_eq "question: no handle -> rc 1" 1 "$(n1_notify_question T-1 >/dev/null 2>&1; echo $?)"
@@ -279,7 +279,7 @@ test_step_end_calls_notify() {
     printf 'term_start\n' > "$D/.notify-handle"
     reset; ( ID=T-1; source "$REPO_ROOT/lib/step.sh" 2>/dev/null; source "$REPO_ROOT/lib/notify.sh"
              n1_step_end pr 10 success >/dev/null 2>&1 )
-    has "step end: PR wake sent" "<--type><escalation>" "$(cat "$LOG")"
+    has "step end: PR wake sent" "<--type><status><--priority><high>" "$(cat "$LOG")"
     rm -f "$D/.notify-handle"
 }
 
@@ -348,6 +348,13 @@ test_wiring_skills() {
 }
 
 # --- run ---
+test_no_escalation_type() {
+    # N1-784 D3: no send uses the escalation type; the only non-status send is the dead reply-wake question path.
+    lacks "N1-784: no escalation sends" "escalation" "$(grep -n '_n1_notify_send' "$REPO_ROOT/lib/notify.sh")"
+    assert_eq "N1-784: one question-type send (reply-wake path only)" 1 "$(grep -c '_n1_notify_send "$1" "$to" question' "$REPO_ROOT/lib/notify.sh")"
+    has "N1-784: header records the live wake probe slot" "N1-784 live probe (AC10)" "$(head -15 "$REPO_ROOT/lib/notify.sh")"
+}
+
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do "$t"; done
 echo "test_notify: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

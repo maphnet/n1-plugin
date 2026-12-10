@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # N1-728: a handed-off n1-start run mails the starting session's Orca terminal, recorded by the starter in
-# memory/<ID>/.notify-handle (D3). Mail points (D7): a question (--type question, reply required), PR created,
-# CI end, run end and failure (escalation = N1-726's wake type), every other step end (status = passive).
+# memory/<ID>/.notify-handle (D3). N1-784 D3: every send is --type status; waking points (question wake notice, PR
+# created, CI end, run end, failure/blocked) add --priority high, other step ends and the handoff mail have no
+# priority. Exception: the reply-wake question send (_N1_NOTIFY_REPLY_WAKES=1, currently off) stays --type question
+# because it needs reply correlation.
 # Sourced by lib/preamble.sh and hooks/notify-question.sh. Every send is best-effort: the run never waits on it.
 # Live probe (AC1): 2026-12-08, Orca 1.4.299: FAIL (confounded: the asker was a dispatched worker, its check returned
 # no messages); self-send ok; receipt id .result.message.id; reply-to unknown.
+# N1-784 live probe (AC10): not yet run (a worker started by n1_spawn_worker mails status + priority high "done";
+# does it wake an idle blocked session?). Record result, Orca version and date here.
 source "${BASH_SOURCE[0]%/*}/mail-text.sh"
 
 # 1 = a reply to a `send --type question` mail wakes a plain terminal asker (AC1 PASS). 0 = D8: no question
@@ -55,12 +59,15 @@ n1_notify_handle() {
 }
 
 _n1_notify_send() {
-    # Usage: _n1_notify_send <ID> <to> <type> <subject> <body> — one synchronous send (15 s cap); prints the receipt.
+    # Usage: _n1_notify_send <ID> <to> <type> <subject> <body> [<priority>] — one synchronous send (15 s cap); prints
+    # the receipt. <priority> (normal|high|urgent) adds --priority.
     # Failure (non-zero rc, 127 = no CLI, ok:false) prints one stderr line, appends ts/type/rc to
     # memory/<ID>/.notify-failed and returns 1. Callers pass already-cleaned subject and body.
     local d out rc=0
     d=$(_n1_notify_dir "$1") || return 1
-    local -a a=(orchestration send --to "$2" --type "$3" --subject "$4" --body "$5")
+    local -a a=(orchestration send --to "$2" --type "$3")
+    [ -n "${6:-}" ] && a+=(--priority "$6")
+    a+=(--subject "$4" --body "$5")
     _n1_mail_ok_handle "${ORCA_TERMINAL_HANDLE:-}" && a+=(--from "$ORCA_TERMINAL_HANDLE")
     out=$(N1_ORCA_TIMEOUT=15 n1_orca "${a[@]}") || rc=$?
     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
@@ -74,25 +81,25 @@ _n1_notify_send() {
 
 n1_notify_step() {
     # Usage: n1_notify_step <ID> <step> <outcome> — called by n1_step_end. D7: failed/error/escalated/blocked, the pr
-    # step (PR created, with pr_url) and the ci step (last n1-start step) wake (escalation); other step ends are
+    # step (PR created, with pr_url) and the ci step (last n1-start step) wake (status + priority high); other step ends are
     # passive (status). No handle file: returns before any subprocess. Background send unless N1_NOTIFY_SYNC=1.
-    local d to ty subj body pr
+    local d to ty subj body pr pri
     d=$(_n1_notify_dir "${1:-}") && [ -f "$d/.notify-handle" ] || return 0
     to=$(n1_notify_handle "$1") || return 0
-    ty=status; body="$1: finished $2 ($3)"
+    ty=status; pri=""; body="$1: finished $2 ($3)"
     case "$3" in
-        failed|error|escalated|blocked) ty=escalation; body="$1: $2 $3, needs attention in its workspace" ;;
+        failed|error|escalated|blocked) pri=high; body="$1: $2 $3, needs attention in its workspace" ;;
         success) case "$2" in
-               pr) ty=escalation; pr=$(n1_read_frontmatter "$d/overview.md" pr_url 2>/dev/null)
+               pr) pri=high; pr=$(n1_read_frontmatter "$d/overview.md" pr_url 2>/dev/null)
                    body="$1: PR created${pr:+ $pr}" ;;
-               ci) ty=escalation; body="$1: CI $3; the run is done until n1-finish" ;;
+               ci) pri=high; body="$1: CI $3; the run is done until n1-finish" ;;
            esac ;;
     esac
     subj=$(_n1_notify_clean "n1-run $1: $2 $3" 100); body=$(_n1_notify_clean "$body" 300)
     if [ "${N1_NOTIFY_SYNC:-}" = 1 ]; then
-        _n1_notify_send "$1" "$to" "$ty" "$subj" "$body" >/dev/null
+        _n1_notify_send "$1" "$to" "$ty" "$subj" "$body" "$pri" >/dev/null
     else
-        _n1_notify_send "$1" "$to" "$ty" "$subj" "$body" </dev/null >/dev/null 2>&1 &
+        _n1_notify_send "$1" "$to" "$ty" "$subj" "$body" "$pri" </dev/null >/dev/null 2>&1 &
     fi
     return 0
 }
@@ -102,7 +109,7 @@ n1_notify_end() {
     # question state so a later run of the same ID never mails a stale session.
     local to
     if to=$(n1_notify_handle "${1:-}"); then
-        _n1_notify_send "$1" "$to" escalation "n1-run $1: done" "$1: run finished." >/dev/null || true
+        _n1_notify_send "$1" "$to" status "n1-run $1: done" "$1: run finished." high >/dev/null || true
     fi
     n1_notify_drop "${1:-}"
 }
@@ -186,7 +193,7 @@ n1_notify_question() {
     else
         # The fallback needs no receipt: send in the background so a slow Orca CLI never delays the picker.
         body+=$'\n'"Answer in the $1 workspace."
-        ( _n1_notify_send "$1" "$to" escalation "n1-run $1: needs you" "$1 needs you:"$'\n'"$body" >/dev/null 2>&1 & )
+        ( _n1_notify_send "$1" "$to" status "n1-run $1: needs you" "$1 needs you:"$'\n'"$body" high >/dev/null 2>&1 & )
         return 1
     fi
     out=$(_n1_notify_send "$1" "$to" question "n1-run $1: needs you" "$1 needs you:"$'\n'"$body") || return 1
