@@ -267,9 +267,66 @@ EOF
 
 
 n1_only_filter
+# N1-770: subtaskTimeoutMinutes 1, pollSeconds 30: the timeout hits on tick 3, the 2x cap (WORKED > 120 s) on tick 5.
+# Bugs caught: a live, committing/memory-writing worker failed subtask-timeout (incident); an idle, non-live or
+# unverifiable worker kept alive; no 2x ceiling; a gated row skipping its dependent; a PR losing to the gate.
+timeout_gate_fixture() {   # <tmp> — orca_resumed_row on a live worker; fresh overview.md counts as activity
+    orca_resumed_row "$1"
+    wl_set "$1" "$(wl_row T-A running)"
+}
+gate_state() { printf '%s|%s' "$(plan_cell "$1/queue.md" 1 8)" "$(plan_cell "$1/queue.md" 1 9)"; }
+test_orca_timeout_gate() {
+    local tmp
+    tmp=$(mktemp -d); timeout_gate_fixture "$tmp"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
+    assert_eq "timeout-gate: live and active row kept in-progress past the timeout" "in-progress|" "$(gate_state "$tmp")"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d); timeout_gate_fixture "$tmp"; age_memory "$tmp"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
+    assert_eq "timeout-gate: live but idle row fails" "failed|subtask-timeout" "$(gate_state "$tmp")"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d); timeout_gate_fixture "$tmp"; wl_set "$tmp" "$(wl_row T-A running unverifiable)"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
+    assert_eq "timeout-gate: unverifiable but active row fails (fail closed)" "failed|subtask-timeout" "$(gate_state "$tmp")"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d); timeout_gate_fixture "$tmp"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=7 > /dev/null
+    assert_eq "timeout-gate: 2x cap ends a live, active row" "failed|subtask-timeout" "$(gate_state "$tmp")"
+    rm -rf "$tmp"
+}
+test_orca_timeout_gate_dependent_and_pr() {
+    local tmp
+    tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done" "T-B:done"; mk_orca "$tmp"
+    n1_write_frontmatter "$tmp/queue.md" orca_run_id run-1; n1_write_frontmatter "$tmp/queue.md" run_id R1; n1_write_frontmatter "$tmp/queue.md" orca_queue_run R1
+    mkdir -p "$tmp/n1home/queue/sentinels"; printf 'N1_ORCA_TASK=task-T-A\n' > "$tmp/n1home/queue/sentinels/T-A.env"
+    n1_queue_row_status "$tmp/queue.md" 1 in-progress
+    n1_queue_row_status "$tmp/queue.md" 2 held "blocked_on T-A"
+    echo "| T-A | 2026-10-31T00:00:00Z | | | | orca:task-T-A/d-T-A |" >> "$tmp/queue.md"
+    mkdir -p "$tmp/n1home/memory/T-A"; printf -- '---\nstep: implement\n---\n' > "$tmp/n1home/memory/T-A/overview.md"
+    wl_set "$tmp" "$(wl_row T-A running)"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=4 > /dev/null
+    assert_eq "timeout-gate: gated blocker keeps its dependent held, not skipped" "in-progress|held" \
+        "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 2 8)"
+    rm -rf "$tmp"
+    # an open PR beats the gate: the live, active row finalizes pr at the timeout
+    tmp=$(mktemp -d); timeout_gate_fixture "$tmp"
+    mkdir -p "$tmp/n1home/memory/T-A/telemetry/raw/steps"
+    printf '{"layer":"envelope","run_id":"r1","ticket_id":"T-A","branch":"me/T-A","started_at":"x","config_snapshot":{}}\n' \
+        > "$tmp/n1home/memory/T-A/telemetry/raw/steps/r1.jsonl"
+    touch -d "+1 hour" "$tmp/n1home/memory/T-A/telemetry/raw/steps/r1.jsonl"
+    git -C "$tmp" init -q; git -C "$tmp" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q --allow-empty -m i; git -C "$tmp" branch me/T-A
+    printf 'https://github.com/o/r/pull/239\t%s\n' "$(git -C "$tmp" rev-parse refs/heads/me/T-A)" > "$tmp/fake/gh-pr"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=6 > /dev/null
+    assert_eq "timeout-gate: open PR finalizes pr despite a live, active worker" "pr|" "$(gate_state "$tmp")"
+    rm -rf "$tmp"
+}
+
 test_orca_heartbeat
 test_orca_worker_list_dispatch_bound
 test_orca_stall_flag
+test_orca_timeout_gate
+test_orca_timeout_gate_dependent_and_pr
 test_beacon_lines
 test_orca_ghost_worker
 test_orca_ghost_never_released
