@@ -817,6 +817,10 @@ echo '{"ticketId":"T-30","runId":"n1-run-c","worktreePath":null,"branch":"T-30"}
 OUT=$(echo '{"session_id":"s1","cwd":"/repo","hook_event_name":"SessionStart","source":"compact"}' | CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh")
 CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
 case "$CTX" in *"Active ticket: T-30"*) assert_eq "compaction restore uses session-keyed active-run" ok ok;; *) assert_eq "compaction restore uses session-keyed active-run" ok "$CTX";; esac
+echo '{"ticketId":"T-30","runId":"n1-review","worktreePath":null,"branch":"T-30"}' > "$N1_HOME/active-run.s1.json"
+OUT=$(echo '{"session_id":"s1","cwd":"/repo","hook_event_name":"SessionStart","source":"compact"}' | CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh")
+CTX=$(echo "$OUT" | jq -r .hookSpecificOutput.additionalContext)
+case "$CTX" in *"Active ticket: T-30"*) assert_eq "session-start: n1-review marker not restored as n1-start run (N1-767)" ok "$CTX";; *) assert_eq "session-start: n1-review marker not restored as n1-start run (N1-767)" ok ok;; esac
 rm -f "$N1_HOME/active-run.json" "$N1_HOME/active-run.s1.json"
 # --- N1-404: ORCHESTRATOR STATE lists memory dir + files, open escalation, pending question file, live containers ---
 echo '{"ticketId":"T-30","runId":"n1-run-c","worktreePath":"/wt/T-30","branch":"b-T-30"}' > "$N1_HOME/active-run.s1.json"
