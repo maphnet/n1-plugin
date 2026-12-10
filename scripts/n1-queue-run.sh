@@ -592,6 +592,7 @@ chain_clean() {
     printf '%s\nlaunched\n%s\n' "$RUN_ID" "$4/memory/$2/overview.md" > "$marker"
     if out=$(bash -c "$(n1_queue_clean_cmd "$3" "$2" sonnet "$RUN_ID" "n1-${QUEUE_ID}-$2-$1-clean")" </dev/null 2>&1) \
         && sid=$(n1_queue_parse_launch "$out") && [ -n "$sid" ]; then
+        printf '%s\n' "$sid" >> "$marker"   # line 4: the launched session, read by clean_wait
         echo "[$1] $2 n1-clean launched ($sid)"
     else
         rm -f "$marker"
@@ -602,15 +603,21 @@ chain_clean() {
 
 # clean_wait — N1-753: end of run, before the digest: wait up to CLEAN_WAIT_SECS for each n1-clean this run launched
 # (.cleaned-<ticket> with line 1 this run id and line 3 an overview path) until its overview Cleanup line shows
-# branch:deleted|none. Sets CLEAN_LEFT to the tickets still pending at the timeout. No such marker: returns at once.
+# branch:deleted|none, or its launched session (line 4) is no longer live (done/failed: a kept or skipped result is final).
+# Sets CLEAN_LEFT to the tickets still pending at the timeout. No such marker: returns at once.
 # A marker from another run or without line 3 (older runner) is not waited on.
 clean_wait() {
-    local waited=0 m ov pending
+    local waited=0 m ov pending agents="" csid
     while :; do
         pending=""
+        agents=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) && printf '%s' "$agents" | jq -e . >/dev/null 2>&1 || agents=""
         for m in "$N1_QUEUE_DIR"/.cleaned-*; do
             [ -f "$m" ] && [ "$(sed -n 1p "$m")" = "$RUN_ID" ] || continue
             ov=$(sed -n 3p "$m"); [ -n "$ov" ] || continue
+            csid=$(sed -n 4p "$m")
+            if [ -n "$agents" ] && [ -n "$csid" ]; then
+                case "$(n1_queue_bg_state "$agents" "$csid")" in done|failed) continue ;; esac
+            fi
             n1_queue_cleanup_needed "$ov" && pending="$pending${pending:+, }${m##*/.cleaned-}"
         done
         [ -n "$pending" ] || return 0

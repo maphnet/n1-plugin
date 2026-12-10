@@ -1322,7 +1322,7 @@ test_orca_clean_wait_timeout() {
     echo OPEN > "$tmp/fake/gh-state"; printf 'OPEN\nOPEN\nMERGED\n' > "$tmp/fake/gh-state-seq"
     echo "working working working done" > "$tmp/fake/states.T-A.fin"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
-    touch "$tmp/fake/clean-hang.T-A"
+    touch "$tmp/fake/clean-hang.T-A"; echo working > "$tmp/fake/states.T-A.clean"
     printf 'OLD\nlaunched\n%s\n' "$tmp/n1home/memory/T-Z/overview.md" > "$tmp/.cleaned-T-Z"
     assert_eq "clean-wait-timeout: exit 0" "0" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_CLEAN_WAIT_SECS=2)"
     assert_eq "clean-wait-timeout: n1-clean launched" "1" "$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-clean')"
@@ -1343,7 +1343,7 @@ test_orca_clean_wait_finishes() {
     echo OPEN > "$tmp/fake/gh-state"; printf 'OPEN\nOPEN\nMERGED\n' > "$tmp/fake/gh-state-seq"
     echo "working working working done" > "$tmp/fake/states.T-A.fin"
     printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
-    touch "$tmp/fake/clean-hang.T-A"
+    touch "$tmp/fake/clean-hang.T-A"; echo working > "$tmp/fake/states.T-A.clean"
     # Only clean_wait naps CLEAN_POLL_SECS (1 under the test override); that sleep plays the clean finishing late.
     cat > "$tmp/bin/sleep" <<'EOF'
 #!/bin/sh
@@ -1362,6 +1362,23 @@ EOF
     assert_eq "clean-wait-finishes: no pending note" no \
         "$(jq -r 'select(.event == "queue_done") | .reason' "$tmp/events.jsonl" | grep -q 'cleanup pending' && echo yes || echo no)"
     assert_eq "clean-wait-finishes: no timeout line" no "$(grep -q 'n1-clean still running' "$tmp/output.txt" && echo yes || echo no)"
+    rm -rf "$tmp"
+}
+
+# N1-753 CR-1: a clean that finished but kept the branch (overview never shows branch:deleted) ends the wait at once.
+test_orca_clean_wait_kept_ends() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.autonomy.fullAuto = true | .finishWork.mergeOnFinish = true | .queue.subtaskTimeoutMinutes = 10'
+    echo OPEN > "$tmp/fake/gh-state"; printf 'OPEN\nOPEN\nMERGED\n' > "$tmp/fake/gh-state-seq"
+    echo "working working working done" > "$tmp/fake/states.T-A.fin"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
+    touch "$tmp/fake/clean-hang.T-A"   # overview keeps branch:kept; the clean session reports done
+    assert_eq "clean-wait-kept: exit 0" "0" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_CLEAN_WAIT_SECS=30)"
+    assert_eq "clean-wait-kept: n1-clean launched" "1" "$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-clean')"
+    assert_eq "clean-wait-kept: no pending note" no \
+        "$(jq -r 'select(.event == "queue_done") | .reason' "$tmp/events.jsonl" | grep -q 'cleanup pending' && echo yes || echo no)"
+    assert_eq "clean-wait-kept: queue_done is the last event" "queue_done" "$(jq -rs 'map(.event) | last' "$tmp/events.jsonl")"
     rm -rf "$tmp"
 }
 
@@ -1698,6 +1715,7 @@ test_orca_fin_blocked_pr_closed
 test_orca_fin_working_merge_waits
 test_orca_clean_wait_timeout
 test_orca_clean_wait_finishes
+test_orca_clean_wait_kept_ends
 test_orca_fin_merged_missing_grace
 test_orca_fallback_bg
 test_orca_tick_cap
