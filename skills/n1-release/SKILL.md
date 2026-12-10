@@ -41,9 +41,7 @@ Read the `release` block via `n1_config_val`, applying defaults when keys are ab
 | `.release.deploymentCheck` | `true` | |
 | `.release.trackerRelease.versionName` | `"{serviceName} {version}"` | |
 
-Also read `git.defaultBranch`, `git.branchPattern`, `tracker.type`, `tracker.mcp`, `tracker.operations`, `tracker.prefix`, `tracker.projectKey`, `tracker.statuses`, `ticketTagging.service`, `kb.enabled`, `kb.spaceId`, `kb.spaceKey`.
-
-For version operations (Jira only): read `tracker.versionMcp` (defaults to `null`). When non-null, version tool calls use `mcp__<tracker.versionMcp>__<operation>` instead of `mcp__<tracker.mcp>__<operation>`.
+Also read `git.defaultBranch`, `git.branchPattern`, `tracker.mcp`, `tracker.prefix`, `tracker.projectKey`, `tracker.statuses`, `ticketTagging.service`, `kb.enabled`, `kb.spaceId`, `kb.spaceKey`.
 
 `release.enabled` gates only the pipeline step -- standalone invocation proceeds regardless.
 

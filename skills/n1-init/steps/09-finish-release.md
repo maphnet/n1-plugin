@@ -268,7 +268,7 @@ On 2, also write `"autoRun": true` in the `release` block. On 1, leave the key o
 
 ### Tracker Release Automation
 
-**Only runs when `release.enabled` is `true` AND `tracker.type` is `"jira"`.** Skip this section entirely otherwise.
+**Only runs when `release.enabled` is `true` AND `tracker.mcp` is set.** Skip this section entirely otherwise.
 
 When conditions are met, write the `trackerRelease` block to the `release` config:
 ```json
@@ -281,7 +281,7 @@ When conditions are met, write the `trackerRelease` block to the `release` confi
 }
 ```
 
-No questions asked -- tracker release operations always run for Jira projects. Missing infrastructure (e.g., `versionMcp`) is configured inline by `/n1:n1-release` on first run.
+No questions asked -- tracker release operations always run for jc-mcp projects.
 
 ### Deployment Pipeline Awareness
 

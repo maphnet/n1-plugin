@@ -26,8 +26,9 @@ check "03b supports notes-only mode" 'MODE=notes-only' "$R3B"
 check "03b finds or creates the Release notes parent" 'title = "Release notes"' "$R3B"
 check "03b stores the Confluence url in the notes file" 'confluence_url:' "$R3B"
 check "03b stores the Confluence page id in the notes file" 'confluence_page_id:' "$R3B"
-check "03b looks pages up via searchArticles" 'operations\.searchArticles' "$R3B"
-check "03b resolves a missing space id via lookupSpace" 'operations\.lookupSpace' "$R3B"
+check "03b looks pages up via searchArticles" 'jcm_searchArticles' "$R3B"
+check "03b resolves a missing space id via lookupSpace" 'jcm_lookupSpace' "$R3B"
+lacks "03b reads no tracker.type or tracker.operations" 'tracker\.(type|operations)' "$R3B"
 check "03b treats ok:false as a warning" 'ok:false' "$R3B"
 check "03b passes the current page version to updateArticle" 'current version from getArticle' "$R3B"
 check "03b keeps ticket keys out of stakeholder text" 'No ticket keys' "$R3B"
@@ -127,21 +128,20 @@ expect "notes-only: hostile repo tag is rejected, not used" "notes:bad-tag" "$(t
 expect "notes-only: hostile repo tag never executed" "0" "$(find "$G" "$T" -name PWNED 2>/dev/null | wc -l | tr -d ' ')"
 git -C "$G" update-ref -d 'refs/tags/v99$(touch${IFS}PWNED)'
 
-# 5c-6 step 1: gate and config backfill
+# 5c-6 step 1: gate
 SNIP6=$(snip "## 5c-6.")
 cfg() { # <json>
     echo "$1" > "$T/n1/config.json"
 }
-GOOD='{"tracker":{"type":"jira","mcp":"jc","operations":{"createArticle":"jcm_createArticle","getArticle":"custom_get"}},"kb":{"enabled":true,"spaceId":"42"}}'
+GOOD='{"tracker":{"mcp":"jc"},"kb":{"enabled":true,"spaceId":"42"}}'
 cfg "$GOOD"; OUT6=$(sandbox "$SNIP6")
-expect "backfill: go when jira + jc-mcp + kb enabled" "conf:go mcp=jc spaceId=42 spaceKey=" "$OUT6"
-expect "backfill: existing getArticle mapping preserved" "custom_get" "$(jq -r .tracker.operations.getArticle "$T/n1/config.json")"
-expect "backfill: missing keys added" "jcm_searchArticles jcm_lookupSpace jcm_updateArticle" "$(jq -r '.tracker.operations | "\(.searchArticles) \(.lookupSpace) \(.updateArticle)"' "$T/n1/config.json")"
-cfg '{"tracker":{"type":"github","mcp":"gh","operations":{"createArticle":"x"}},"kb":{"enabled":true,"spaceId":"42"}}'
-expect "gate: other provider skipped" "conf:skipped:provider not supported" "$(sandbox "$SNIP6")"
-cfg '{"tracker":{"type":"jira","mcp":"jc","operations":{"createArticle":"jcm_createArticle"}},"kb":{"enabled":true}}'
+expect "gate: go when tracker.mcp + kb enabled" "conf:go mcp=jc spaceId=42 spaceKey=" "$OUT6"
+expect "gate: config not rewritten" "$GOOD" "$(cat "$T/n1/config.json")"
+cfg '{"tracker":{},"kb":{"enabled":true,"spaceId":"42"}}'
+expect "gate: no tracker skipped" "conf:skipped:no tracker configured" "$(sandbox "$SNIP6")"
+cfg '{"tracker":{"mcp":"jc"},"kb":{"enabled":true}}'
 expect "gate: kb without space skipped" "conf:skipped:kb not configured" "$(sandbox "$SNIP6")"
-cfg '{"tracker":{"type":"jira","mcp":"jc","operations":{"createArticle":"jcm_createArticle"}},"kb":{"enabled":false,"spaceKey":"P"}}'
+cfg '{"tracker":{"mcp":"jc"},"kb":{"enabled":false,"spaceKey":"P"}}'
 expect "gate: kb disabled skipped" "conf:skipped:kb disabled" "$(sandbox "$SNIP6")"
 
 # 5c-4b: stakeholder guard

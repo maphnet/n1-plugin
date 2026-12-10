@@ -246,7 +246,7 @@ n1_release_ticket_ids() {
 # Prints <BLOCKER><TAB><T1,T2,...> once per blocker outside <release-ids> (newline separated), sorted; rc 0.
 # A Blocks link with inwardIssue means the queried ticket "is blocked by" that key (references/blocker-check.md).
 # Keys failing ^[A-Z][A-Z0-9_]*-[0-9]+$, non-arrays and malformed JSON are dropped: tracker data is untrusted (N1-539 D7).
-# ponytail: jc-mcp shape only (type name + bare keys); a renamed blocking link type or YouTrack relations give no rows.
+# ponytail: jc-mcp shape only (type name + bare keys); a renamed blocking link type gives no rows.
 n1_release_blockers() {
     local ids="${1:-}" re='^[A-Z][A-Z0-9_]*-[0-9]+$' t j b
     while IFS=$'\t' read -r t j; do

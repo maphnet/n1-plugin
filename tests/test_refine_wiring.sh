@@ -100,7 +100,7 @@ line_has "PA names the Ambiguities heading for conflicts" '**Comments override:*
 line_has "PA keeps refined criteria verbatim against a newer comment" '**Refined block rule:**' 'stay verbatim' "$PA"
 line_has "PA shows a newer human comment as an Ambiguities conflict" '**Refined block rule:**' 'listed under `### Ambiguities` as a conflict with the block' "$PA"
 lacks "PA no stale getJiraIssue name" 'getJiraIssue' agents/product-analyst.md
-has "PA reads comments from the readTicket response" 'extract comments from the `readTicket` response' "$PA"
+has "PA reads comments from the jcm_getIssue response (N1-755)" 'extract comments from the `jcm_getIssue` response' "$PA"
 line_has "PA budget counts the intake check" '§ Intake check' '1 mark Bash, 1 fetch and 1 hash Bash' "$PA"
 lacks "PA never model-writes the chain scratch files (N1-326)" '2 file-writes' "$PA"
 line_has "queue intake counts refined as Adequate" '`Normalized by N1` (with or without' '`*Refined by N1*`' skills/n1-queue/steps/intake.md

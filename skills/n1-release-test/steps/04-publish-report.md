@@ -15,14 +15,14 @@ Search the tool list for a tool whose name starts with `mcp__<tracker.mcp>__`. W
 
 When `CONF` is not skipped, resolve the space id as in § 5c-6 step 2 of the same file. Without `kb.spaceKey`, set `CONF=skipped:kb.spaceKey missing (set kb.spaceKey to publish)`.
 
-Below, every call is `mcp__<tracker.mcp>__<operations.X>`.
+Below, every call is `mcp__<tracker.mcp>__jcm_<name>`.
 
 ## 4b. Find the page
 
 The title always names the service, because services can share a Confluence space: `TITLE` is `Release test <SERVICE> <LABEL>`, with `SERVICE` resolved as in § 5c-2 of `03b-release-notes.md`.
 
-1. If `$N1_HOME/releases/<LABEL>/page.txt` has `confluence_page_id:`, call `operations.getArticle` with `{pageId}`. Reuse it only when its `spaceId` equals the configured space id and its `title` equals `TITLE` exactly. CQL indexing can lag, so this check comes first.
-2. Otherwise call `operations.searchArticles` with `{cql: 'space = "<spaceKey>" AND title = "<TITLE>" AND type = page', maxResults: 5}`. CQL strings escape `\` as `\\` and `"` as `\"`. A hit whose `title` equals `TITLE` exactly gives `PAGE_ID`; then call `operations.getArticle` with `{pageId}`.
+1. If `$N1_HOME/releases/<LABEL>/page.txt` has `confluence_page_id:`, call `jcm_getArticle` with `{pageId}`. Reuse it only when its `spaceId` equals the configured space id and its `title` equals `TITLE` exactly. CQL indexing can lag, so this check comes first.
+2. Otherwise call `jcm_searchArticles` with `{cql: 'space = "<spaceKey>" AND title = "<TITLE>" AND type = page', maxResults: 5}`. CQL strings escape `\` as `\\` and `"` as `\"`. A hit whose `title` equals `TITLE` exactly gives `PAGE_ID`; then call `jcm_getArticle` with `{pageId}`.
 
 A thrown search or read means the page state is unknown: warn, add 1 to `PUBLISH_FAIL`, and set `CONF=failed:could not read page`. Do not create a page, because it could duplicate one holding QA results. Skip 4c and 4e.
 
@@ -75,7 +75,7 @@ if [ "$PAGE" != /dev/null ]; then
 fi
 ```
 
-- `page:unparsable`: do not call `operations.updateArticle` and do not create a page. Print "Confluence page found but its table is not parsable; not updated: <url or page id>", add 1 to `PUBLISH_FAIL`, set `CONF=failed:page table not parsable`, and skip 4e. The local plan is the source of truth for this run.
+- `page:unparsable`: do not call `jcm_updateArticle` and do not create a page. Print "Confluence page found but its table is not parsable; not updated: <url or page id>", add 1 to `PUBLISH_FAIL`, set `CONF=failed:page table not parsable`, and skip 4e. The local plan is the source of truth for this run.
 - `stale: <ID> = <value>` lines: the Result was entered for another commit or an edited case. It is not carried (the case is pending again); list these in the report.
 - `dropped:` lines go in the report. Those Results are not carried to the page.
 
@@ -102,12 +102,12 @@ QA: enter PASS or FAIL in the Result column of each manual and assisted case. An
 
 Write one row per case in the plan. Every cell stays on one line, `|` is written as `\|`, and the page never uses checkbox list items, because they do not survive Jira and Confluence rendering. The Dev observability table follows the case table and has no `ID` or `Result` column, so `n1_release_page_results` never reads it.
 
-- No page found: call `operations.createArticle` with `{spaceId, title: TITLE, body}`. The result is `{id, title, url}`. Set `CONF=created <url>`.
-- Page found: call `operations.updateArticle` with `{pageId, title: TITLE, body, version}`, passing the current `version` from `getArticle` unchanged, because jc-mcp increments it itself. Set `CONF=updated <stored url>`, or `CONF=updated <TITLE> (page <id>)` when no url is stored.
+- No page found: call `jcm_createArticle` with `{spaceId, title: TITLE, body}`. The result is `{id, title, url}`. Set `CONF=created <url>`.
+- Page found: call `jcm_updateArticle` with `{pageId, title: TITLE, body, version}`, passing the current `version` from `jcm_getArticle` unchanged, because jc-mcp increments it itself. Set `CONF=updated <stored url>`, or `CONF=updated <TITLE> (page <id>)` when no url is stored.
 
 After a create or a successful update, store the page by writing `$N1_HOME/releases/<LABEL>/page.txt` with the file-write mechanism, not a shell snippet, because the url comes from the server response. The content is exactly two lines: `confluence_url: <url>` and `confluence_page_id: <id>`. Write the id only when it matches `^[0-9]+$`. Write the url only when it starts with `https://` and contains no whitespace, double quote, dollar sign, backtick or backslash. On an update `updateArticle` returns no url, so carry over the url read from `page.txt` in 4b (the page id is unchanged); never replace a stored url with an empty one. When no url is known, write `confluence_url:` with nothing after it.
 
-**Ticket comments.** Post `Release test plan: <url>` with `operations.addComment` to each in-scope ticket when the page was just created. On an update with a known url, when `operations.getComments` is configured, post only to tickets with no comment containing that url. Without a known url or without `getComments`, post nothing and say so in the report. A failed comment warns and does not change `PUBLISH_FAIL`.
+**Ticket comments.** Post `Release test plan: <url>` with `jcm_addComment` to each in-scope ticket when the page was just created. On an update with a known url, read each ticket's comments with `jcm_getIssue` and post only to tickets with no comment containing that url. Without a known url, post nothing and say so in the report. A failed comment warns and does not change `PUBLISH_FAIL`.
 
 ## 4f. Readiness signal
 

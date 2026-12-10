@@ -8,14 +8,13 @@ source "$_n1_ticket_step_dir/context.sh"
 
 _n1_ticket_parse() {
     # Usage: _n1_ticket_parse <type override> — sets the caller's locals (dynamic scope) from ticket-return.md:
-    # RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY CLOUD_ID LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT.
+    # RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT.
     local rt="$N1_HOME/memory/$ID/.resolved-type" TAGS_CSV TYPE_FIELD tl
     case "$1" in *[!a-z-]*) TYPE_OVERRIDE="" ;; *) TYPE_OVERRIDE="$1" ;; esac  # type names only; a placeholder is ignored
     RET=""; [ -f "$N1_HOME/memory/$ID/ticket-return.md" ] && RET=$(cat "$N1_HOME/memory/$ID/ticket-return.md")
     INTAKE_RESULT=$(grep -m1 '^intake-result: ' <<<"$RET" | sed 's/^intake-result: //')
     [ -n "$INTAKE_RESULT" ] || INTAKE_RESULT='{"title":null,"tags":[],"type":"task"}'
     TITLE=$(jq -r '.title // empty' <<<"$INTAKE_RESULT" 2>/dev/null)
-    CLOUD_ID=$(jq -r '.cloudId // empty' <<<"$INTAKE_RESULT" 2>/dev/null)
     LINKED_ERROR_URL=$(jq -r '.linked_error.issueUrl // empty' <<<"$INTAKE_RESULT" 2>/dev/null)
     TAGS_CSV=$(echo "$INTAKE_RESULT" | sed 's/.*"tags" *: *\[//;s/\].*//' | tr -d '"' | tr -d ' ')
     TYPE_FIELD=$(echo "$INTAKE_RESULT" | sed 's/.*[,{] *"type": *"\([^"]*\)".*/\1/')
@@ -32,14 +31,14 @@ _n1_ticket_parse() {
 }
 
 n1_ticket_intake() {
-    # Usage: n1_ticket_intake '<type override or empty>' — prints TITLE=, CLOUD_ID=, LINKED_ERROR_URL=, RESOLVED_TYPE=,
+    # Usage: n1_ticket_intake '<type override or empty>' — prints TITLE=, LINKED_ERROR_URL=, RESOLVED_TYPE=,
     # TYPE_MATCHED_BY=, INVESTIGATION_DETECTED=, ISSUE_TYPE=, IS_STORY=, ORIGINAL_STATUS=, VARIANT=, QUEUE_RUN_ID=, HEADLESS=.
-    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY CLOUD_ID LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
+    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
     local INVESTIGATION_DETECTED=false IS_STORY=false
     _n1_ticket_parse "${1:-}"
     [ "$RESOLVED_TYPE" = "investigation" ] && INVESTIGATION_DETECTED=true || { [ -z "$TYPE_OVERRIDE" ] && n1_title_hints_investigation "$TITLE" && echo "Hint: title looks like investigation; re-run with --type investigation; continuing as ${RESOLVED_TYPE}."; }
     case "$ISSUE_TYPE" in epic) IS_STORY=true ;; story) ;; *) [ "${SUBTASK_COUNT:-0}" -gt 0 ] && ! grep -q '### Parent Context' "$N1_HOME/memory/$ID/ticket.md" 2>/dev/null && IS_STORY=true ;; esac
-    printf 'TITLE=%s\nCLOUD_ID=%s\nLINKED_ERROR_URL=%s\n' "$TITLE" "$CLOUD_ID" "$LINKED_ERROR_URL"
+    printf 'TITLE=%s\nLINKED_ERROR_URL=%s\n' "$TITLE" "$LINKED_ERROR_URL"
     printf 'RESOLVED_TYPE=%s\nTYPE_MATCHED_BY=%s\nINVESTIGATION_DETECTED=%s\n' "$RESOLVED_TYPE" "$TYPE_MATCHED_BY" "$INVESTIGATION_DETECTED"
     printf 'ISSUE_TYPE=%s\nIS_STORY=%s\nORIGINAL_STATUS=%s\nVARIANT=%s\n' "$ISSUE_TYPE" "$IS_STORY" "$ORIGINAL_STATUS" "$VARIANT"
     printf 'QUEUE_RUN_ID=%s\nHEADLESS=%s\n' "${N1_QUEUE_RUN_ID:-}" "${N1_HEADLESS:-}"
@@ -47,24 +46,23 @@ n1_ticket_intake() {
 }
 
 _n1_ticket_write_url() {
-    # Writes overview.md ticket_url from $N1_HOME/memory/$ID/instance-url.txt (the tracker's base_url, written by the model with the
-    # file-write mechanism) and tracker.type. Absent file, unknown type or a URL with shell/space characters: write nothing.
-    local f="$N1_HOME/memory/$ID/instance-url.txt" base ttype path
+    # Writes overview.md ticket_url (<site>/browse/<ID>) from $N1_HOME/memory/$ID/instance-url.txt (the jcm_getIssue `url` field, site base
+    # or issue URL, written by the model with the file-write mechanism) when tracker.mcp is set. Absent file, no tracker or a URL with shell/space characters: write nothing.
+    local f="$N1_HOME/memory/$ID/instance-url.txt" base
     [ -f "$f" ] || return 0
-    base=$(head -n1 "$f" | tr -d '\r'); base="${base%/}"; rm -f "$f"
+    base=$(head -n1 "$f" | tr -d '\r'); base="${base%/}"; base="${base%/browse/$ID}"; rm -f "$f"
     case "$base" in http://*|https://*) ;; *) return 0 ;; esac
     case "$base" in *[[:space:]\'\"\$\`\\]*) return 0 ;; esac
-    ttype=$(n1_config_val ".tracker.type")
-    case "$ttype" in youtrack) path=issue ;; jira) path=browse ;; *) return 0 ;; esac
-    n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "ticket_url" "$base/$path/$ID"
+    [ -n "$(n1_config_val ".tracker.mcp")" ] || return 0
+    n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "ticket_url" "$base/browse/$ID"
 }
 
 n1_ticket_persist() {
     # Usage: n1_ticket_persist '<type override or empty>' — after the final <ID>: ticket.md dependency check, return signals,
     # overview.md frontmatter (tier, type, type_matched_by, variant, story, original_status, story_convert), ticket context.
-    # Prints TIER= (return's tier:, default standard), SESSION_NAME=, the four assign config values and any n1_assign_gap_warn line.
-    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY CLOUD_ID LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
-    local SIGNAL_LINE PAIRS MAX SESSION_NAME SC TIER TYPE ASSIGN_TO_CREATOR GET_USER_OP ASSIGN_OP READ_OP
+    # Prints TIER= (return's tier:, default standard), SESSION_NAME=, ASSIGN_TO_CREATOR= and ADD_TO_SPRINT=yes|no (yes only with tracker.mcp and the hand-set tracker.operations.addToSprint).
+    local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
+    local SIGNAL_LINE PAIRS MAX SESSION_NAME SC TIER TYPE ASSIGN_TO_CREATOR ADD_TO_SPRINT
     _n1_ticket_parse "${1:-}"
     n1_verify_dependencies "$N1_HOME/memory/$ID" ticket.md
     SIGNAL_LINE=$(grep -m1 '^n1:signals ' <<<"$RET")
@@ -86,9 +84,9 @@ n1_ticket_persist() {
     _n1_ticket_write_url
     n1_write_context
     echo "TIER=$TIER"; echo "SESSION_NAME=$SESSION_NAME"
-    ASSIGN_TO_CREATOR=$(n1_config_val ".tracker.assignToCreator"); GET_USER_OP=$(n1_config_val ".tracker.operations.getCurrentUser"); ASSIGN_OP=$(n1_config_val ".tracker.operations.assign"); READ_OP=$(n1_config_val ".tracker.operations.readTicket")
-    printf 'ASSIGN_TO_CREATOR=%s\nGET_USER_OP=%s\nASSIGN_OP=%s\nREAD_OP=%s\n' "$ASSIGN_TO_CREATOR" "$GET_USER_OP" "$ASSIGN_OP" "$READ_OP"
-    n1_assign_gap_warn
+    ASSIGN_TO_CREATOR=$(n1_config_val ".tracker.assignToCreator"); ADD_TO_SPRINT=no
+    [ -n "$(n1_config_val ".tracker.mcp")" ] && [ -n "$(n1_config_val ".tracker.operations.addToSprint")" ] && ADD_TO_SPRINT=yes   # opt-in, not defaulted (n1-init 03-tracker.md)
+    printf 'ASSIGN_TO_CREATOR=%s\nADD_TO_SPRINT=%s\n' "$ASSIGN_TO_CREATOR" "$ADD_TO_SPRINT"
     return 0
 }
 

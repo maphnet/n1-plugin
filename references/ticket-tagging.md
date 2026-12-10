@@ -20,14 +20,13 @@ TAGGING_ENABLED=$(n1_config_val '.ticketTagging.enabled' "$TAG_CFG")
 TAGGING_SERVICE=$(n1_config_val '.ticketTagging.service' "$TAG_CFG")
 TAGGING_LABEL=$(printf '%s' "$TAGGING_SERVICE" | tr '[:upper:]' '[:lower:]' | tr -s ' \t' '-' | tr -cd 'a-z0-9._-' | sed 's/^[-._]*//; s/[-._]*$//')
 [ "$TAGGING_ENABLED" = true ] || TAGGING_LABEL=
-printf 'TAGGING_ENABLED=%s\nTAGGING_SERVICE=%s\nTAGGING_LABEL=%s\nEDIT_OP=%s\n' "$TAGGING_ENABLED" "$TAGGING_SERVICE" "$TAGGING_LABEL" "$(n1_config_val '.tracker.operations.editTicket')"
+printf 'TAGGING_ENABLED=%s\nTAGGING_SERVICE=%s\nTAGGING_LABEL=%s\n' "$TAGGING_ENABLED" "$TAGGING_SERVICE" "$TAGGING_LABEL"
 ```
 
 `TARGET_REPO` is the `~/.n1/<slug>` directory name of the repo the ticket's work lives in, the same value as `relatedProjects.projects[].slug`. Callers that create tickets for one repo only (n1-ticket, follow-ups, n1-finish, n1-start, ad hoc) leave it empty. Write the value into the single-quoted assignment only when it matches `[a-z0-9._-]+`; otherwise write `invalid`.
 
 - Empty, or equal to the current project's slug: the current project's `ticketTagging`, as before.
 - Another repo: that repo's `~/.n1/<slug>/config.json` `ticketTagging`. A missing file, an absent or disabled `ticketTagging`, or an invalid value leaves the ticket untagged: no prefix, no `**Service:**` line, no label. Never fall back to the current project's service for another repo's ticket.
-- `EDIT_OP` always comes from the current project: the tracker is the same.
 
 Read every value from the output. Tagging is active only when `TAGGING_ENABLED` is `true` and `TAGGING_SERVICE` is non-empty. When active:
 
@@ -42,10 +41,7 @@ Otherwise `summary` = title as-is, no `**Service:**` line, no label.
 
 Run after the create call succeeds and the new key is known, before any assign, link or marker step. Use the `TAGGING_LABEL` of the § Resolve run for this ticket's `TARGET_REPO`; skip when it is empty.
 
-- **Jira, create op (`tracker.operations.createIssue`) starts with `jcm_`** (jc-mcp; its create call has no labels parameter): if `EDIT_OP` is empty, emit `> Warning: Could not label <KEY> with <TAGGING_LABEL>: tracker.operations.editTicket is not configured` and continue. Otherwise call `mcp__<TRACKER_MCP>__<EDIT_OP>` with `issueKey: <KEY>` and `update: {"labels":[{"add":"<TAGGING_LABEL>"}]}`. Never pass labels under `fields`: `fields` replaces the whole label list, and `fields` plus `update` on the same field is rejected. A tool error or an `ok:false` response (for example a declined write confirmation) is a failure: emit `> Warning: Could not label <KEY> with <TAGGING_LABEL>: <error or message>` and continue. No retry, no rollback, never block; the label result never changes what later steps do (same as the assign step).
-- **YouTrack:** no label operation. Emit `> Warning: Service label skipped: YouTrack has no label operation (prefix and **Service:** line still applied)` once per run, not per ticket, and continue.
-- **Jira, any other create op, ticket created through `mcp__<VERSION_MCP>__jcm_createIssue`** (n1-refine children on a Rovo tracker with a jc-mcp version server): the ticket was created by jc-mcp, so label it with `mcp__<VERSION_MCP>__jcm_editIssue` using the same `issueKey` and `update` arguments and the same failure handling.
-- **Jira, any other create op, created through the tracker's own op** (Atlassian Rovo `createJiraIssue`): no label; the prefix and the `**Service:**` line still apply.
+- Call `mcp__<TRACKER_MCP>__jcm_editIssue` with `issueKey: <KEY>` and `update: {"labels":[{"add":"<TAGGING_LABEL>"}]}` (`jcm_createIssue` has no labels parameter). Never pass labels under `fields`: `fields` replaces the whole label list, and `fields` plus `update` on the same field is rejected. A tool error or an `ok:false` response (for example a declined write confirmation) is a failure: emit `> Warning: Could not label <KEY> with <TAGGING_LABEL>: <error or message>` and continue. No retry, no rollback, never block; the label result never changes what later steps do (same as the assign step).
 
 ## § Readiness label
 
@@ -53,8 +49,5 @@ Written by n1-refine (`skills/n1-refine/steps/03-write.md` Step 3) on the refine
 
 - **Names:** `n1-ready` for `Executable without questions: yes`; `n1-not-ready` for `Executable without questions: no — N open`. Fixed, not configurable, and reserved: never use either as a queue tag or service name (labels share the queue tag namespace, § Resolve).
 - **`need-refine`:** written by n1-groom Apply (`skills/n1-groom/steps/05-apply.md` § Labels) on REFINE-verdict tickets after the user approves, with `update: {"labels":[{"add":"need-refine"}]}` and the routing and failure handling below; listed by a bare `/n1:n1-refine` (`skills/n1-refine/steps/00-pick.md`); removed by every readiness write. Fixed and reserved like the readiness names: never use `need-refine` as a queue tag or service name.
-- **Jira, `EDIT_OP` starts with `jcm_`:** one `mcp__<TRACKER_MCP>__<EDIT_OP>` call with `issueKey: <KEY>` and, for `yes`, `update: {"labels":[{"add":"n1-ready"},{"remove":"n1-not-ready"},{"remove":"need-refine"}]}`; for `no`, `update: {"labels":[{"add":"n1-not-ready"},{"remove":"n1-ready"},{"remove":"need-refine"}]}`. Add and remove in one `update` leave exactly one readiness label and clear `need-refine`; removing an absent label is a no-op. Never pass labels under `fields`.
-- **Jira, any other `EDIT_OP`, `VERSION_MCP` set** (Atlassian Rovo with a jc-mcp version server): the same `issueKey` and `update` arguments through `mcp__<VERSION_MCP>__jcm_editIssue`; this readiness write never uses the Rovo edit op, whose `update` support is unverified.
-- **Jira, any other `EDIT_OP`, `VERSION_MCP` empty:** emit `> Warning: Readiness label skipped: no jc-mcp edit operation` once per run, not per ticket, and continue.
-- **YouTrack:** no label operation. Emit `> Warning: Readiness label skipped: YouTrack has no label operation` once per run, not per ticket, and continue.
+- **Write:** one `mcp__<TRACKER_MCP>__jcm_editIssue` call with `issueKey: <KEY>` and, for `yes`, `update: {"labels":[{"add":"n1-ready"},{"remove":"n1-not-ready"},{"remove":"need-refine"}]}`; for `no`, `update: {"labels":[{"add":"n1-not-ready"},{"remove":"n1-ready"},{"remove":"need-refine"}]}`. Add and remove in one `update` leave exactly one readiness label and clear `need-refine`; removing an absent label is a no-op. Never pass labels under `fields`.
 - **Failure:** a tool error or an `ok:false` response emits `> Warning: Could not label <KEY> with <label>: <error or message>` and continues. No retry, no rollback, never block; the verdict line is still printed.

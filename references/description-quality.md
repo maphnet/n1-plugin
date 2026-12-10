@@ -1,6 +1,6 @@
 ### Description Quality Assessment & Enrichment (tracker ticket mode only)
 
-**Gate:** Run ONLY when ALL of: `enrichmentEnabled` is true, `operations.editTicket` exists, and the ticket was fetched successfully. If any condition fails, skip entirely — set Description Quality tier to "Skipped" in the output and proceed to distill.
+**Gate:** Run ONLY when ALL of: `enrichmentEnabled` is true and the ticket was fetched successfully. If any condition fails, skip entirely — set Description Quality tier to "Skipped" in the output and proceed to distill.
 
 **Idempotency:** If the fetched description already contains the marker `*Structured by N1*` or `*Restructured by N1*`, skip enrichment — set tier to "Adequate (already enriched)" and proceed. `Normalized by N1` (Title & Form Repair, including one just written; match the text regardless of `*` or `_` emphasis) counts the same. `Refined by N1` (n1-refine's block) counts the same, with the same emphasis rule.
 
@@ -31,7 +31,7 @@ Run this assessment AFTER the Fetch section has populated context data (step 1) 
 | **Weak** | Description has content but ≥2 ambiguities detected OR missing ≥2 type-specific required sections |
 | **Adequate** | Everything else — description has meaningful content with acceptance criteria and ≤1 ambiguity |
 
-**Jira formatting rule:** When `cloudId` is present (Jira tracker), all content written to the tracker via MCP must use plain bullets (`- criterion`) instead of checkbox syntax (`- [ ] criterion`). Jira does not support GitHub-flavored Markdown checkboxes and silently strips the brackets, leaving empty bullets. This rule applies ONLY to content sent to the tracker — the internal `ticket.md` output format is unchanged.
+**Jira formatting rule:** All content written to the tracker via MCP must use plain bullets (`- criterion`) instead of checkbox syntax (`- [ ] criterion`). Jira does not support GitHub-flavored Markdown checkboxes and silently strips the brackets, leaving empty bullets. This rule applies ONLY to content sent to the tracker — the internal `ticket.md` output format is unchanged.
 
 **D. Act on the tier:** Adequate → skip enrichment, proceed to distill. When the tier is Empty, Skeletal or Weak, read `references/description-enrichment.md` first and follow it.
 

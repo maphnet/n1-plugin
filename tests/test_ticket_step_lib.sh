@@ -31,6 +31,11 @@ has "intake: matched by type field" "$OUT" "TYPE_MATCHED_BY=type_field"
 has "intake: original status" "$OUT" "ORIGINAL_STATUS=Open"
 has "intake: not a story" "$OUT" "IS_STORY=false"
 has "intake: env read for the brief" "$OUT" $'QUEUE_RUN_ID=\nHEADLESS='
+ret '{"title":"Login fails","tags":[],"type":"bug","cloudId":"c-1","issue_type":"Task","subtask_count":0,"is_investigation":false,"original_status":"Open"}'
+OUT2=$(n1_ticket_intake '' 2>&1)
+case "$OUT2" in *CLOUD_ID*) no "intake: no CLOUD_ID line (N1-755 D1)";; *) ok "intake: no CLOUD_ID line (N1-755 D1)";; esac
+has "intake: LINKED_ERROR_URL follows TITLE (N1-755 D1)" "$OUT2" $'TITLE=Login fails\nLINKED_ERROR_URL='
+ret "$BUG"
 has "intake: valid override wins" "$(n1_ticket_intake investigation 2>&1)" "RESOLVED_TYPE=investigation"
 has "intake: override marks investigation" "$(n1_ticket_intake investigation 2>&1)" "INVESTIGATION_DETECTED=true"
 has "intake: unsubstituted placeholder override ignored" "$(n1_ticket_intake '<TYPE_OVERRIDE from input parsing, empty if none>' 2>&1)" "RESOLVED_TYPE=bug"
@@ -57,7 +62,7 @@ ret "$BUG"
 OUT=$(n1_ticket_persist '' 2>&1)
 has "persist: tier from the return" "$OUT" "TIER=complex"
 has "persist: session name keeps title text literal" "$OUT" 'SESSION_NAME=TK-1 Fix "quoted" $(title) here'
-has "persist: assign config printed" "$OUT" "ASSIGN_OP="
+has "persist: sprint flag printed" "$OUT" "ADD_TO_SPRINT="
 eq "persist: tier frontmatter" "complex" "$(n1_read_frontmatter "$MEM/overview.md" tier)"
 eq "persist: type frontmatter" "bug" "$(n1_read_frontmatter "$MEM/overview.md" type)"
 eq "persist: type_matched_by frontmatter" "type_field" "$(n1_read_frontmatter "$MEM/overview.md" type_matched_by)"
@@ -90,18 +95,31 @@ eq "envelope: local testing defaults to true" "true" "$(jq -r '.config_snapshot.
 
 # --- ticket_url writer (CR-5): any run that ends with a tracker ID ---
 printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
-echo '{"tracker":{"type":"jira"}}' > "$N1_HOME/config.json"
-echo 'https://x.atlassian.net/' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
-eq "ticket_url: jira base_url -> /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
+echo 'https://x.atlassian.net/' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
+eq "ticket_url: tracker.mcp set -> /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 eq "ticket_url: instance-url.txt consumed" "no" "$([ -f "$MEM/instance-url.txt" ] && echo yes || echo no)"
-echo '{"tracker":{"type":"youtrack"}}' > "$N1_HOME/config.json"
-echo 'https://yt.example.com' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
-eq "ticket_url: youtrack -> /issue/<ID>" "https://yt.example.com/issue/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+has "persist: no sprint add without the opt-in key" "$OUT" "ADD_TO_SPRINT=no"
+eq "persist: fixed op lines gone" "" "$(grep -E '^(GET_USER_OP|ASSIGN_OP|READ_OP)=' <<<"$OUT")"
+eq "persist: no gap warning line" "" "$(grep '^Warning: tracker.assignToCreator' <<<"$OUT")"
+printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
+echo '{"tracker":{"operations":{"addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
+echo 'https://yt.example.com' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
+eq "ticket_url: no tracker.mcp -> nothing written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+has "persist: no tracker.mcp -> no sprint add" "$OUT" "ADD_TO_SPRINT=no"
+printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
+echo '{"tracker":{"mcp":"jc-mcp","operations":{"addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
+echo 'https://x.atlassian.net/browse/TK-1' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
+has "persist: opt-in key + tracker.mcp -> sprint add" "$OUT" "ADD_TO_SPRINT=yes"
+eq "ticket_url: issue URL shape -> same /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
 printf -- '---\n---\n' > "$MEM/overview.md"; echo 'https://x.com/$(id)' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
 eq "ticket_url: URL with shell characters is not written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"
 has "ticket.md: Ticket URL block covers created tickets" "$(grep '^\*\*Ticket URL' "$STEP")" "just created"
+has "ticket.md: URL comes from jcm_getIssue url" "$(grep '^\*\*Ticket URL' "$STEP")" "jcm_getIssue"
 has "ticket.md: URL goes through instance-url.txt" "$(grep '^\*\*Ticket URL' "$STEP")" "instance-url.txt"
+eq "ticket.md: no get_instance_url, cloudId or op placeholders" "" "$(grep -nE 'get_instance_url|cloudId|CLOUD_ID|tracker\.(operations|type|versionMcp)|versionMcp|_OP=' "$STEP")"
 
 # --- step wiring: run ticket.md's own fences ---
 STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"

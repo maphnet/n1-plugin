@@ -234,11 +234,10 @@ n1_wait_step() {
 N1_BW_KEY_RE='^[A-Z][A-Z0-9_]*-[0-9]+$'
 
 n1_blocker_watch_mode() {
-    # Prints "http <url>" (Jira + curl + loopback Streamable HTTP url of versionMcp else mcp) or "pr-only".
+    # Prints "http <url>" (tracker.mcp set + curl + loopback Streamable HTTP url of tracker.mcp) or "pr-only".
     local mcp url
-    mcp=$(n1_config_val '.tracker.versionMcp'); [ -n "$mcp" ] || mcp=$(n1_config_val '.tracker.mcp')
-    if [ "$(n1_config_val '.tracker.type')" = jira ] && [ -n "$mcp" ] && command -v curl >/dev/null 2>&1 \
-        && url=$(n1_mcp_http_url "$mcp"); then
+    mcp=$(n1_config_val '.tracker.mcp')
+    if [ -n "$mcp" ] && command -v curl >/dev/null 2>&1 && url=$(n1_mcp_http_url "$mcp"); then
         printf 'http %s\n' "$url"
     else
         echo pr-only

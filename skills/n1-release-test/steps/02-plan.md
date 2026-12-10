@@ -9,7 +9,7 @@ For each in-scope ticket, read from `$N1_HOME/memory/<ID>/` when present:
 - `local-test-plan.md`: the `### Manual Verification Checklist` items become `manual` or `assisted` cases; the `### Automated Test Scenarios` inform `auto` cases.
 - `post-deploy-verification.md`: a criterion already recorded as `SKIPPED` or `FAIL` becomes a case; a recorded `PASS` lowers its risk by no more than one tier.
 
-When a ticket has no `ticket.md`, read its acceptance criteria with `mcp__<tracker.mcp>__<operations.readTicket>`. If that fails, add one `manual` case for the ticket with the reason "no acceptance criteria available".
+When a ticket has no `ticket.md`, read its acceptance criteria with `mcp__<tracker.mcp>__jcm_getIssue`. If that fails, add one `manual` case for the ticket with the reason "no acceptance criteria available".
 
 Read the `--stat` summary at the top of `release.diff`, then add cross-ticket regression cases for risky areas of the diff: files or services changed by two or more tickets, and shared code whose callers no ticket covers.
 

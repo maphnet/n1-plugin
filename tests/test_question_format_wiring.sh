@@ -54,8 +54,6 @@ expect "03-write: no (Recommended) after the preview removal (N1-557)" 0 "$(grep
 for f in 01-prerequisites 03-tracker 08-local-testing 10-quality-config 11-rules; do
     pointer "skills/n1-init/steps/$f.md"
 done
-expect "01-prerequisites: every Skip carries a works-when note" 3 "$(grep -c '2 — Skip: works when ' skills/n1-init/steps/01-prerequisites.md)"
-check "03-tracker: Atlassian option carries a works-when note" '^2 — Jira via Atlassian MCP: works when ' skills/n1-init/steps/03-tracker.md
 check "11-rules: starter rules normalised with evidence" '^1 — Yes, generate starter rules \(Recommended\): ' skills/n1-init/steps/11-rules.md
 lacks_tree "no lowercase (recommended) mark under skills/" '\(recommended\)' skills
 

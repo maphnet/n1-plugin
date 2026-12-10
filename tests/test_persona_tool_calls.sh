@@ -46,7 +46,7 @@ done
 for p in pr-worker tail-worker ci-worker local-testing-worker; do
     has "$p states Monitor required args" 'Monitor requires both `command` and `description`' "agents/$p.md"
 done
-has "product-analyst scopes cloudId to the Atlassian MCP" 'For jc-mcp: pass `issueKey` only' agents/product-analyst.md
+has "product-analyst reads the ticket with jcm_getIssue and issueKey (N1-755)" 'Call `mcp__<trackerMcp>__jcm_getIssue` with `issueKey: <ticketId>`' agents/product-analyst.md
 
 # --- end of checks ---
 exit "$FAIL"
