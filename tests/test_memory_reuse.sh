@@ -253,4 +253,56 @@ assert_eq "resume.md passes .fresh-created- to n1_memory_reuse_check" "1" \
     "$(grep -c 'n1_memory_reuse_check "$N1_HOME/memory/$ID" .*\.fresh-created-\$ID\.txt' "$RESUME")"
 assert_eq "resume.md removes the fresh created file" "1" "$(grep -c '^rm -f .*\.fresh-created-\$ID\.txt' "$RESUME")"
 
+# 35. In-flight archived key (N1-734): leftover branch renamed for any step, plain and with a worktree
+N734="$T/repo734"; mkdir -p "$N734"
+git -c user.name=t -c user.email=t@t.t init -q "$N734"
+(cd "$N734" && git -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m init)
+git -C "$N734" branch -M main >/dev/null 2>&1 || true
+mk N734-1 implementation "$C1"
+git -C "$N734" branch N734-1 main
+ARCH=$(n1_memory_reuse_check "$M/N734-1" "$UNREL" "$C2")
+assert_eq "in-flight memory archived" "$M/N734-1-old" "$ARCH"
+OUT=$(cd "$N734" && n1_archive_stale_branch N734-1 "${ARCH##*/N734-1}"); RC=$?
+assert_eq "in-flight leftover branch renamed" "0:N734-1-old" "$RC:$OUT"
+assert_eq "leftover name gone, -old exists" "no:yes" "$(git -C "$N734" show-ref --verify --quiet refs/heads/N734-1 && echo yes || echo no):$(git -C "$N734" show-ref --verify --quiet refs/heads/N734-1-old && echo yes || echo no)"
+git -C "$N734" branch N734-2 main
+WT734="$T/wt-n734-2"; git -C "$N734" worktree add -q "$WT734" N734-2
+OUT=$(cd "$N734" && n1_archive_stale_branch N734-2 -old)
+assert_eq "leftover worktree moved" "yes:no" "$([ -d "${WT734}-old" ] && echo yes || echo no):$([ -d "$WT734" ] && echo yes || echo no)"
+
+# 37. Branch checked out in the main checkout: helper fails, branch intact (why resume.md guards the current branch)
+git -C "$N734" checkout -q -b N734-4
+set +e
+OUT=$(cd "$N734" && n1_archive_stale_branch N734-4 -old 2>/dev/null); RC=$?
+set -e
+assert_eq "checked-out branch not renamed" "1:yes" "$RC:$(git -C "$N734" show-ref --verify --quiet refs/heads/N734-4 && echo yes || echo no)"
+git -C "$N734" checkout -q main
+
+# 38. Behavior (N1-734): run the real Archive snippet from leftover-branch.md against a temp repo
+LB="$REPO_ROOT/skills/n1-start/procedures/leftover-branch.md"
+awk '/^## Archive/{a=1} a&&/^```bash/{f=1;next} f&&/^```/{exit} f' "$LB" | grep -v '^source ' > "$T/archive.sh"
+n1_config_val() { :; }   # no config: default branch falls back to main
+git -C "$N734" update-ref refs/remotes/origin/main main
+# arch <ID> <current-branch> [commit] — run the snippet in $N734 with ARCHIVED set; prints LEFTOVER
+arch() {
+    git -C "$N734" checkout -q -B "$2" main; [ -z "${3:-}" ] || git -C "$N734" -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m old
+    (cd "$N734" && N1_HOME="$T" ID="$1" ARCHIVED="$M/$1-old" bash -c "n1_config_val() { :; }; source '$REPO_ROOT/lib/memory.sh'; sed 's/<TARGET>/$1/g' '$T/archive.sh' > '$T/a.sh'; . '$T/a.sh'" | tail -1)
+}
+mkdir -p "$T/memory"
+git -C "$N734" branch -f N734-5 main; git -C "$N734" branch -f N734-6 main
+assert_eq "other branch checked out: renamed, no leftover" "LEFTOVER=:no" "$(arch N734-5 other):$([ -f "$T/memory/.leftover-branch-N734-5.txt" ] && echo yes || echo no)"
+git -C "$N734" checkout -q -B on-target main
+assert_eq "fresh branch on target: not a leftover" "LEFTOVER=:no" "$(arch N734-6 N734-6):$([ -f "$T/memory/.leftover-branch-N734-6.txt" ] && echo yes || echo no)"
+assert_eq "branch with old commits on target: leftover current + marker" "LEFTOVER=current:current" "$(arch N734-6 N734-6 commit):$(cat "$T/memory/.leftover-branch-N734-6.txt")"
+printf 'current\n' > "$T/memory/.leftover-branch-N734-7.txt"
+assert_eq "stale marker cleared by a clean evaluation" "LEFTOVER=:no" "$(arch N734-7 other):$([ -f "$T/memory/.leftover-branch-N734-7.txt" ] && echo yes || echo no)"
+git -C "$N734" checkout -q main
+
+# 39. Wiring (N1-734)
+TICKET_STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"
+assert_eq "resume.md has no STEP case guard on the rename" "0" "$(grep -c 'case "\$STEP" in done' "$RESUME" || true)"
+assert_eq "resume.md points at the Archive procedure" "yes" "$(grep -q 'leftover-branch.md § Archive' "$RESUME" && echo yes || echo no)"
+assert_eq "ticket.md points at the Check procedure" "yes" "$(grep -q 'procedures/leftover-branch.md' "$TICKET_STEP" && echo yes || echo no)"
+assert_eq "procedure carries the no-recommendation sentence" "yes" "$(grep -qF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$LB" && echo yes || echo no)"
+
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]

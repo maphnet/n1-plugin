@@ -42,7 +42,7 @@ Output: `TIER=` (`tier:` from the return, default `standard`), `SESSION_NAME=`, 
 
 **Assign to creator** (if configured; never steal from an existing assignee): skip if `ASSIGN_TO_CREATOR` is `false`, `trackerMcp` is empty, or `mcp__<trackerMcp>__jcm_getIssue` on `<ID>` shows a non-empty assignee. Else call `mcp__<trackerMcp>__jcm_getCurrentUser` then `mcp__<trackerMcp>__jcm_editIssue` (payload per `n1-ticket/steps/02-create.md` Step 8). Failure: log to overview.md `## Progress`, continue — non-fatal.
 
-**Workspace** (`INVESTIGATION_DETECTED=false`; after Assign, so overview.md exists for a handoff or escalation): `procedures/workspace-isolation.md § Workspace Decision` with `FRESH=1`. A successful handoff or Stop closes the ticket step itself and STOPs the run: skip the block below.
+**Workspace** (`INVESTIGATION_DETECTED=false`; after Assign, so overview.md exists for a handoff or escalation): `procedures/workspace-isolation.md § Workspace Decision` with `FRESH=1`. First `procedures/leftover-branch.md` (before `n1_workspace_decide` reuses the branch; it may stop the run). A successful handoff or Stop closes the ticket step itself and STOPs the run: skip the block below.
 
 **Close the step** (only when the run continues):
 ```bash
