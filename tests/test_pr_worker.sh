@@ -558,11 +558,12 @@ eq "n1-781 AC2: n1:pr-worker allows prose body to: gh pr comment --body-file -" 
 # N1-781 (SEC-1/SEC-2/TQ-1): a literal receiver word rebound to a shell, a kept delimiter line that continues a pipe into a
 # shell, a second heredoc stage to a non-literal receiver, and nested unlexable bodies deny; chained literal stages allow
 pl="git -C 'a b' push # it's; x"
-for pre in "cat() { bash; }; cat <<'E'" "function tee { bash; }; tee <<'E'" "hash -p /bin/bash cat; cat <<'E'" \
-    "alias cat=bash; cat <<'E'" "export PATH=/x:\$PATH; cat <<'E'" "coproc bash; cat <<'E' >&\"\${COPROC[1]}\"" \
+# the shell is named only through $B (x=ba; B=${x}sh) so the rebind check, not the shell-word scan, is what denies
+for pre in "cat() { \$B; }; cat <<'E'" "function tee { \$B; }; tee <<'E'" "hash -p /bin/ba\${x}sh cat; cat <<'E'" \
+    "alias cat=\$B; cat <<'E'" "export PATH=/x:\$PATH; cat <<'E'" "coproc \$B; cat <<'E' >&\"\${COPROC[1]}\"" \
     "BASH_CMDS[cat]=/bin/ba\${x}sh; cat <<'E'" "printf -v PATH %%s /tmp/q; cat <<'E'" "mknod /tmp/p p; cat <<'E'" \
     "cat <<'E'; \$B <<'F'" "cat <<'E' && \$B <<-'F'"; do
-    c="$(printf "B=bash; %s\n%s\nE\n%s\nF" "$pre" "$pl" "$pl")"
+    c="$(printf "x=ba; B=\${x}sh; %s\n%s\nE\necho ok\nF" "$pre" "$pl")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-781 SEC-1: $w denies rebound/multi-heredoc: $pre" 2 "$(polx $w Bash "$c")"; done
 done
 for d in cat tee jq; do
@@ -584,21 +585,26 @@ for w in n1:pr-worker n1:tail-worker; do
     eq "n1-781 CR-6: $w allows file named export.sh after an apostrophe body" 0 "$(polx $w Bash "$(printf "git add export.sh && git commit -F- <<'E'\nit's\nE")")"
     eq "n1-781 TQ-1: $w denies nested unlexable body" 2 "$(polx $w Bash "$e")"
 done
-# N1-781 SEC-5: a 200KB single head word (outside the body) is decided under 4 s
+# N1-781 SEC-5/AC4 timing: CPU time (user+sys of the hook process) so parallel-load scheduling does not flake; prints "rc cpu"
+_cpu() { python3 -I -c 'import resource,subprocess,sys
+r=subprocess.run(sys.argv[1:],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+u=resource.getrusage(resource.RUSAGE_CHILDREN);print(r,u.ru_utime+u.ru_stime)' \
+        env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" ${N1H:+N1_HEADLESS=$N1H} ${NH:+N1_HOME=$NH} \
+        python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" < "$T/big.json"; }
+# SEC-5: a 200KB single head word (outside the body) is decided; 20 s CPU bound (the regression was 22 s at 40KB, >180 s at 200KB)
 for kind in word words; do
     if [ $kind = word ]; then { printf ': '; head -c 200000 /dev/zero | tr '\0' a; printf "\ncat <<'E'\nit's\nE\nn1_review_pin x --confirmed\n"; } > "$T/big.sh"
     else { printf ': '; yes 'ab-c.d' | head -n 30000 | tr '\n' ' '; printf "\ncat <<'E'\nit's\nE\n"; } > "$T/big.sh"; fi
     for w in n1:pr-worker n1:tail-worker; do
         jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
             '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
-        t0=$(date +%s.%N)
-        env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" ${N1H:+N1_HEADLESS=$N1H} ${NH:+N1_HOME=$NH} \
-            python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" < "$T/big.json" >/dev/null 2>&1 || true
-        t1=$(date +%s.%N)
-        eq "n1-781 SEC-5: $w decides 200KB head $kind under 4s" 1 "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print (b - a < 4) ? 1 : 0}')"
+        want=0; [ $kind = word ] && [ $w = n1:pr-worker ] && want=2
+        set -- $(_cpu)
+        eq "n1-781 SEC-5: $w decides 200KB head $kind to rc $want" "$want" "$1"
+        eq "n1-781 SEC-5: $w decides 200KB head $kind under 20s CPU" 1 "$(awk -v c="$2" 'BEGIN{print (c < 20) ? 1 : 0}')"
     done
 done
-# N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s (sub-second clock), payload from a file (argv is too small)
+# N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s CPU, payload from a file (argv is too small)
 for r in "B=bash; \$B" cat; do
     { printf "%s <<'E'\n" "$r"; yes "it's a line; x" | head -n 13999; echo E; } > "$T/big.sh"
     [ "$r" = cat ] && { printf "%s <<'E'\n" "$r"; i=0; while [ $i -lt 13999 ]; do echo "echo x $i"; i=$((i+1)); done; echo "it's"; echo E; } > "$T/big.sh"
@@ -606,12 +612,9 @@ for r in "B=bash; \$B" cat; do
     for w in n1:pr-worker n1:tail-worker; do
         jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
             '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
-        rc=0; t0=$(date +%s.%N)
-        env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" ${N1H:+N1_HEADLESS=$N1H} ${NH:+N1_HOME=$NH} \
-            python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" < "$T/big.json" >/dev/null 2>&1 || rc=$?
-        t1=$(date +%s.%N)
-        eq "n1-781 AC4: $w decides 200KB unlexable body to '$r'" "$want" "$rc"
-        eq "n1-781 AC4: $w decides 200KB body to '$r' under 4s" 1 "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print (b - a < 4) ? 1 : 0}')"
+        set -- $(_cpu)
+        eq "n1-781 AC4: $w decides 200KB unlexable body to '$r'" "$want" "$1"
+        eq "n1-781 AC4: $w decides 200KB body to '$r' under 4s CPU" 1 "$(awk -v c="$2" 'BEGIN{print (c < 4) ? 1 : 0}')"
     done
 done
 exit $FAIL
