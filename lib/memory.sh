@@ -163,6 +163,19 @@ _n1_title_words() {
     { LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C grep -oE '[a-z0-9]{3,}' || true; } | LC_ALL=C sort -u
 }
 
+# n1_memory_stored_words <memory_dir> — title words of the stored ticket (empty when none).
+n1_memory_stored_words() {
+    local dir="${1%/}" stored
+    if [ -s "$dir/ticket.md" ]; then
+        # CR-2: compare against the stored **Title:** line only; the body inflates the hit rate.
+        stored=$({ grep -m1 '^\*\*Title:\*\*' "$dir/ticket.md" || true; } | _n1_title_words)
+        [ -n "$stored" ] || stored=$(_n1_title_words < "$dir/ticket.md")
+    else
+        stored=$({ grep -m1 '^# ' "$dir/overview.md" || true; } | _n1_title_words)
+    fi
+    printf '%s' "$stored"
+}
+
 # n1_memory_title_mismatch <memory_dir> <fresh_title>
 # Ticket-ID reuse predicate (NP-235, N1-56). rc 0 (stale) when <memory_dir>/overview.md exists and
 # fewer than 50% of <fresh_title>'s words (3+ chars) appear in the stored ticket.md **Title:** line (fallback: whole ticket.md,
@@ -174,13 +187,7 @@ n1_memory_title_mismatch() {
     [ -f "$ov" ] || return 1
     fwords=$(printf '%s\n' "$fresh" | _n1_title_words)
     [ -n "$fwords" ] || return 1
-    if [ -s "$dir/ticket.md" ]; then
-        # CR-2: compare against the stored **Title:** line only; the body inflates the hit rate.
-        stored=$({ grep -m1 '^\*\*Title:\*\*' "$dir/ticket.md" || true; } | _n1_title_words)
-        [ -n "$stored" ] || stored=$(_n1_title_words < "$dir/ticket.md")
-    else
-        stored=$({ grep -m1 '^# ' "$ov" || true; } | _n1_title_words)
-    fi
+    stored=$(n1_memory_stored_words "$dir")
     [ -n "$stored" ] || return 1
     total=$(printf '%s\n' "$fwords" | wc -l)
     hits=$(LC_ALL=C comm -12 <(printf '%s\n' "$fwords") <(printf '%s\n' "$stored") | wc -l)
@@ -190,15 +197,46 @@ n1_memory_title_mismatch() {
     return 0
 }
 
-# n1_memory_reuse_check <memory_dir> <fresh_title>
+# _n1_created_epoch <value> — epoch seconds of an ISO-8601 instant (tracker `created`, N1-733); prints nothing for
+# any other value. Regex first (untrusted text; date -d alone accepts words like "tomorrow"), then GNU date -d.
+# Epochs absorb offset/precision differences between calls (+0300 vs Z), so a retitle never reads as "differs".
+_n1_created_epoch() {
+    local v="${1:-}" re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:?[0-9]{2})?$'
+    [[ "$v" =~ $re ]] || return 0
+    date -d "$v" +%s 2>/dev/null || true
+}
+
+# n1_memory_reuse_check <memory_dir> <fresh_title> [<fresh_created>]
 # Ticket-ID reuse guard (NP-235). At any overview.md `step` (N1-56: a reused key's old run may stop at
 # finish or investigation-deliverable), when n1_memory_title_mismatch says the stored memory belongs to
 # a different ticket, moves the dir to <dir>-old (then -old-2 .. -old-50, never overwriting) and prints
-# the new path. Prints nothing and leaves memory untouched otherwise, including any empty/missing input
-# (fail open to "related"). Returns non-zero only if mv fails.
+# the new path. N1-733: when <fresh_created> is passed (even empty), archiving also needs overview.md
+# ticket_created and <fresh_created> to both parse and differ as epochs; a missing or unparsable side keeps
+# the memory (a retitled live ticket keeps its created), except legacy memory (no stored ticket_created) at a
+# finished step, which falls back to the title-only decision. With a matching title and no stored ticket_created,
+# a valid <fresh_created> is backfilled. Omitting the arg keeps the title-only check. Prints nothing and leaves
+# memory untouched otherwise, including any empty/missing input (fail open to "related"). Returns non-zero only if mv fails.
 n1_memory_reuse_check() {
-    local dir="${1%/}" fresh="${2:-}" n target
-    n1_memory_title_mismatch "$dir" "$fresh" || return 0
+    local dir="${1%/}" fresh="${2:-}" gate=0 stored="" fe="" se="" n target
+    if [ $# -ge 3 ]; then
+        gate=1; fe=$(_n1_created_epoch "${3:-}")
+        stored=$(n1_read_frontmatter "$dir/overview.md" ticket_created 2>/dev/null || true)
+        se=$(_n1_created_epoch "$stored")
+    fi
+    if ! n1_memory_title_mismatch "$dir" "$fresh"; then
+        if [ "$gate" = 1 ] && [ -f "$dir/overview.md" ] && [ -z "$stored" ] && [ -n "$fe" ] \
+            && [ -n "$(printf '%s\n' "$fresh" | _n1_title_words)" ] \
+            && [ -n "$(n1_memory_stored_words "$dir")" ]; then
+            n1_write_frontmatter "$dir/overview.md" ticket_created "$3" >/dev/null 2>&1 || true
+        fi
+        return 0
+    fi
+    if [ "$gate" = 1 ]; then
+        # Legacy memory (no ticket_created) of a finished run: title-only decision (N1-56 reused key)
+        local st; st=$(n1_read_frontmatter "$dir/overview.md" step 2>/dev/null || true)
+        if [ -z "$stored" ] && case "$st" in done|finish|investigation-deliverable) true;; *) false;; esac; then :
+        else { [ -n "$fe" ] && [ -n "$se" ] && [ "$fe" != "$se" ]; } || return 0; fi
+    fi
     for n in $(seq 1 50); do
         target="${dir}-old"; [ "$n" -gt 1 ] && target="${target}-${n}"
         [ -e "$target" ] && continue

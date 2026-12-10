@@ -23,10 +23,11 @@ TICKET='## Task: NP-235
 ### Core Ask
 If N1 moves to a different tracker, a new ticket may reuse a ticket ID already used by a previously completed ticket, but with an unrelated/different description. N1 should detect this mismatch and archive the stale memory instead of treating it as the same ticket'"'"'s continuation.'
 
-# mk <id> <step> — memory dir with overview (given step) + the NP-235 ticket.md
+# mk <id> <step> [created] — memory dir with overview (given step, optional ticket_created) + the NP-235 ticket.md
 mk() {
     local d="$M/$1"; mkdir -p "$d"
-    printf -- '---\nstep: %s\n---\n\n# %s · Archive ticket memory when ticket ID is reused\n' "$2" "$1" > "$d/overview.md"
+    { printf -- '---\nstep: %s\n' "$2"; [ -z "${3:-}" ] || printf 'ticket_created: %s\n' "$3"
+      printf -- '---\n\n# %s · Archive ticket memory when ticket ID is reused\n' "$1"; } > "$d/overview.md"
     printf '%s\n' "$TICKET" > "$d/ticket.md"
 }
 
@@ -189,5 +190,67 @@ assert_eq "stale_state: empty branch arg skips branch probe" "" \
 mk NP-406 done
 assert_eq "stale_state: empty title fails open" "" \
     "$(cd "$GIT_REPO" && n1_memory_stale_state "$M/NP-406" "" "")"
+
+# --- N1-733: second reuse signal (ticket created instant) ---
+C1='2026-12-09T03:21:47.259+0300'; C1Z='2026-12-09T00:21:47.259Z'; C2='2026-12-10T11:00:00.000+0300'
+UNREL="Add CSV export for user reports"; SAME="Archive ticket memory when ticket ID is reused"
+
+# 25. AC regression: retitled live ticket (same created, other offset form) keeps its resume state
+mk N733-1 implementation "$C1"
+assert_eq "retitled live ticket is not archived" "" "$(n1_memory_reuse_check "$M/N733-1" "$UNREL" "$C1Z")"
+assert_eq "retitled live ticket keeps its memory" "yes" "$([ -f "$M/N733-1/ticket.md" ] && echo yes || echo no)"
+
+# 26. Title differs AND created differs -> archived
+mk N733-2 implementation "$C1"
+assert_eq "reused key (title+created differ) archived" "$M/N733-2-old" "$(n1_memory_reuse_check "$M/N733-2" "$UNREL" "$C2")"
+
+# 27. Legacy memory without ticket_created: finished step falls back to title-only (archived); in-flight kept, no backfill
+mk N733-3 done
+assert_eq "legacy done memory archived on title mismatch" "$M/N733-3-old" "$(n1_memory_reuse_check "$M/N733-3" "$UNREL" "$C2")"
+mk N733-3b implementation
+assert_eq "legacy in-flight memory kept" "" "$(n1_memory_reuse_check "$M/N733-3b" "$UNREL" "$C2")"
+assert_eq "no backfill on title mismatch" "" "$(n1_read_frontmatter "$M/N733-3b/overview.md" ticket_created)"
+
+# 28. Matching title, different created -> kept (title predicate says related)
+mk N733-4 done "$C1"
+assert_eq "matching title with other created kept" "" "$(n1_memory_reuse_check "$M/N733-4" "$SAME" "$C2")"
+
+# 29. Fresh created empty (tracker error) -> kept
+mk N733-5 done "$C1"
+assert_eq "empty fresh created kept" "" "$(n1_memory_reuse_check "$M/N733-5" "$UNREL" "")"
+
+# 30. Unparsable created on either side -> kept
+mk N733-6 done "$C1"
+assert_eq "unparsable fresh created kept" "" "$(n1_memory_reuse_check "$M/N733-6" "$UNREL" "not a date")"
+mk N733-7 done "garbage"
+assert_eq "unparsable stored created kept" "" "$(n1_memory_reuse_check "$M/N733-7" "$UNREL" "$C2")"
+
+# 31. Lazy backfill: matching title + no stored created -> ticket_created written; hostile value never written
+mk N733-8 qa
+assert_eq "backfill run is not archived" "" "$(n1_memory_reuse_check "$M/N733-8" "$SAME" "$C1")"
+assert_eq "backfill writes ticket_created" "$C1" "$(n1_read_frontmatter "$M/N733-8/overview.md" ticket_created)"
+mk N733-9 qa
+n1_memory_reuse_check "$M/N733-9" "$SAME" '2026-12-09T00:00:00Z$(touch '"$T"'/pwned2)' >/dev/null
+assert_eq "hostile created not backfilled" "" "$(n1_read_frontmatter "$M/N733-9/overview.md" ticket_created)"
+assert_eq "hostile created not executed" "no" "$([ -e "$T/pwned2" ] && echo yes || echo no)"
+
+# 31b. Empty fresh title is not a confirmed match: no backfill
+mk N733-8b qa
+n1_memory_reuse_check "$M/N733-8b" "" "$C1" >/dev/null
+assert_eq "empty title not backfilled" "" "$(n1_read_frontmatter "$M/N733-8b/overview.md" ticket_created)"
+
+# 32. Arg omitted keeps the title-only contract (intake-style callers)
+mk N733-10 implementation "$C1"
+assert_eq "2-arg call stays title-only" "$M/N733-10-old" "$(n1_memory_reuse_check "$M/N733-10" "$UNREL")"
+
+# 33. _n1_created_epoch: offset forms agree, garbage yields nothing
+assert_eq "epoch: +0300 and Z forms agree" "$(_n1_created_epoch "$C1")" "$(_n1_created_epoch "$C1Z")"
+assert_eq "epoch: garbage is empty" "" "$(_n1_created_epoch "tomorrow")"
+
+# 34. Wiring (N1-733): resume.md passes the fresh created file as the 3rd arg and removes it
+RESUME="$REPO_ROOT/skills/n1-start/procedures/resume.md"
+assert_eq "resume.md passes .fresh-created- to n1_memory_reuse_check" "1" \
+    "$(grep -c 'n1_memory_reuse_check "$N1_HOME/memory/$ID" .*\.fresh-created-\$ID\.txt' "$RESUME")"
+assert_eq "resume.md removes the fresh created file" "1" "$(grep -c '^rm -f .*\.fresh-created-\$ID\.txt' "$RESUME")"
 
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]

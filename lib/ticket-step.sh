@@ -5,6 +5,7 @@
 # mechanism; tracker text never appears in a shell string.
 _n1_ticket_step_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$_n1_ticket_step_dir/context.sh"
+source "$_n1_ticket_step_dir/memory.sh"   # N1-733: _n1_created_epoch
 
 _n1_ticket_parse() {
     # Usage: _n1_ticket_parse <type override> — sets the caller's locals (dynamic scope) from ticket-return.md:
@@ -57,9 +58,19 @@ _n1_ticket_write_url() {
     n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "ticket_url" "$base/browse/$ID"
 }
 
+_n1_ticket_write_created() {
+    # N1-733: writes overview.md ticket_created from $N1_HOME/memory/$ID/created.txt (the jcm_getIssue `created` field, written by the
+    # model with the file-write mechanism); the second ID-reuse signal read by n1_memory_reuse_check. Absent file or a non-ISO value: write nothing.
+    local f="$N1_HOME/memory/$ID/created.txt" v
+    [ -f "$f" ] || return 0
+    v=$(head -n1 "$f" | tr -d '\r'); rm -f "$f"
+    [ -n "$(_n1_created_epoch "$v")" ] || return 0
+    n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "ticket_created" "$v"
+}
+
 n1_ticket_persist() {
     # Usage: n1_ticket_persist '<type override or empty>' — after the final <ID>: ticket.md dependency check, return signals,
-    # overview.md frontmatter (tier, type, type_matched_by, variant, story, original_status, story_convert), ticket context.
+    # overview.md frontmatter (tier, type, type_matched_by, variant, story, original_status, story_convert, ticket_url, ticket_created), ticket context.
     # Prints TIER= (return's tier:, default standard), SESSION_NAME=, ASSIGN_TO_CREATOR= and ADD_TO_SPRINT=yes|no (yes only with tracker.mcp and tracker.addToSprint=true).
     local RET INTAKE_RESULT TITLE TYPE_OVERRIDE RESOLVED_TYPE TYPE_MATCHED_BY LINKED_ERROR_URL ISSUE_TYPE SUBTASK_COUNT ORIGINAL_STATUS VARIANT
     local SIGNAL_LINE PAIRS MAX SESSION_NAME SC TIER TYPE ASSIGN_TO_CREATOR ADD_TO_SPRINT
@@ -81,7 +92,7 @@ n1_ticket_persist() {
     [ -n "${N1_STORY_ID:-}" ] && n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "story" "$N1_STORY_ID"
     [ -n "$ORIGINAL_STATUS" ] && [ "$ORIGINAL_STATUS" != "Not specified" ] && n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "original_status" "$ORIGINAL_STATUS"
     SC=$(tr -d '\\\r\n' 2>/dev/null < "$N1_HOME/memory/$ID/.story-convert"); rm -f "$N1_HOME/memory/$ID/.story-convert"; [ -n "$SC" ] && n1_write_frontmatter "$N1_HOME/memory/$ID/overview.md" "story_convert" "$SC"
-    _n1_ticket_write_url
+    _n1_ticket_write_url; _n1_ticket_write_created
     n1_write_context
     echo "TIER=$TIER"; echo "SESSION_NAME=$SESSION_NAME"
     ASSIGN_TO_CREATOR=$(n1_config_val ".tracker.assignToCreator"); ADD_TO_SPRINT=no

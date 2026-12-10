@@ -125,6 +125,18 @@ has "ticket.md: URL comes from jcm_getIssue url" "$(grep '^\*\*Ticket URL' "$STE
 has "ticket.md: URL goes through instance-url.txt" "$(grep '^\*\*Ticket URL' "$STEP")" "instance-url.txt"
 eq "ticket.md: no get_instance_url, cloudId or op placeholders" "" "$(grep -nE 'get_instance_url|cloudId|CLOUD_ID|tracker\.(operations|type|versionMcp)|versionMcp|_OP=' "$STEP")"
 
+# --- ticket_created writer (N1-733): second ID-reuse signal ---
+printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
+echo '2026-12-09T03:21:47.259+0300' > "$MEM/created.txt"; n1_ticket_persist '' >/dev/null 2>&1
+eq "ticket_created: written from created.txt" "2026-12-09T03:21:47.259+0300" "$(n1_read_frontmatter "$MEM/overview.md" ticket_created)"
+eq "ticket_created: created.txt consumed" "no" "$([ -f "$MEM/created.txt" ] && echo yes || echo no)"
+printf -- '---\n---\n' > "$MEM/overview.md"; echo '2026-12-09 $(id)' > "$MEM/created.txt"; n1_ticket_persist '' >/dev/null 2>&1
+eq "ticket_created: non-ISO value not written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_created)"
+eq "ticket_created: rejected file still consumed" "no" "$([ -f "$MEM/created.txt" ] && echo yes || echo no)"
+printf -- '---\n---\n' > "$MEM/overview.md"; n1_ticket_persist '' >/dev/null 2>&1
+eq "ticket_created: absent file writes nothing" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_created)"
+has "ticket.md: Ticket URL block writes created.txt" "$(grep '^\*\*Ticket URL' "$STEP")" "created.txt"
+
 # --- step wiring: run ticket.md's own fences ---
 STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"
 fence() { awk -v n="$2" '/^```bash$/{c++; if (c==n) {f=1; next}} /^```$/{f=0} f' "$1" | sed '/^source /d'; }
