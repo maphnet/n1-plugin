@@ -44,9 +44,6 @@ Skip for: documentation updates, chore/version-bump-only commits, non-behavioral
    source ~/.n1/preamble.sh
    TRACKER_MCP=$(n1_config_val ".tracker.mcp" "$N1_HOME/config.json")
    PROJECT_KEY=$(n1_config_val ".tracker.projectKey" "$N1_HOME/config.json")
-   TRACKER_TYPE=$(n1_config_val ".tracker.type" "$N1_HOME/config.json")
-   LINK_OP=$(n1_config_val ".tracker.operations.linkIssues" "$N1_HOME/config.json")
-   CLOUD_ID=$(n1_config_val ".tracker.cloudId" "$N1_HOME/config.json")
    ```
 
 5. **Compose title:** `[Telemetry] <concise feature description> — check by <CHECK_DATE>`
@@ -70,22 +67,13 @@ Skip for: documentation updates, chore/version-bump-only commits, non-behavioral
 
 7. **Create the follow-up ticket** via `mcp__<tracker.mcp>__` prefix. First apply `<N1_ROOT>/references/ticket-tagging.md` § Resolve to `<title>` and `<body>`; the calls below pass the tagged summary and description.
 
-   - **YouTrack** (`tracker.type == "youtrack"`):
-     Call `mcp__<tracker.mcp>__create_issue` with:
-     ```json
-     { "project": "<PROJECT_KEY>", "summary": "<title>", "description": "<body>" }
-     ```
-   - **Jira** (`tracker.type == "jira"`):
-     Call `mcp__<tracker.mcp>__<CREATE_ISSUE_OP>` (`CREATE_ISSUE_OP=$(n1_config_val '.tracker.operations.createIssue')`, default `createJiraIssue`) with project `<PROJECT_KEY>`, summary `<title>`, description `<body>`, and type Task (fixed: a telemetry check is one atomic follow-up), using the parameter names in `<N1_ROOT>/references/ticket-scope.md` § Create-call parameters.
+   Call `mcp__<tracker.mcp>__jcm_createIssue` with project `<PROJECT_KEY>`, summary `<title>`, description `<body>`, and type Task (fixed: a telemetry check is one atomic follow-up), using the parameter names in `<N1_ROOT>/references/ticket-scope.md` § Create-call parameters.
 
    Extract the new ticket ID and URL from the response. If the response does not include a URL, construct it from the tracker base URL and ticket ID. Then apply `<N1_ROOT>/references/ticket-tagging.md` § Label after create with the new ticket ID.
 
-8. **Link to originating ticket** via `mcp__<tracker.mcp>__<LINK_OP>` (resolved from `tracker.operations.linkIssues`; non-blocking — warn and continue if the op is absent or the call fails, never skip silently):
+8. **Link to originating ticket** (non-blocking — warn and continue if the call fails, never skip silently): call `mcp__<tracker.mcp>__jcm_addIssueLink` with `issueKey: <new ticket ID>`, `targetIssueKey: <ID>`, `linkType: "Relates"`.
 
-   - **YouTrack:** link calls run as YouTrack commands, which need the link's direction name, not the tracker-neutral type. Map `Relates` → `relates to`. Call with source = `<new ticket ID>`, target = `<ID>`, link type = `relates to`, using the tool's own argument names.
-   - **Jira:** call with `cloudId`, `inwardIssue: { key: "<ID>" }`, `outwardIssue: { key: "<new ticket ID>" }`, `type: { name: "Relates" }`.
-
-   On failure (op absent, or the call errors): emit `> Warning: Could not link <new ticket ID> → <ID>: <error>` and continue to step 9.
+   On failure: emit `> Warning: Could not link <new ticket ID> → <ID>: <error>` and continue to step 9.
 
 9. **Record idempotency marker:** Append to the `## Pending` section of `$N1_HOME/memory/<ID>/overview.md`:
    ```

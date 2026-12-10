@@ -55,9 +55,9 @@ When `FIX=no` and `VERSION` is not empty, print "Version <VERSION> is not a new 
 
 ## 1d. Jira fixVersion tickets
 
-Run this only when `FIX=yes` and `tracker.type` is `jira`. Search the tool list (load if deferred, per HOST ROUTING) for a tool whose name starts with `mcp__<tracker.mcp>__`. When none is found, warn "fixVersion source skipped: tracker server <tracker.mcp> not available" and continue.
+Run this only when `FIX=yes`. Search the tool list (load if deferred, per HOST ROUTING) for a tool whose name starts with `mcp__<tracker.mcp>__`. When none is found, warn "fixVersion source skipped: tracker server <tracker.mcp> not available" and continue.
 
-Render the version name with the same resolution as `<N1_ROOT>/skills/n1-release/steps/03b-release-notes.md` § 5c-2 (`VERSION_NAME`). Call `mcp__<tracker.mcp>__<operations.search>` with the JQL `project = "<tracker.projectKey>" AND fixVersion = "<VERSION_NAME>"`.
+Render the version name with the same resolution as `<N1_ROOT>/skills/n1-release/steps/03b-release-notes.md` § 5c-2 (`VERSION_NAME`). Call `mcp__<tracker.mcp>__jcm_searchIssues` with the JQL `project = "<tracker.projectKey>" AND fixVersion = "<VERSION_NAME>"`.
 
 An error or an empty result means the version may not exist: warn "No Jira tickets for fixVersion <VERSION_NAME>; continuing." This warning does not count as an integrity warning. Keep only keys matching `^<tracker.prefix>-[0-9]+$`.
 

@@ -116,12 +116,9 @@ check "n1-queue intake hands matches to plan-time resolution" "CONTEXT=queue-pla
 check "n1-queue blocker check still present" "^## Blocker check" skills/n1-queue/steps/intake.md
 check "n1-queue blocker check still excludes blocked candidates" "excluded with reason .blocked by <ID>." skills/n1-queue/steps/intake.md
 
-check "NP-239: n1-finish resolves link op from linkIssues" "tracker\.operations\.linkIssues" skills/n1-finish/steps/05-telemetry-followup.md
-check "NP-239: n1-finish maps Relates to the relates to YouTrack command" "Map \`Relates\` .+ \`relates to\`" skills/n1-finish/steps/05-telemetry-followup.md
+check "N1-757 D6: n1-finish links via jcm_addIssueLink, new ticket as source" 'jcm_addIssueLink. with .issueKey: <new ticket ID>., .targetIssueKey: <ID>., .linkType: "Relates".' skills/n1-finish/steps/05-telemetry-followup.md
 check "NP-239: n1-finish warns instead of skipping silently on link failure" "Could not link .+ → .+:" skills/n1-finish/steps/05-telemetry-followup.md
-check "NP-239: investigation-deliverable resolves link op from linkIssues" "tracker\.operations\.linkIssues" skills/n1-start/steps/investigation-deliverable.md
-check "NP-239 fix: n1-finish Jira link payload includes cloudId" "cloudId\`, \`inwardIssue" skills/n1-finish/steps/05-telemetry-followup.md
-check "NP-239 fix: investigation-deliverable Jira link payload includes cloudId" "cloudId\`, \`inwardIssue" skills/n1-start/steps/investigation-deliverable.md
+check "N1-757 D6: investigation follow-up links via jcm_addIssueLink, new ticket as source" 'jcm_addIssueLink. with .issueKey: <newID>., .targetIssueKey: <ID>., .linkType: "Relates".' skills/n1-start/steps/investigation-deliverable.md
 
 # N1-231: shared blocker-check lookup
 B=references/blocker-check.md
@@ -220,7 +217,7 @@ check "N1-555: unusable table falls back to the live call" "the table is unusabl
 check "N1-555: none marker returns no blockers without a call" "linked-tickets: none -->. line and nothing else.*return an empty .OPEN_BLOCKERS. with no call" "$B"
 check "N1-555: queue caller keeps the live call" "\*\*Live call\*\* \(.CALLER=queue." "$B"
 check "N1-555: table cells are untrusted data" "link-record table cell.*untrusted data" "$B"
-check "N1-555: ticket step states read ownership" "Read ownership.*analyst.*getIssueLinks.*orchestrator owns .getTransitions." "$T"
+check "N1-555: ticket step states read ownership" "Read ownership.*analyst.*jcm_getIssueLinks.*orchestrator owns .jcm_getTransitions." "$T"
 check "N1-555: ticket step blocker check reuses the Linked Tickets record" "Blocker check.*reuses only the analyst.s .linked-tickets\.md. record" "$T"
 
 exit $FAIL

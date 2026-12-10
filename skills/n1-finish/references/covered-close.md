@@ -58,8 +58,8 @@ fi
 `tracker.mcp` null → the Ticket value is `tracker not configured`; go to step 5. `tracker.statuses.done` absent → the Ticket value is `left open (no done status configured)`; go to step 5.
 
 Otherwise use the Step 4 close mechanics (Call batching, Move status, idempotency) with `<C>` in place of `<ID>`. Batch all recorded tickets: Turn 1 issues every read (`getTransitions`, `getComments` when configured) in parallel, and Turn 2 issues every status move and comment in parallel.
-- Move: Jira `mcp__<tracker.mcp>__<operations.getTransitions>` → the transition whose target equals `tracker.statuses.done` → `mcp__<tracker.mcp>__<operations.moveStatus>`; YouTrack `mcp__<tracker.mcp>__<operations.moveStatus>` with the `done` state. Already in `done` → skip the move.
-- Comment via `mcp__<tracker.mcp>__<operations.addComment>`. Verified: `Covered by <ID>: merge <merge-sha> is included in the delivery of <SHA>. Deployment verified via <ID>.` Not verified: `Covered by <ID>: merge <merge-sha> is included in the delivery of <SHA>. Deployed via <ID> (not verified).` Skip it when an identical comment is already present (idempotent re-run).
+- Move: `mcp__<tracker.mcp>__jcm_getTransitions` → the transition whose target equals `tracker.statuses.done` → `mcp__<tracker.mcp>__jcm_transitionIssue`. Already in `done` → skip the move.
+- Comment via `mcp__<tracker.mcp>__jcm_addComment`. Verified: `Covered by <ID>: merge <merge-sha> is included in the delivery of <SHA>. Deployment verified via <ID>.` Not verified: `Covered by <ID>: merge <merge-sha> is included in the delivery of <SHA>. Deployed via <ID> (not verified).` Skip it when an identical comment is already present (idempotent re-run).
 - Tracker failures: warn, never block. The local record stays. The Ticket value is `left open (tracker close failed)`.
 
 ## 5. Ticket line (per recorded ticket)

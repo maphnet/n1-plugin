@@ -655,7 +655,7 @@ test_wiring_covered() {
     assert_eq "covered wiring: clears deploy_pending and the pending marker" "yes" \
         "$(grep -qF 'deploy_pending false' "$cc" && grep -qF 'n1_pending_clear "$OV"' "$cc" && echo yes || echo no)"
     lr=$(grep -n -m1 -F 'n1_finish_line_set "$OV" Delivery' "$cc" | cut -d: -f1 || true)
-    lt=$(grep -n -m1 -F 'moveStatus' "$cc" | cut -d: -f1 || true)
+    lt=$(grep -n -m1 -F 'jcm_transitionIssue' "$cc" | cut -d: -f1 || true)
     assert_eq "covered wiring: local record precedes the tracker close" "yes" \
         "$([ -n "$lr" ] && [ -n "$lt" ] && [ "$lr" -lt "$lt" ] && echo yes || echo no)"
     assert_eq "covered wiring: tracker failure never blocks" "yes" \

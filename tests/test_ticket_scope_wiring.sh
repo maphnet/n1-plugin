@@ -76,7 +76,7 @@ check('n1-start brain-dump creation cites the scope rule',
       'references/ticket-scope.md' in line_with(start_ticket, '**Tracker ticket creation**'))
 inv = Path('skills/n1-start/steps/investigation-deliverable.md').read_text()
 check('investigation follow-up creation cites the scope rule',
-      'references/ticket-scope.md' in line_with(inv, 'Call createIssue via tracker MCP'))
+      'references/ticket-scope.md' in line_with(inv, 'jcm_createIssue'))
 
 # Every skill file that creates tracker tickets must cite the shared rule.
 CREATE_MARKERS = ('createIssue', 'CREATE_ISSUE_OP', 'create_issue', 'createJiraIssue', 'jcm_createIssue')

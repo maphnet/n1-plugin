@@ -45,6 +45,6 @@ source ~/.n1/preamble.sh; source "$N1_ROOT/lib/ticket-watch.sh"; n1_tw_replan_re
 
    `cap reached` (2 re-plans already this run): treat as `escalate` with the Re-plan option removed (same Options and routing, without Re-plan).
 2. Write `M/replan-input.md` with the file-write mechanism. It holds the external changes that drove the re-plan (from the digest) plus the line `Earlier commits for this ticket exist on the branch; plan only the remaining or changed work.`
-3. Post via `mcp__<tracker.mcp>__<operations.addComment>` (best-effort): `N1 re-plan <n>/2: external change by <author(s)> (<comment ids / fields>). Re-running analysis and planning.` This own write is filtered by `me`.
+3. Post via `mcp__<tracker.mcp>__jcm_addComment` (best-effort): `N1 re-plan <n>/2: external change by <author(s)> (<comment ids / fields>). Re-running analysis and planning.` This own write is filtered by `me`.
 4. Emit `EVENT=ticket_replan` with the event snippet above.
 5. Continue at Step 1 (`steps/ticket.md`), not the startup sequence. For this pass, add the path `M/replan-input.md` to the inputs of the product-analyst, solution-architect, brainstormer and planner dispatches.

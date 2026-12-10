@@ -16,19 +16,17 @@
 
 **When `tracker.statuses.done` was already present in config, or after successful recovery above, proceed:**
 
-**Call batching:** make the tracker calls below in two turns, each issued in parallel. Turn 1 (read-only): Jira `getTransitions`, plus `getComments` when `operations.getComments` exists. Turn 2: the status move and `addComment` together, after rendering the comment and running its idempotency check against the Turn 1 comments. Judge each result on its own (item 3): a failed move never cancels the comment.
+**Call batching:** make the tracker calls below in two turns, each issued in parallel. Turn 1 (read-only): `mcp__<tracker.mcp>__jcm_getTransitions`, plus `mcp__<tracker.mcp>__jcm_getIssue` (for its comments). Turn 2: the status move and `addComment` together, after rendering the comment and running its idempotency check against the Turn 1 comments. Judge each result on its own (item 3): a failed move never cancels the comment.
 
-1. **Move status** via the operations map:
-   - Jira: `mcp__<tracker.mcp>__<operations.getTransitions>` → find the transition whose target status equals `tracker.statuses.done` → `mcp__<tracker.mcp>__<operations.moveStatus>` with that transition ID.
-   - YouTrack: `mcp__<tracker.mcp>__<operations.moveStatus>` (`update_issue`) with the `done` state value.
+1. **Move status**: `mcp__<tracker.mcp>__jcm_getTransitions` → the transition whose target status equals `tracker.statuses.done` → `mcp__<tracker.mcp>__jcm_transitionIssue` with that transition ID.
    - If the ticket is already in the `done` status → skip the move silently (idempotent re-run).
-2. **Add comment** via `mcp__<tracker.mcp>__<operations.addComment>`, one of:
+2. **Add comment** via `mcp__<tracker.mcp>__jcm_addComment`, one of:
    - `"PR merged: <PR URL>"` (deploy not watched)
    - `"PR merged: <PR URL>. Deployment succeeded: <run URL>"` (deploy watched)
    - `"Merged locally into <defaultBranch>, push pending."` (local merge path)
    When the delivery step deployed, append ` Deployed via delivery.<command | steps> (<verified | not verified>).` to the chosen comment.
    Only when `POST_DEPLOY_VERIFICATION_ARTIFACT=true`, append the verification table per `<N1_ROOT>/skills/n1-finish/references/post-deploy-verification.md` § Steps 4 and 6 (read in Step 3b); otherwise omit verification details.
-   Render the complete comment, including the verification table, before idempotency. When `operations.getComments` exists, check recent comments first and skip only when an identical full rendered comment is already present (idempotent re-run); otherwise add best-effort once.
+   Render the complete comment, including the verification table, before idempotency. Check the comments from the Turn 1 `jcm_getIssue` response and skip only when an identical full rendered comment is already present (idempotent re-run); otherwise add best-effort once.
 3. Tracker failures: **warn, never block** — the merge already happened. Record the failure in the report.
 4. **Queue event (N1-676):** after Turn 2, when the move succeeded or the ticket was already done, run `source ~/.n1/preamble.sh; source "$N1_ROOT/lib/queue.sh"; n1_queue_finish_event "<ID>"`. Silent and best-effort: it tells the owning queue session the ticket closed, only while that queue's runner is alive; nothing to report.
 

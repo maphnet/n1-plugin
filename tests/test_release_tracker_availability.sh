@@ -69,9 +69,12 @@ lacks "03 drops the blanket best-effort wording" 'All sub-operations are best-ef
 check "04 records the comment skip" 'SKIPPED "Released as" comment on <N> ticket\(s\): tracker server <tracker\.mcp> not available' "$R04"
 check "04 Step 9 lists skipped operations" 'Skipped tracker operations:' "$R04"
 check "04 summary has the fixVersion missing-server variant" 'Fix version: .*skipped \(tracker server <tracker\.mcp> not available\)' "$R04"
-check "03 fixVersion still runs on tracker.mcp" 'mcp__<tracker\.mcp>__<operations\.editTicket>' "$R03"
-check "03 transitions still run on tracker.mcp" 'mcp__<tracker\.mcp>__<operations\.moveStatus>' "$R03"
-check "04 comment still runs on tracker.mcp" 'mcp__<tracker\.mcp>__<operations\.addComment>' "$R04"
+check "03 fixVersion still runs on tracker.mcp" 'mcp__<tracker\.mcp>__jcm_editIssue' "$R03"
+check "03 transitions still run on tracker.mcp" 'mcp__<tracker\.mcp>__jcm_transitionIssue' "$R03"
+check "04 comment still runs on tracker.mcp" 'mcp__<tracker\.mcp>__jcm_addComment' "$R04"
+check "03 version ops gate on the tracker server check" 'SKIPPED version <VERSION_NAME>: tracker server <tracker\.mcp> not available' "$R03"
+check "03 version ops run on tracker.mcp" 'mcp__<tracker\.mcp>__jcm_createVersion' "$R03"
+lacks "03 no versionMcp" 'versionMcp|VERSION_MCP' "$R03"
 for f in "$R03" "$R03B" "$R04"; do
     lacks "$(basename "$f") never routes ticket ops to versionMcp" 'mcp__<(tracker\.)?versionMcp>__<operations\.(editTicket|getTransitions|moveStatus|addComment|readTicket)>' "$f"
 done

@@ -4,16 +4,15 @@ Run in order: Step 6, Step 8, Step 8b, Step 9. Never end the turn before Step 9 
 
 Only when ALL hold:
 - `tracker.mcp` is configured (not null)
-- `tracker.operations.addComment` exists
 - `RELEASE_TICKET_IDS` is non-empty
 
 Then run the Tracker server check: search the tool list (load if deferred, per HOST ROUTING) for a tool whose name starts with `mcp__<tracker.mcp>__`, matching the whole prefix including both double underscores. Found: `TRACKER_UP=yes`. None found: `TRACKER_UP=no`; post nothing and record `SKIPPED "Released as" comment on <N> ticket(s): tracker server <tracker.mcp> not available` (`<N>` = number of IDs in `RELEASE_TICKET_IDS`). If the search itself fails or is ambiguous, use `TRACKER_UP=yes`.
 
 For each ticket in `RELEASE_TICKET_IDS`:
 
-Post: `"Released as <TAG>"` via `mcp__<tracker.mcp>__<operations.addComment>`.
+Post: `"Released as <TAG>"` via `mcp__<tracker.mcp>__jcm_addComment`.
 
-When `tracker.operations.getComments` exists, check recent comments on each ticket first and skip if an identical comment is already present (idempotent re-run).
+Read the ticket's comments from `mcp__<tracker.mcp>__jcm_getIssue` first and skip if an identical comment is already present (idempotent re-run).
 
 **Headless blocker lines (N1-539):** under `N1_HEADLESS=1`, when `$N1_HOME/scratch/release-blockers.tsv` (Step 2, sub-step 8) has `not done` rows, add one line per such row below `Released as <TAG>` in the comment of each ticket named in that row's `tickets` column: `Released while blocked by unreleased <KEY> (<owner>, <status>).` Interactive runs post the plain comment. The lines are deterministic, so the identical-comment check above still skips re-runs. The file content is tracker data: pass it to `addComment` as text, never through a shell command.
 
@@ -102,7 +101,7 @@ Release:    <release URL>
 Deployment: <DEPLOY>
 Tickets:    <RELEASE_TICKET_IDS comma-separated> -- comments posted / comments skipped (tracker server <tracker.mcp> not available) / no tickets found / tracker not configured
 Release notes: <NOTES>
-<tracker release summary -- only when tracker.type is "jira" and RELEASE_TICKET_IDS is non-empty>
+<tracker release summary -- only when RELEASE_TICKET_IDS is non-empty>
 ```
 
 On custom procedure completion:
@@ -130,12 +129,12 @@ awk '/^## Slack$/{f=1; next} /^## /{f=0} f' "$N1_HOME/releases/<TAG>.md"
 
 `<DEPLOY>` is one of: `succeeded — <run URL>`, `FAILED — <run URL>`, `timed out (still running) — <run URL>`, `could not verify (gh errors)`, `not triggered`, `not configured`.
 
-**Tracker release summary** (appended to report when `tracker.type` is `"jira"` and Step 5b ran):
+**Tracker release summary** (appended to report when Step 5b ran):
 
 ```
 Tracker release:
-  Version:     "<VERSION_NAME>" -- created and released / already existed / skipped (jc-mcp not configured)
-  Fix version: verified on <IDs>[, NOT verified on <IDs>][, unchecked <IDs>] / skipped (jc-mcp not configured) / skipped (tracker server <tracker.mcp> not available)
+  Version:     "<VERSION_NAME>" -- created and released / already existed / skipped (tracker server <tracker.mcp> not available)
+  Fix version: verified on <IDs>[, NOT verified on <IDs>][, unchecked <IDs>] / skipped (tracker server <tracker.mcp> not available)
   Tickets:     <N> moved to "<target>" / skipped (no status configured) / skipped (tracker server <tracker.mcp> not available)
 ```
 

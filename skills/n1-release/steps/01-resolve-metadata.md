@@ -175,14 +175,12 @@ DEFAULT=$(n1_config_val '.git.defaultBranch')
    PRE_GATE_IDS=$(printf '%s\n%s\n%s\n' "$BRANCH_ID" "$PENDING_IDS" "$SRC_D" | grep -E '^[A-Z][A-Z0-9_]*-[0-9]+$' | sort -u)
    printf '%s\n' "$PRE_GATE_IDS" > "$S/release-gate-ids.txt"
    echo "pre-gate-ids:$(tr '\n' ' ' < "$S/release-gate-ids.txt")"
-   echo "links-op:$(n1_config_val '.tracker.operations.getIssueLinks')"
-   echo "links-server:$(n1_config_val '.tracker.versionMcp')|$(n1_config_val '.tracker.mcp')"
+   echo "links-server:$(n1_config_val '.tracker.mcp')"
    ```
    The pre-gate set is Sources A, B and D (Source C needs the GitHub Release, which does not exist yet). Source D ends at the release target and runs only when a previous tag exists, so a first release does not scan all history.
    - `pre-gate-ids:` empty: print nothing; the sub-step ends.
-   - `links-op:` empty or `null`: print `Warning: blocker check skipped (getIssueLinks not configured; run /n1:n1-init to add it).` and end the sub-step. Otherwise the server is `tracker.versionMcp` when set, else `tracker.mcp` (the first and second `links-server:` values; same routing as n1-finish `steps/06-cleanup.md`). Search the tool list (load if deferred, per HOST ROUTING) for `mcp__<server>__<links-op>`; no server configured or no such tool found: print `Warning: blocker check skipped (getIssueLinks not available).` and end the sub-step.
-   - `links-op:` other than `jcm_getIssueLinks` (the helper parses only that result shape): print `Warning: blocker check skipped (<links-op> link format not supported).` and end the sub-step.
-   - Call `tracker.operations.getIssueLinks` on that server once per ID in `pre-gate-ids`, in parallel. If any call errors, print one `Warning: blocker check skipped (<reason>).` and end the sub-step; no blocker file is written, so the gate shows no blocker line.
+   - `links-server:` empty: print `Warning: blocker check skipped (no tracker configured).` and end the sub-step. Otherwise search the tool list (load if deferred, per HOST ROUTING) for `mcp__<links-server>__jcm_getIssueLinks`; none found: print `Warning: blocker check skipped (getIssueLinks not available).` and end the sub-step.
+   - Call `mcp__<tracker.mcp>__jcm_getIssueLinks` once per ID in `pre-gate-ids`, in parallel. If any call errors, print one `Warning: blocker check skipped (<reason>).` and end the sub-step; no blocker file is written, so the gate shows no blocker line.
    - Create `$N1_HOME/scratch/release-blocker-links.tsv` directly with a file write, never through a shell command: one line per ID, `<ID><TAB><that call's JSON result on one line>`. Then run:
      ```bash
      source ~/.n1/preamble.sh
@@ -191,7 +189,7 @@ DEFAULT=$(n1_config_val '.git.defaultBranch')
      n1_release_blockers "$(cat "$S/release-gate-ids.txt")" < "$S/release-blocker-links.tsv"
      ```
      Each output line is `<BLOCKER><TAB><tickets>`: one blocker outside the pre-gate set (only `Blocks` links with `inwardIssue`, i.e. "is blocked by"), with the comma-separated release tickets it blocks. No output: print nothing; the sub-step ends.
-   - For each blocker, call `tracker.operations.readTicket` on `tracker.mcp` once, in parallel. Create `$N1_HOME/scratch/release-blocker-reads.tsv` directly with a file write, never through a shell command: one line per blocker, `<BLOCKER><TAB><status name><TAB><tickets><TAB><title>`, with tabs and line breaks inside the status and title replaced by spaces. A failed read leaves status and title empty (the row is then `not done`). Then run:
+   - For each blocker, call `mcp__<tracker.mcp>__jcm_getIssue` once, in parallel. Create `$N1_HOME/scratch/release-blocker-reads.tsv` directly with a file write, never through a shell command: one line per blocker, `<BLOCKER><TAB><status name><TAB><tickets><TAB><title>`, with tabs and line breaks inside the status and title replaced by spaces. A failed read leaves status and title empty (the row is then `not done`). Then run:
      ```bash
      source ~/.n1/preamble.sh
      source "$N1_ROOT/lib/release.sh"

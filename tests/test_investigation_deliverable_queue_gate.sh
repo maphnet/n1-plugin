@@ -66,7 +66,7 @@ original_status: In Progress
 # Overview
 EOF
 cat > "$WORK/case1/config.json" <<'EOF'
-{"tracker": {"mcp": "youtrack", "operations": {"moveStatus": "update_issue"}}}
+{"tracker": {"mcp": "jc-mcp"}}
 EOF
 run_block "$WORK/case1" "T-1"
 OUT1=$(cat "$WORK/case1/memory/T-1/overview.md")
@@ -116,7 +116,7 @@ else
     fail "case1: a new row is appended on each run (got $ROW_COUNT rows)"
 fi
 
-# --- case 4: ORIGINAL_STATUS present but tracker can't move status ->
+# --- case 4: ORIGINAL_STATUS present but no tracker.mcp ->
 # ledger must NOT claim a restore that Restore-logic's own gate would refuse
 # to perform (CR-1: audit-integrity — Chosen must match what actually runs).
 mkdir -p "$WORK/case4/memory/T-4"
@@ -127,14 +127,14 @@ original_status: In Progress
 # Overview
 EOF
 cat > "$WORK/case4/config.json" <<'EOF'
-{"tracker": {"mcp": "youtrack", "operations": {}}}
+{"tracker": {}}
 EOF
 run_block "$WORK/case4" "T-4"
 OUT4=$(cat "$WORK/case4/memory/T-4/overview.md")
 if echo "$OUT4" | grep -qF 'Leave as-is (no original_status captured)'; then
-    pass "case4: no moveStatus op -> ledger does not claim restore"
+    pass "case4: no tracker.mcp -> ledger does not claim restore"
 else
-    fail "case4: no moveStatus op -> ledger does not claim restore"
+    fail "case4: no tracker.mcp -> ledger does not claim restore"
 fi
 
 # --- N1-577: spike queue follow-up; non-spike stays restore-only ---
