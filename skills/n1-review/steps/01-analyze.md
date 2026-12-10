@@ -34,6 +34,13 @@ CURRENT_BRANCH=$(git branch --show-current)
 
 If on the default branch: "You're on the default branch. Switch to a feature branch first, or provide a PR number for advisory review." **STOP.**
 
+Set the run marker so the reviewers may write their findings files (Review Loop only; derives the ticket from `$ID` or the branch name and skips silently without an N1 memory dir):
+```bash
+source ~/.n1/preamble.sh
+n1_review_mark
+```
+`marker:failed` → report it and continue (the marker only enables reviewer writes). Every **STOP** below and every abort of the loop first runs `source ~/.n1/preamble.sh && n1_active_run_clear_if n1-review` (a no-op when n1-start or n1-finish owns the pointer).
+
 Compute the review base — prefer the branch point recorded by n1-start (pins the diff to this ticket's commits; a defaultBranch diff balloons when the branch started from a non-default branch):
 ```bash
 BP_FILE="$N1_HOME/memory/$ID/branch-point"

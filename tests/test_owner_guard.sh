@@ -53,6 +53,12 @@ OUT=$(n1_owner_check T-1); RC=$?
 assert_eq "c: finish marker free" "owner:free" "$OUT"
 assert_eq "c: rc 0" 0 "$RC"
 
+# (c2) n1-review marker with a live pid is not an owner (N1-767)
+reset; ptr rev T-1 n1-review "$CL"
+OUT=$(n1_owner_check T-1); RC=$?
+assert_eq "c2: review marker free" "owner:free" "$OUT"
+assert_eq "c2: rc 0" 0 "$RC"
+
 # (d) dead pid -> stale-takeover, stale file left in place
 reset; ptr old T-1 r1 "$DEAD"
 OUT=$(n1_owner_check T-1); RC=$?
