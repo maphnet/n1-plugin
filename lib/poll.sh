@@ -3,6 +3,10 @@
 # Each invocation runs at most POLL_CHUNK_SECONDS; callers re-invoke until terminal.
 
 POLL_CHUNK_SECONDS=480   # 8 min — safely under the 10-min Bash tool ceiling
+# N1-732 deploy watch, both env-overridable: extra 8-min chunks after the first budget, and how long one
+# step may stay in_progress before n1_classify_deploy_runs calls the run stuck. Unmeasured: tune here.
+N1_DEPLOY_EXTEND_MAX="${N1_DEPLOY_EXTEND_MAX:-2}"
+N1_DEPLOY_STUCK_SECONDS="${N1_DEPLOY_STUCK_SECONDS:-600}"
 
 n1_wait_ci_checks() {
     # Usage: n1_wait_ci_checks <pr-number> <max-minutes>
@@ -163,6 +167,62 @@ n1_wait_release_runs() {
         fi
         sleep "$step"
     done
+}
+
+# gh run view --json status,jobs -> "<label>\t<job>/<step>\t<log-job-id>" (N1-732). Args: $now, $lim (seconds).
+_N1_DEPLOY_CLASSIFY_JQ='
+def bad: . == "failure" or . == "timed_out" or . == "cancelled";
+def clean: gsub("[\u0000-\u001f\u007f]"; " ") | .[0:100];
+def jid: if type == "number" then tostring else "" end;
+(.jobs // []) as $j
+| ([$j[] | select(.status == "in_progress")] | length) as $inp
+| if .status == "waiting" or ($inp == 0 and any($j[]; .status == "waiting")) then "waiting\t\t"
+  elif .status == "queued" or .status == "pending" or .status == "requested"
+       or ($inp == 0 and any($j[]; .status == "queued")) then "queued\t\t"
+  else
+    ([$j[] | select(.status == "completed" and ((.conclusion // "") | bad))][0]) as $f
+    | ([$j[] | select(.status == "in_progress") | .name as $jn | (.steps // [])[]
+        | select(.status == "in_progress" and ((.startedAt // "") != ""))
+        | select(($now - (.startedAt | sub("\\.[0-9]+"; "") | fromdateiso8601)) > $lim)
+        | {job: $jn, step: .name}][0]) as $s
+    | ([$j[] | select(.status == "completed") | .databaseId][-1]) as $last
+    | if $f then
+        "stuck\t\($f.name | clean)/\(([($f.steps // [])[] | select((.conclusion // "") | bad)][0].name // "") | clean)\t\($f.databaseId | jid)"
+      elif $s then "stuck\t\($s.job | clean)/\($s.step | clean)\t\($last | jid)"
+      else "progressing\t\t" end
+  end'
+
+n1_classify_deploy_runs() {
+    # Usage: n1_classify_deploy_runs <extensions-done|max> '<status> <run URL>'... (N1-732). Read-only; always rc 0.
+    # Args after the first are the run lines n1_wait_release_runs printed after "pending"; lines whose status is
+    # not in_progress|queued|waiting|pending|requested are skipped. Calls gh run view <id> --json status,jobs per run.
+    # Line 1, worst wins: waiting (environment approval) > queued > stuck (a completed job failed, or one step
+    # in_progress over N1_DEPLOY_STUCK_SECONDS) > progressing; progressing becomes "capped" once <extensions-done>
+    # reaches N1_DEPLOY_EXTEND_MAX ("max" = no extension left). Then one line per running run:
+    #   <label>\t<run URL>\t<job>/<step>\t<log-job-id>   (job/step only when stuck; log job may be empty)
+    # A failed or unparseable gh answer is "progressing" for that run, never a verdict.
+    local n="${1:-0}" cap="${N1_DEPLOY_EXTEND_MAX:-2}" lim="${N1_DEPLOY_STUCK_SECONDS:-600}"
+    local now line st url id out l r best=0 agg=progressing rows=""
+    [[ "$cap" =~ ^[0-9]+$ ]] || cap=2
+    [[ "$lim" =~ ^[0-9]+$ ]] || lim=600
+    [ "$n" = max ] && n=$cap
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    shift $(( $# > 0 ? 1 : 0 ))
+    now=$(date +%s)
+    for line in "$@"; do
+        read -r st url _ <<<"$line"
+        case "$st" in in_progress|queued|waiting|pending|requested) ;; *) continue ;; esac
+        id=${url##*/}; out=""
+        [[ "$id" =~ ^[0-9]+$ ]] && { out=$(timeout 30 gh run view "$id" --json status,jobs 2>/dev/null \
+            | jq -r --argjson now "$now" --argjson lim "$lim" "$_N1_DEPLOY_CLASSIFY_JQ" 2>/dev/null) || out=""; }
+        case "$out" in waiting$'\t'*|queued$'\t'*|stuck$'\t'*|progressing$'\t'*) ;; *) out=$'progressing\t\t' ;; esac
+        l=${out%%$'\t'*}
+        rows+="$l"$'\t'"$url"$'\t'"${out#*$'\t'}"$'\n'
+        case "$l" in waiting) r=4 ;; queued) r=3 ;; stuck) r=2 ;; *) r=1 ;; esac
+        [ "$r" -gt "$best" ] && { best=$r; agg=$l; }
+    done
+    [ "$agg" = progressing ] && [ "$n" -ge "$cap" ] && agg=capped
+    printf '%s\n%s' "$agg" "$rows"
 }
 
 # N1-301: (poll:)/(monitor:) steps in n1-release custom procedures. Names keep the n1_wait_ prefix.
