@@ -105,6 +105,8 @@ Then go to Step 9.
 
 When `DEPLOY` starts with `FAILED`, open the closing message with `DEPLOYMENT FAILED: <run URL>` above the report block, so the user cannot miss it.
 
+When § Parse printed `dev-leftover:<M>` above 0 (N1-730), add one line to the report block: `Dev leftovers: <T> marked done, <O> left open.` (from Step 3), and when `O` is above 0 list each open row as `#<PR> <phase>: <item>` under it with "Left open from dev finish; tick them in the PR bodies when done."
+
 On built-in flow success:
 ```
 Released <TAG>

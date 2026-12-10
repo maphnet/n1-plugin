@@ -546,6 +546,18 @@ check "release Step 8b handles runbook mode" "mode:runbook" "$R4"
 check "release asks when no deploy was watched" "§ Unwatched Deploy" "$R4"
 before "release: after-deploy follows the deploy watch" "Deployment succeeded" "PHASE=after" "$R4"
 check "release: deploymentCheck false still reaches Step 8b" 'skip detection\. Go to Step 8b' "$R4"
+# --- N1-730: dev leftovers are listed once at the gate, ticked only on an attended "Mark all done", reported
+check "release Step 2 names the dev leftover file" 'release-actions\.tsv\.dev' "$R1"
+check "release Step 2: dev leftovers still show the block with unticked:0" 'dev-leftover:<M>' "$R1"
+check "release gate shows dev leftovers" 'Left open from dev finish \(<M>\)' "$R2"
+check "release gate offers Mark all done" '1 — Mark all done' "$R2"
+check "release gate offers Leave open" '2 — Leave open' "$R2"
+check "release gate mark-all-done carries no recommendation" 'No recommendation\. The options are equivalent given the available evidence; select based on team preference\.' "$R2"
+check "release gate ticks dev leftovers via § Tick on the .dev file" '§ Tick.*release-actions\.tsv\.dev' "$R2"
+check "release gate never ticks dev leftovers in runbook mode" 'mode:runbook.*never ask.*never tick' "$R2"
+check "release final report counts dev leftovers" 'Dev leftovers: <T> marked done, <O> left open' "$R4"
+if grep -q 'Mark all done.*(Recommended)' "$R2"; then echo "FAIL: release gate marks a dev-leftover option Recommended"; FAIL=1
+else echo "PASS: release gate dev-leftover options unlabeled"; fi
 
 # --- N1-71: release must not end after step 2; the deploy watch concludes before the final report
 [ "$(grep -cF 'NOT done — continue with `03-tracker-release.md`, then `03b-release-notes.md`, then `04-report.md`' "$R2")" -ge 2 ] \
