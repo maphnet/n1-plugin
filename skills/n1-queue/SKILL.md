@@ -33,13 +33,9 @@ Parse arguments: bare ticket IDs/URLs (list mode), `--tag <tag>` (tag mode), `--
 ```bash
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/queue.sh"
-TRACKER_MCP=$(n1_config_val '.tracker.mcp'); TRACKER_TYPE=$(n1_config_val '.tracker.type')
-SEARCH_OP=$(n1_config_val '.tracker.operations.search'); READ_OP=$(n1_config_val '.tracker.operations.readTicket')
-COMMENT_OP=$(n1_config_val '.tracker.operations.addComment'); GET_COMMENTS_OP=$(n1_config_val '.tracker.operations.getComments')
-LINKS_OP=$(n1_config_val '.tracker.operations.getIssueLinks')
-BATCH_OP=$(n1_config_val '.tracker.operations.batchRead'); BATCH_MCP=$(n1_config_val '.tracker.versionMcp'); BATCH_MCP=${BATCH_MCP:-$TRACKER_MCP}
+TRACKER_MCP=$(n1_config_val '.tracker.mcp')
 PREFIX=$(n1_config_val '.tracker.prefix'); PROJECT_KEY=$(n1_config_val '.tracker.projectKey')
-TODO_STATUS=$(n1_config_val '.tracker.statuses.todo'); CLOUD_ID=$(n1_config_val '.tracker.cloudId')
+TODO_STATUS=$(n1_config_val '.tracker.statuses.todo')
 ```
 If `TRACKER_MCP` is empty: "No tracker configured. Run `/n1:n1-init`." **STOP.**
 

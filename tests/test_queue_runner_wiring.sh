@@ -323,7 +323,6 @@ test_list_input_wiring() {
     assert_eq "goal-input: description lists --goal" "yes" "$(sed -n '3p' "$s/SKILL.md" | grep -qF '[--story <ID>] [--goal <text>] [--plan]' && echo yes || echo no)"
     assert_eq "goal-input: argument-hint lists --goal" "yes" "$(sed -n '4p' "$s/SKILL.md" | grep -qF '[--story <ID>] [--goal <text>] [--plan]' && echo yes || echo no)"
     assert_eq "goal-input: Input section parses --goal" "yes" "$(hasF '`--goal "<text>"` (goal mode: rank To Do tickets, user approves; no input, prose only or no text uses the default goal in steps/goal.md)' "$s/SKILL.md")"
-    assert_eq "goal-input: tracker gate reads batchRead and its server (N1-701)" "yes" "$(hasF "BATCH_OP=\$(n1_config_val '.tracker.operations.batchRead'); BATCH_MCP=\$(n1_config_val '.tracker.versionMcp'); BATCH_MCP=\${BATCH_MCP:-\$TRACKER_MCP}" "$s/SKILL.md")"
     # N1-746: intake and preview read the latest comments from the capture hook's file.
     local pv="$s/steps/preview.md"
     assert_eq "comments: intake mark clears the comments file (N1-746)" "yes" "$(hasF 'rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"' "$im")"
