@@ -49,6 +49,13 @@ case "$1 $2" in
   "worktree rm")
       [ -n "${FAKE_ORCA_RM_SNAP:-}" ] && cp "$FAKE_ORCA_RM_SNAP" "$FAKE/rm-snap"
       [ -n "${FAKE_ORCA_RM_FAIL:-}" ] && err "rm refused"
+      # N1-753: caller refusal from inside the target workspace. terminal: code + live message; session: code only;
+      # message: live message under a generic code (the JSON field carrying the code is unverified).
+      case "${FAKE_ORCA_RM_CALLER:-}" in
+        terminal) printf '{"id":"1","ok":false,"error":{"code":"caller_terminal_in_target_workspace","message":"orca worktree rm would stop the terminal running it (term_1): that terminal belongs to the workspace being removed, /w. Nothing was removed."}}\n'; exit 1 ;;
+        session) printf '{"id":"1","ok":false,"error":{"code":"caller_session_in_target_workspace","message":"refused"}}\n'; exit 1 ;;
+        message) err "orca worktree rm would stop the terminal running it (term_1): that terminal belongs to the workspace being removed, /w. Nothing was removed." ;;
+      esac
       p=""; while [ $# -gt 0 ]; do [ "$1" = --worktree ] && p="${2#path:}"; shift; done
       c=$(cd "$p" && cd "$(git rev-parse --git-common-dir)" && pwd -P) || err "no repo"
       (cd / && git --git-dir="$c" worktree remove --force "$p") || err "git remove failed"
@@ -271,13 +278,29 @@ eq "F7: dir kept" yes "$([ -d "$F7" ] && echo yes || echo no)"
 F7B="$M/$(n1_worktree_root)/fin7b"; fin "$F7B" fb7b
 reset; eq "F7b: managed tree kept when unreachable" "worktree:kept (orca-unreachable)" "$(cd "$M" && _N1_ORCA_ACTIVE= FAKE_ORCA_DOWN=1 n1_finish_cleanup fb7b "" main 2>/dev/null | head -n1)"
 eq "F7b: managed dir kept" yes "$([ -d "$F7B" ] && echo yes || echo no)"
-# N1-339 self-kill ordering: inside the Orca target, the Cleanup line exists before `worktree rm` runs.
-F8="$T/wts/fin8"; fin "$F8" fb8; orca_list "$WO=X-4" "$F8"
-mkdir -p "$N1_HOME/memory/F-8"; printf -- '---\nstep: done\n---\n## Finish\npr_url: x\n' > "$N1_HOME/memory/F-8/overview.md"
-rm -f "$FAKE/rm-snap"
-(cd "$F8" && FAKE_ORCA_RM_SNAP="$N1_HOME/memory/F-8/overview.md" n1_clean_ticket F-8 finish fb8 "$(git -C "$M" rev-parse fb8)" main >/dev/null)
-has "F8: record written before rm" "- **Cleanup:** worktree:removed, branch:kept (checked out in $F8)" "$(cat "$FAKE/rm-snap" 2>/dev/null)"
-has "F8: surviving session overwrites with real tokens" "- **Cleanup:** worktree:removed, branch:deleted ($F8)" "$(cat "$N1_HOME/memory/F-8/overview.md")"
+# N1-753: inside its own Orca workspace the rm is refused (terminal or session caller); the result is deferred:
+# no pre-record before the rm, outcome success (no failed/skipped event), worktree kept for the runner's clean.
+for v in terminal session message; do
+    F8="$T/wts/fin8$v"; fin "$F8" "fb8$v"; orca_list "$WO=X-4" "$F8"
+    case $v in terminal) ID8=F-81 ;; session) ID8=F-82 ;; message) ID8=F-83 ;; esac; mkdir -p "$N1_HOME/memory/$ID8"
+    printf -- '---\nstep: done\n---\n## Finish\npr_url: x\n' > "$N1_HOME/memory/$ID8/overview.md"
+    QD="$T/q-$v"; mkdir -p "$QD"; rm -f "$FAKE/rm-snap"; reset
+    OUT8=$( (cd "$F8" && N1_QUEUE_DIR="$QD" N1_QUEUE_RUN_ID=r1 FAKE_ORCA_RM_CALLER=$v FAKE_ORCA_RM_SNAP="$N1_HOME/memory/$ID8/overview.md" \
+        n1_clean_ticket "$ID8" finish "fb8$v" "$(git -C "$M" rev-parse "fb8$v")" main 2>/dev/null) | paste -sd, -)
+    eq "F8 ($v): deferred tokens" "worktree:deferred (removed by the queue runner or n1-clean --ticket $ID8),branch:kept (checked out in $F8)" "$OUT8"
+    hasnt "F8 ($v): no pre-record before the rm" "Cleanup:" "$(cat "$FAKE/rm-snap" 2>/dev/null)"
+    has "F8 ($v): overview Cleanup line deferred" "- **Cleanup:** worktree:deferred (removed by the queue runner or n1-clean --ticket $ID8), branch:kept (checked out in $F8) ($F8)" "$(cat "$N1_HOME/memory/$ID8/overview.md")"
+    eq "F8 ($v): one ticket_cleanup event, outcome success" "success" "$(jq -r 'select(.event == "ticket_cleanup") | .outcome' "$QD/events.jsonl" 2>/dev/null | paste -sd, -)"
+    eq "F8 ($v): dir kept" yes "$([ -d "$F8" ] && echo yes || echo no)"
+    hasnt "F8 ($v): never forced" "--force" "$(calls)"
+    hasnt "F8 ($v): never --all" "--all" "$(calls)"
+    hasnt "F8 ($v): no terminal close" "terminal close" "$(calls)"
+    eq "F8 ($v): runner clean still launches after deferred" yes \
+        "$( (source "$REPO_ROOT/lib/queue.sh"; n1_queue_cleanup_needed "$N1_HOME/memory/$ID8/overview.md") && echo yes || echo no)"
+done
+W8=$( (cd "$F8" && FAKE_ORCA_RM_CALLER=terminal n1_finish_cleanup "fb8message" "" main "" "$F8" F-X) 2>&1 >/dev/null)
+has "F8: neutral deferred stderr line" "n1: worktree removal deferred: $F8" "$W8"
+hasnt "F8: no failure warning for deferred" "worktree not removed" "$W8"
 
 # N1-583 O1: a detached Orca workspace_path tree is removed through Orca (finish trigger, gated, never forced).
 F9="$T/wts/fin9"; fin "$F9" fb9; git -C "$F9" checkout -q --detach

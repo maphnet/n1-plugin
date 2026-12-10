@@ -1319,17 +1319,18 @@ _n1_clean_gate() {
 }
 
 # N1-112/N1-339: worktree + local-branch cleanup for a merged ticket; prints status tokens, one per line, always returns 0.
-# Usage: n1_finish_cleanup <branch> <merged-pr-head-oid|""> <defaultBranch> [<nof>] [<top>]   (any cwd inside the repository)
+# Usage: n1_finish_cleanup <branch> <merged-pr-head-oid|""> <defaultBranch> [<nof>] [<top>] [<id>]   (any cwd inside the repository)
 # <top> (N1-583): a registered linked worktree to gate and remove instead of the <branch> holder (detached or re-branched
 # trees located by overview workspace_path); the main checkout or an unregistered path means no worktree.
 # <nof>=1 (every trigger but finish): N1-managed trees are gated (dirty, unmerged) and never removed with --force.
+# <id> (N1-753): names the ticket in the deferred token (Orca refused the removal from inside the target workspace).
 # The worktree is the linked one holding refs/heads/<branch> (never the main checkout, never chosen by cwd); it goes
 # first because a checked-out branch cannot be deleted. Gates: _n1_clean_gate. Branch: tip must be an ancestor of the
 # merged result (oid, else <defaultBranch>), then -d; -D only when the tip equals the merged PR head oid (squash/rebase).
 # When the cwd's worktree was removed the shell is left in the main checkout.
 n1_finish_cleanup() {
-    local branch="${1:-}" oid="${2:-}" def="${3:-}" nof="${4:-}" want="${5:-}"
-    local gcd main top err mode="" keep="" holder
+    local branch="${1:-}" oid="${2:-}" def="${3:-}" nof="${4:-}" want="${5:-}" id="${6:-}"
+    local gcd main top err rc mode="" keep="" holder
     gcd=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) \
         && main=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p') && [ -n "$main" ] \
         || { echo worktree:none; echo branch:none; return 0; }
@@ -1348,7 +1349,12 @@ n1_finish_cleanup() {
             [ "$keep" = orca-unreachable ] && echo "n1: worktree not removed: $top: workspace manager unreachable" >&2
         elif [ "$mode" = orca ]; then
             # No git fallback: removing behind Orca's back would desync its state.
-            if err=$(cd / && n1_orca_rm "$top"); then echo "worktree:removed"
+            err=$(cd / && n1_orca_rm "$top"); rc=$?
+            if [ "$rc" = 0 ]; then echo "worktree:removed"
+            elif [ "$rc" = 2 ]; then
+                # N1-753: Orca refuses a removal from a terminal or session inside the target; a caller outside it removes it.
+                echo "worktree:deferred (removed by the queue runner or n1-clean --ticket ${id:-<ID>})"
+                echo "n1: worktree removal deferred: $top" >&2
             else err="${err:-workspace manager error}"; echo "worktree:remove-failed ($err)"; echo "n1: worktree not removed: $top: $err" >&2; fi
         elif err=$(cd / && if [ "$mode" = force ]; then "${G[@]}" worktree remove --force "$top"; else "${G[@]}" worktree remove "$top"; fi 2>&1); then
             echo "worktree:removed"
@@ -1379,7 +1385,8 @@ _n1_clean_record() {
         prev=$(grep '^- \*\*Cleanup:\*\*' "$ov" 2>/dev/null; grep '^Cleanup:' "$rep" 2>/dev/null | grep -v '<pending>')
         [ -n "$prev" ] && ! grep -qE 'kept|remove-failed|cleanup:skipped' <<<"$prev" && return 0
     fi
-    case "$toks" in *remove-failed*) outcome=failed ;; worktree:kept*|*branch:kept*|cleanup:skipped*) outcome=skipped ;; *) outcome=success ;; esac
+    # N1-753: deferred is a deliberate hand-off (the runner's clean or n1-clean --ticket removes the tree), not a skip.
+    case "$toks" in *remove-failed*) outcome=failed ;; *worktree:deferred*) outcome=success ;; worktree:kept*|*branch:kept*|cleanup:skipped*) outcome=skipped ;; *) outcome=success ;; esac
     if [ -f "$ov" ] && [ "${toks#cleanup:skipped}" = "$toks" ] && tmp=$(mktemp "$ov.XXXXXX"); then
         L="- **Cleanup:** $toks${path:+ ($path)}" awk '/^## /{s = /^## Finish\r?$/} s && /^- \*\*Cleanup:\*\*/{next} {print}
             /^## Finish\r?$/{print ENVIRON["L"]; d = 1} END{if (!d) {print ""; print "## Finish"; print ENVIRON["L"]}}' "$ov" > "$tmp" \
@@ -1430,8 +1437,6 @@ _n1_nopr_base() {
 # (## Pending or ## Finish), require gh state MERGED and take headRefName/headRefOid/baseRefName from it; anything else
 # prints one "cleanup:skipped (<why>)" line and touches nothing. Never cwd: n1_finish_cleanup's exact branch match, else
 # (N1-583) the ticket's workspace_path tree from n1_find_workspace, always gated (dirty/unmerged kept, never forced).
-# Inside an Orca-owned target the predicted outcome is recorded BEFORE the removal, because Orca's rm
-# kills the terminal (and this session) running there; a surviving session overwrites it with the real tokens.
 n1_clean_ticket() {
     local id="${1:-}" trig="${2:-clean}" hr="${3:-}" oid="${4:-}" def="${5:-}"
     local url="" res="" st="" a main top="" gate="" out toks b="" nof=1 want=""
@@ -1481,11 +1486,7 @@ n1_clean_ticket() {
         hr="$b"   # the tree's own branch (empty when detached) is the one checked and deleted
     fi
     [ -n "$top" ] && gate=$(_n1_clean_gate "$top" "$main" "$oid" "$def" "$nof")
-    # The surviving-session record below may emit step/queue events a second time.
-    if [ "$gate" = $'orca\t' ] && case "$(pwd -P)/" in "$top"/*) true ;; *) false ;; esac; then
-        _n1_clean_record "$id" "$trig" "worktree:removed, branch:kept (checked out in $top)" "$top" orca
-    fi
-    out=$(n1_finish_cleanup "$hr" "$oid" "$def" "$nof" "$top")
+    out=$(n1_finish_cleanup "$hr" "$oid" "$def" "$nof" "$top" "$id")
     [ -d "$PWD" ] || cd "$main" 2>/dev/null || true
     toks="${out//$'\n'/, }"
     _n1_clean_record "$id" "$trig" "$toks" "$top" "${gate%%$'\t'*}"

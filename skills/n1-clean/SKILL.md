@@ -36,9 +36,9 @@ ID="<ID>"; [[ "$ID" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || { echo id:invalid; ex
 n1_clean_ticket "$ID" "$([ -n "${N1_QUEUE_RUN_ID:-}" ] && echo queue || echo clean)"
 ```
 
-Print the output lines verbatim as the final message and **STOP**. Never ask the user and write no Decision Ledger row. The helper requires the ticket's PR (overview `pr_url`) to be MERGED, removes the worktree holding that PR's head branch (else the overview `workspace_path` worktree, gated the same way), and records the result in overview `## Finish` (`- **Cleanup:**`). A workspace-manager removal from inside the target may end this session; the record is written before it. Re-running is safe.
+Print the output lines verbatim as the final message and **STOP**. Never ask the user and write no Decision Ledger row. The helper requires the ticket's PR (overview `pr_url`) to be MERGED, removes the worktree holding that PR's head branch (else the overview `workspace_path` worktree, gated the same way), and records the result in overview `## Finish` (`- **Cleanup:**`). A workspace-manager removal from inside the target workspace is refused and recorded as `worktree:deferred`; run it from the main checkout. Re-running is safe.
 
-Tokens: `cleanup:skipped (<invalid-id|no-pr|pr-not-merged|pr-unreadable>)` (nothing touched), else `worktree:removed | none | kept (<reason>) | remove-failed (<error>)` and `branch:deleted | none | kept (<not merged|checked out in <path>>)`.
+Tokens: `cleanup:skipped (<invalid-id|no-pr|pr-not-merged|pr-unreadable>)` (nothing touched), else `worktree:removed | none | kept (<reason>) | remove-failed (<error>) | deferred (<reason>)` and `branch:deleted | none | kept (<not merged|checked out in <path>>)`.
 
 ## General Mode
 
