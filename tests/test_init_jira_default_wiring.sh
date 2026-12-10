@@ -43,13 +43,13 @@ case "$JCM_BLOCK" in *'"operations"'*) echo "FAIL: 03 jc-mcp config writes no op
 case "$JCM_BLOCK" in *'"type"'*|*'"versionMcp"'*|*'"cloudId"'*) echo "FAIL: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)";; esac
 check "03 jc-mcp config names fixed jcm tools" 'Skills name the fixed `jcm_\*` tools directly' "$T"
 
-# Docs: jc-mcp default, Atlassian alternative
+# Docs: jc-mcp is the only tracker backend (N1-758)
 R=README.md
 A=references/architecture.md
-check "README requirements name jc-mcp as the default" 'Jira \(jc-mcp, default, or the Atlassian MCP\)' "$R"
-before "README tracker table lists jc-mcp first" '^\| Jira \| jc-mcp .*\| Supported \(default\) \|$' '^\| Jira \| `plugin_atlassian_atlassian` \| Supported \(alternative\) \|$' "$R"
-check "README says existing Atlassian configs keep working" 'Existing Atlassian MCP configs keep working' "$R"
-before "architecture presets list jc-mcp first" '^\| Jira \(jc-mcp, default\) \|' '^\| Jira \(Atlassian MCP, alternative\) \|' "$A"
+check "README tracker table lists jc-mcp" '^\| Jira \| jc-mcp ' "$R"
+refute "README has no YouTrack row" '^\| YouTrack ' "$R"
+refute "README names no lib/config.sh op defaults" '`lib/config.sh` defaults' "$R"
+refute "README promotes Sentry to Jira only" 'Jira/YouTrack' "$R"
 refute "architecture drops the stale jira-velosity example" 'jira-velosity' "$A"
 
 P=skills/n1-init/steps/01-prerequisites.md

@@ -151,7 +151,7 @@ Removes the git worktree for a ticket after work is done or abandoned. Use when 
 
 Atlassian MCP and YouTrack are no longer supported; `/n1:n1-init tracker` switches a project to jc-mcp.
 
-Tracker routing is config-driven via `~/.n1/<project>/config.json` (auto-derived from repo name at runtime); `lib/config.sh` defaults the fixed `jcm_*` tool names, so `n1-init` writes no operations map.
+Tracker routing is config-driven via `~/.n1/<project>/config.json` (auto-derived from repo name at runtime); skills call the fixed `jcm_*` tools, so `n1-init` writes no operations map.
 
 Created tickets can optionally be tagged with a service name. When `ticketTagging.enabled` is set (off by default; configured by `n1-init`), tickets N1 creates (n1-ticket, n1-refine children, n1-start brain-dump and investigation follow-ups, filed follow-ups, and free-form creates in an N1 session, via a session-start `TICKET TAGGING` line) get a `{service} | <title>` summary prefix, a `**Service:** <service>` line in the description, and a lowercase service label (for example `my-service`) for JQL and board filters. A ticket whose work lives in another repo gets that repo's tagging when it is a configured N1 project with `ticketTagging`, otherwise none; never the current service. Existing and adopted tickets are never re-tagged. The rule lives in `references/ticket-tagging.md`.
 
@@ -165,7 +165,7 @@ Tickets N1 creates are auto-assigned to you (the authenticated tracker user) by 
 
 Error tracking is optional and independent of tracker integration. When configured via `n1-init`, N1 accepts error-tracker issue URLs as input to `n1-start`. The product-analyst fetches structured error data (stack trace, breadcrumbs, event frequency, AI root-cause analysis) and the solution-architect searches for related issues during codebase analysis.
 
-Sentry issues can optionally be promoted to tracker tickets (Jira/YouTrack) during the pipeline, or worked standalone with `sentry-<issueId>` as the working identifier.
+Sentry issues can optionally be promoted to Jira tickets during the pipeline, or worked standalone with `sentry-<issueId>` as the working identifier.
 
 ## How It Works
 
