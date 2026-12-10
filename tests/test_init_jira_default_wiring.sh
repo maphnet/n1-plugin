@@ -41,7 +41,7 @@ JCM_BLOCK=$(awk '/^Set config \(jc-mcp\):/{f=1; next} f && /^```$/{exit} f' "$T"
 case "$JCM_BLOCK" in *'"mcp": "<JCM_SERVER>"'*) echo "PASS: 03 jc-mcp config block extracted";; *) echo "FAIL: 03 jc-mcp config block extracted"; FAIL=1;; esac
 case "$JCM_BLOCK" in *'"operations"'*) echo "FAIL: 03 jc-mcp config writes no operations key (N1-749)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no operations key (N1-749)";; esac
 case "$JCM_BLOCK" in *'"type"'*|*'"versionMcp"'*|*'"cloudId"'*) echo "FAIL: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)"; FAIL=1;; *) echo "PASS: 03 jc-mcp config writes no type/versionMcp/cloudId (N1-754)";; esac
-check "03 jc-mcp config points at the lib/config.sh defaults" 'No `type`, `operations`, `cloudId` or `versionMcp` keys: `lib/config.sh` resolves every jc-mcp operation' "$T"
+check "03 jc-mcp config names fixed jcm tools" 'Skills name the fixed `jcm_\*` tools directly' "$T"
 
 # Docs: jc-mcp default, Atlassian alternative
 R=README.md

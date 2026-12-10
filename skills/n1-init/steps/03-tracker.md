@@ -88,7 +88,7 @@ Which status represents a closed/resolved ticket?
 - **Numbered pick** → set as `tracker.statuses.done`.
 - **Pick 0** → omit `tracker.statuses.done` from config. Warn: "Ticket closing disabled. Re-run `/n1:n1-init` to configure it later."
 
-No `type`, `operations`, `cloudId` or `versionMcp` keys: `lib/config.sh` resolves every jc-mcp operation (N1-749), and a value set in `tracker.operations` overrides it. Sprint add is not defaulted; when the tool list exposes `mcp__<JCM_SERVER>__jcm_addToActiveSprint` and new tickets should join the active sprint, set `tracker.operations.addToSprint` to `jcm_addToActiveSprint` in config.json by hand.
+Skills name the fixed `jcm_*` tools directly, so the config holds no operations map. Sprint add is off by default; when the tool list exposes `mcp__<JCM_SERVER>__jcm_addToActiveSprint` and new tickets should join the active sprint, set `tracker.addToSprint` to `true` in config.json by hand.
 
 Set config (jc-mcp):
 ```json

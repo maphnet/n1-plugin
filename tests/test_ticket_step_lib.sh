@@ -103,15 +103,19 @@ has "persist: no sprint add without the opt-in key" "$OUT" "ADD_TO_SPRINT=no"
 eq "persist: fixed op lines gone" "" "$(grep -E '^(GET_USER_OP|ASSIGN_OP|READ_OP)=' <<<"$OUT")"
 eq "persist: no gap warning line" "" "$(grep '^Warning: tracker.assignToCreator' <<<"$OUT")"
 printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
-echo '{"tracker":{"operations":{"addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
+echo '{"tracker":{"addToSprint":true}}' > "$N1_HOME/config.json"
 echo 'https://yt.example.com' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
 eq "ticket_url: no tracker.mcp -> nothing written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 has "persist: no tracker.mcp -> no sprint add" "$OUT" "ADD_TO_SPRINT=no"
 printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
-echo '{"tracker":{"mcp":"jc-mcp","operations":{"addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
+echo '{"tracker":{"mcp":"jc-mcp","addToSprint":true}}' > "$N1_HOME/config.json"
 echo 'https://x.atlassian.net/browse/TK-1' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
-has "persist: opt-in key + tracker.mcp -> sprint add" "$OUT" "ADD_TO_SPRINT=yes"
+has "persist: tracker.addToSprint true + tracker.mcp -> sprint add" "$OUT" "ADD_TO_SPRINT=yes"
 eq "ticket_url: issue URL shape -> same /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
+printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
+echo '{"tracker":{"mcp":"jc-mcp","operations":{"addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
+OUT=$(n1_ticket_persist '' 2>&1)
+has "persist: old tracker.operations.addToSprint key is ignored (N1-758)" "$OUT" "ADD_TO_SPRINT=no"
 echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
 printf -- '---\n---\n' > "$MEM/overview.md"; echo 'https://x.com/$(id)' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
 eq "ticket_url: URL with shell characters is not written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
