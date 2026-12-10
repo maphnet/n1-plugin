@@ -56,7 +56,7 @@ n1_groom_label_keys "$D/rows.tsv" "$D/label-exclude.txt" "$D/has-label.txt" > "$
 true
 ```
 
-When it prints a line, check which keys already carry the label: search with `mcp__<TRACKER_MCP>__<SEARCH_OP>`, JQL `key in (<keys>) AND labels = "need-refine"`, at most `PAGE_SIZE` keys per call (plus `cloudId` when set). Write the returned keys to `has-label.txt`, one per line, with the file write tool, and run the `groom:label` fence again. A failed search: print "Warning: could not check existing need-refine labels; all are written." and keep `has-label.txt` empty (adding a present label changes nothing).
+When it prints a line, check which keys already carry the label: search with `mcp__<TRACKER_MCP>__jcm_searchIssues`, JQL `key in (<keys>) AND labels = "need-refine"`, at most `PAGE_SIZE` keys per call. Write the returned keys to `has-label.txt`, one per line, with the file write tool, and run the `groom:label` fence again. A failed search: print "Warning: could not check existing need-refine labels; all are written." and keep `has-label.txt` empty (adding a present label changes nothing).
 
 Print the fence's last `Label need-refine: <keys>` line after `Unchanged: <n>`. No line: print nothing for it. No table row and no `Label need-refine` line: print "Nothing to change." and end the session.
 

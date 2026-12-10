@@ -16,7 +16,7 @@ Read, when present: the batch tables `<N1_HOME>/groom/<GROOM_DATE>/batch-*.md`, 
 ## Buckets
 
 1. Order the TODO tickets by importance. Now holds at most `MAX_NOW` tickets; Next holds the next most important; Later the rest.
-2. Links: read links with `mcp__<TRACKER_MCP>__<LINKS_OP>` (or `<READ_OP>` when `LINKS_OP` is empty) only for Now and Next candidates and for DONE, OBSOLETE and DUPLICATE rows (proposed closes). Note each ticket's open blockers and parent (key and issue type).
+2. Links: read links with `mcp__<TRACKER_MCP>__jcm_getIssueLinks` only for Now and Next candidates and for DONE, OBSOLETE and DUPLICATE rows (proposed closes). Note each ticket's open blockers and parent (key and issue type).
 3. Blockers: a ticket whose open blocker is in the pool is listed under that blocker: the blocker comes first, the dependent follows it with `after <BLOCKER>`. A Now dependent pulls its blocker into Now ahead of it; the cap still holds, and the ticket that no longer fits moves to the top of Next.
 4. Same files: write `<N1_HOME>/groom/<GROOM_DATE>/overlap.in` with the file write tool, one line per Now and Next ticket in current order: `key<TAB>files<TAB>blocker` (files from the `files` column of `rows.tsv`, blocker empty when none), then take the order this prints as the final order within Now and Next (`after` holds only the blocker key):
 

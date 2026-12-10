@@ -12,7 +12,7 @@ n1_groom_pool_jql "$(n1_config_val '.tracker.projectKey')" '<LAST_KEY>' || echo 
 
 `JQL_ERROR`: print "Could not build the pool query." **STOP.** Otherwise line 1 is the main query; line 2 (only when a service label is configured) is the label-only query.
 
-For each page, call `mcp__<TRACKER_MCP>__<SEARCH_OP>` with the line-1 JQL, `maxResults` = `PAGE_SIZE`, and `cloudId` when set (each result carries key, summary, status and `updated`). With a line 2, run it the same way with the same `<LAST_KEY>`; its keys join LABEL_KEYS. Drop every result whose key does not match `^[A-Z][A-Z0-9_]*-[0-9]+$`. Then check the page count (number of main-query results before dropping):
+For each page, call `mcp__<TRACKER_MCP>__jcm_searchIssues` with the line-1 JQL and `maxResults` = `PAGE_SIZE` (each result carries key, summary, status and `updated`). With a line 2, run it the same way with the same `<LAST_KEY>`; its keys join LABEL_KEYS. Drop every result whose key does not match `^[A-Z][A-Z0-9_]*-[0-9]+$`. Then check the page count (number of main-query results before dropping):
 
 ```bash
 source ~/.n1/preamble.sh

@@ -28,10 +28,7 @@ If the output shows `N1_NOT_CONFIGURED`: "N1 is not configured for this project.
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/groom.sh"
 source "$N1_ROOT/lib/queue.sh"
-echo "TRACKER_TYPE=$(n1_config_val '.tracker.type') TRACKER_MCP=$(n1_config_val '.tracker.mcp') CLOUD_ID=$(n1_config_val '.tracker.cloudId')"
-echo "SEARCH_OP=$(n1_config_val '.tracker.operations.search') READ_OP=$(n1_config_val '.tracker.operations.readTicket') LINKS_OP=$(n1_config_val '.tracker.operations.getIssueLinks')"
-echo "TRANS_OP=$(n1_config_val '.tracker.operations.getTransitions') MOVE_OP=$(n1_config_val '.tracker.operations.moveStatus') COMMENT_OP=$(n1_config_val '.tracker.operations.addComment') LINK_OP=$(n1_config_val '.tracker.operations.linkIssues')"
-echo "EDIT_OP=$(n1_config_val '.tracker.operations.editTicket') VERSION_MCP=$(n1_config_val '.tracker.versionMcp')"
+echo "TRACKER_MCP=$(n1_config_val '.tracker.mcp')"
 echo "PROJECT_KEY=$(n1_config_val '.tracker.projectKey') TODO_STATUS=$(n1_config_val '.tracker.statuses.todo') DONE_STATUS=$(n1_config_val '.tracker.statuses.done')"
 echo "MAX_NOW=$(n1_queue_val maxTickets) PAGE_SIZE=$(n1_groom_page_size)"
 echo "HEAD=$(n1_groom_head --fetch) DEFAULT_BRANCH=$(_n1_nopr_base | cut -f1) REPO=$(git rev-parse --show-toplevel)"
@@ -40,10 +37,9 @@ echo "GROOM_DATE=$GROOM_DATE headless=${N1_HEADLESS:-0}"
 ```
 
 - `TRACKER_MCP` empty: "No tracker configured. Run `/n1:n1-init`." **STOP.**
-- `TRACKER_TYPE` other than `jira`: print `n1-groom supports Jira only.` **STOP.**
 - `HEAD` empty: "Could not resolve the default branch; n1-groom needs it to verify tickets." **STOP.**
 
-Later fences use the printed values in place of `<GROOM_DATE>`, `<HEAD>` and `<DEFAULT_BRANCH>`. Tracker calls are `mcp__<TRACKER_MCP>__<OP>` with an op printed above, plus `cloudId` when `CLOUD_ID` is set.
+Later fences use the printed values in place of `<GROOM_DATE>`, `<HEAD>` and `<DEFAULT_BRANCH>`. Tracker calls are `mcp__<TRACKER_MCP>__jcm_<name>` with the tool each step names.
 
 ## Steps
 
