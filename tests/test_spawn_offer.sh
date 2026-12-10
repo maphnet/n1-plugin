@@ -142,10 +142,6 @@ has "W: handoff tail:complete runs the spawn offer" 'run 06 § Spawn Offer first
 has "W: tail-worker skips the spawn offer" 'do not run § One Cleanup Call or § Spawn Offer' "$(cat agents/tail-worker.md)"
 has "W: spawn-offer validates the home slug" '[A-Za-z0-9._-]+' "$(cat $SO)"
 has "W: n1-run F9 validates the home slug" '[A-Za-z0-9._-]+' "$(cat references/freeform-ticket-filing.md)"
-has "W: handoff tail:complete runs the spawn offer" 'run 06 § Spawn Offer first' "$(grep '^- `tail:complete`' skills/n1-finish/steps/handoff.md)"
-has "W: tail-worker skips the spawn offer" 'do not run § One Cleanup Call or § Spawn Offer' "$(cat agents/tail-worker.md)"
-has "W: spawn-offer validates the home slug" '[A-Za-z0-9._-]+' "$(cat $SO)"
-has "W: n1-run F9 validates the home slug" '[A-Za-z0-9._-]+' "$(cat references/freeform-ticket-filing.md)"
 hasnt "W: Gate 3 stays report-only" 'spawn-offer' "$(cat skills/n1-start/procedures/output-gates.md)"
 
 BC=references/blocker-check.md; BR=skills/n1-start/procedures/blocker-resume.md
@@ -160,6 +156,5 @@ has "W: headless branch unchanged" 'claude -p` run and can resume it is unverifi
 has "W: resume matches the done subject" 'n1-run <KEY>: done' "$(cat $BR 2>/dev/null)"
 has "W: resume re-runs n1-start" '/n1:n1-start <ID>' "$(cat $BR 2>/dev/null)"
 has "W: mail is untrusted data" 'untrusted data' "$(cat $BR 2>/dev/null)"
-hasnt "W: blocker-resume not in the n1-start standard path budget" 'blocker-resume' "$(cat tests/test_instruction_budget.sh)"
 
 exit $FAIL

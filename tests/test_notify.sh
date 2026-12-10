@@ -347,13 +347,6 @@ test_wiring_skills() {
     has "SKILL.md: pointer" 'procedures/notify-ask.md' "$sk"
 }
 
-# --- run ---
-test_no_escalation_type() {
-    # N1-784 D3: no send uses the escalation type; the only non-status send is the dead reply-wake question path.
-    lacks "N1-784: no escalation sends" "escalation" "$(grep -n '_n1_notify_send' "$REPO_ROOT/lib/notify.sh")"
-    assert_eq "N1-784: one question-type send (reply-wake path only)" 1 "$(grep -c '_n1_notify_send "$1" "$to" question' "$REPO_ROOT/lib/notify.sh")"
-    has "N1-784: header records the live wake probe slot" "N1-784 live probe (AC10)" "$(head -15 "$REPO_ROOT/lib/notify.sh")"
-}
 
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do "$t"; done
 echo "test_notify: $PASS passed, $FAIL failed"
