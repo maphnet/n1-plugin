@@ -532,4 +532,40 @@ for pre in "gh pr create --title t --body-file - <<'EOF'\n%s\nEOF" "git commit -
     eq "n1-764: pr-worker denies command-position worktree removal in body (accepted): ${c:0:30}" 2 "$(polx n1:pr-worker Bash "$c")"
     eq "n1-764: tail-worker allows worktree removal prose in body: ${c:0:30}" 0 "$(polx n1:tail-worker Bash "$c")"
 done
+# N1-781 (CR-2/SEC-1): an unlexable heredoc body is data only when every program reading it is a literal receiver
+# (cat, tee, jq, git commit -F-, gh pr|issue create|edit|comment --body-file -, gh api --input -); otherwise deny
+h="B=bash; \$B <<'E'\n%s\nE"
+for b in "git -C 'a b' push # it's; x" "git -c 'core.x=a b' worktree remove p # it's; x" \
+    $'echo \'a\nb\' ; git -C \'a b\' push # it\'s; x' 'echo $((1<<2)); git -C '"'a b'"' push'; do
+    c="$(printf "$h" "$b")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-781 AC1: $w denies unlexable \$B body: ${b:0:40}" 2 "$(polx $w Bash "$c")"; done
+done
+for pre in "env cat <<'E'" "X=1 cat <<'E'" "foo <<'E'" "/bin/cat <<'E'" "cat <<'E' | \$B" "\$B | cat <<'E'" \
+    "cat <<'E' |& sh -s" "cat >(bash) <<'E'" "gh pr create --title t <<'E'" "git commit <<'E'" "gh api x <<'E'"; do
+    c="$(printf "B=bash; %s\nit's\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-781 AC3: $w denies unlexable body to: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-781 AC2: prose with an apostrophe and a table row naming bash, sent to an allowlisted receiver, stays allowed
+# (`gh issue comment`, not `gh pr comment`: TAIL_DENY_RE denies the latter for tail-worker, N1-392)
+for pre in "cat" "cat > doc.md" "cat >> \"\$OV\"" "tee f" "jq ." "gh pr create --title t --body-file -" \
+    "gh issue comment 1 --body-file=-" "gh issue comment \"\$PR_NUMBER\" --body-file -" "gh issue create --title t -F -" \
+    "git commit -F-" "git commit -F -" "git commit --file=-" "gh api x --input -" "cat | tee f"; do
+    c="$(printf "%s <<'E'\nit doesn't regress\n| bash x | y |\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-781 AC2: $w allows prose body to: $pre" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s (sub-second clock), payload from a file (argv is too small)
+for r in "B=bash; \$B" cat; do
+    { printf "%s <<'E'\n" "$r"; yes "it's a line; x" | head -n 13999; echo E; } > "$T/big.sh"
+    want=0; [ "$r" = cat ] || want=2
+    for w in n1:pr-worker n1:tail-worker; do
+        jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
+            '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
+        rc=0; t0=$(date +%s.%N)
+        env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" ${N1H:+N1_HEADLESS=$N1H} ${NH:+N1_HOME=$NH} \
+            python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" < "$T/big.json" >/dev/null 2>&1 || rc=$?
+        t1=$(date +%s.%N)
+        eq "n1-781 AC4: $w decides 200KB unlexable body to '$r'" "$want" "$rc"
+        eq "n1-781 AC4: $w decides 200KB body to '$r' under 4s" 1 "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print (b - a < 4) ? 1 : 0}')"
+    done
+done
 exit $FAIL
