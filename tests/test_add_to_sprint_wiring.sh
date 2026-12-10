@@ -8,10 +8,11 @@ check() { # <label> <extended-regex> <file>
     if grep -qE "$2" "$3" 2>/dev/null; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi
 }
 T=skills/n1-start/steps/ticket.md
-check "ticket step names config key" 'tracker\.operations\.addToSprint' "$T"
-check "ticket step routes via versionMcp" 'tracker\.operations\.addToSprint.*tracker\.versionMcp' "$T"
-check "ticket step logs to Progress" 'addToSprint.*## Progress' "$T"
-check "ticket step moves to In Progress" 'moveStatus` → In Progress' "$T"
+check "ticket step calls jcm_addToActiveSprint" 'mcp__<trackerMcp>__jcm_addToActiveSprint' "$T"
+check "ticket step gates on the persist flag" 'ADD_TO_SPRINT=yes' "$T"
+if grep -qE 'versionMcp|tracker\.operations' "$T"; then echo "FAIL: ticket step reads no versionMcp/operations"; FAIL=1; else echo "PASS: ticket step reads no versionMcp/operations"; fi
+check "ticket step logs to Progress" 'addToActiveSprint.*## Progress' "$T"
+check "ticket step moves to In Progress" 'jcm_transitionIssue` \(skip' "$T"
 check "SKILL step-1 row owns the status move" '^\| 1\. REQUIREMENTS ANALYSIS \| `steps/ticket\.md` \| moveStatus → In Progress' skills/n1-start/SKILL.md
 check "SKILL directs step files in order" 'Run each step file in order' skills/n1-start/SKILL.md
 if grep -qE 'moveStatus|addToSprint|Assign to creator' skills/n1-start/steps/analysis.md; then
@@ -20,7 +21,7 @@ else
     echo "PASS: analysis step leaves the initial move to the ticket step"
 fi
 DUP=$(grep -n '^\*\*Duplicate check:\*\*' "$T" | head -1 | cut -d: -f1)
-MOV=$(grep -n 'moveStatus` → In Progress' "$T" | head -1 | cut -d: -f1)
+MOV=$(grep -n 'jcm_transitionIssue` (skip' "$T" | head -1 | cut -d: -f1)
 if [ -n "$DUP" ] && [ -n "$MOV" ] && [ "$DUP" -lt "$MOV" ]; then
     echo "PASS: status moves only after the duplicate check"
 else

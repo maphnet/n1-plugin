@@ -62,7 +62,7 @@ ret "$BUG"
 OUT=$(n1_ticket_persist '' 2>&1)
 has "persist: tier from the return" "$OUT" "TIER=complex"
 has "persist: session name keeps title text literal" "$OUT" 'SESSION_NAME=TK-1 Fix "quoted" $(title) here'
-has "persist: assign config printed" "$OUT" "ASSIGN_OP="
+has "persist: sprint flag printed" "$OUT" "ADD_TO_SPRINT="
 eq "persist: tier frontmatter" "complex" "$(n1_read_frontmatter "$MEM/overview.md" tier)"
 eq "persist: type frontmatter" "bug" "$(n1_read_frontmatter "$MEM/overview.md" type)"
 eq "persist: type_matched_by frontmatter" "type_field" "$(n1_read_frontmatter "$MEM/overview.md" type_matched_by)"
@@ -99,22 +99,27 @@ echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
 echo 'https://x.atlassian.net/' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
 eq "ticket_url: tracker.mcp set -> /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 eq "ticket_url: instance-url.txt consumed" "no" "$([ -f "$MEM/instance-url.txt" ] && echo yes || echo no)"
-has "persist: fixed jcm getCurrentUser op" "$OUT" "GET_USER_OP=jcm_getCurrentUser"
-has "persist: fixed jcm assign op" "$OUT" "ASSIGN_OP=jcm_editIssue"
-has "persist: fixed jcm read op" "$OUT" "READ_OP=jcm_getIssue"
+has "persist: no sprint add without the opt-in key" "$OUT" "ADD_TO_SPRINT=no"
+eq "persist: fixed op lines gone" "" "$(grep -E '^(GET_USER_OP|ASSIGN_OP|READ_OP)=' <<<"$OUT")"
 eq "persist: no gap warning line" "" "$(grep '^Warning: tracker.assignToCreator' <<<"$OUT")"
 printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
-echo '{"tracker":{"type":"youtrack","operations":{"getCurrentUser":"get_current_user"}}}' > "$N1_HOME/config.json"
+echo '{"tracker":{"operations":{"addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
 echo 'https://yt.example.com' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
 eq "ticket_url: no tracker.mcp -> nothing written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
-has "persist: no tracker.mcp -> empty getCurrentUser op (stale keys ignored)" "$OUT" "GET_USER_OP=
-"
+has "persist: no tracker.mcp -> no sprint add" "$OUT" "ADD_TO_SPRINT=no"
+printf -- '---\n---\n' > "$MEM/overview.md"; ret "$BUG"
+echo '{"tracker":{"mcp":"jc-mcp","operations":{"addToSprint":"jcm_addToActiveSprint"}}}' > "$N1_HOME/config.json"
+echo 'https://x.atlassian.net/browse/TK-1' > "$MEM/instance-url.txt"; OUT=$(n1_ticket_persist '' 2>&1)
+has "persist: opt-in key + tracker.mcp -> sprint add" "$OUT" "ADD_TO_SPRINT=yes"
+eq "ticket_url: issue URL shape -> same /browse/<ID>" "https://x.atlassian.net/browse/TK-1" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 echo '{"tracker":{"mcp":"jc-mcp"}}' > "$N1_HOME/config.json"
 printf -- '---\n---\n' > "$MEM/overview.md"; echo 'https://x.com/$(id)' > "$MEM/instance-url.txt"; n1_ticket_persist '' >/dev/null 2>&1
 eq "ticket_url: URL with shell characters is not written" "" "$(n1_read_frontmatter "$MEM/overview.md" ticket_url)"
 STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"
 has "ticket.md: Ticket URL block covers created tickets" "$(grep '^\*\*Ticket URL' "$STEP")" "just created"
+has "ticket.md: URL comes from jcm_getIssue url" "$(grep '^\*\*Ticket URL' "$STEP")" "jcm_getIssue"
 has "ticket.md: URL goes through instance-url.txt" "$(grep '^\*\*Ticket URL' "$STEP")" "instance-url.txt"
+eq "ticket.md: no get_instance_url, cloudId or op placeholders" "" "$(grep -nE 'get_instance_url|cloudId|CLOUD_ID|tracker\.(operations|type|versionMcp)|versionMcp|_OP=' "$STEP")"
 
 # --- step wiring: run ticket.md's own fences ---
 STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"

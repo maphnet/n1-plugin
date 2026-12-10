@@ -220,7 +220,7 @@ check "N1-555: unusable table falls back to the live call" "the table is unusabl
 check "N1-555: none marker returns no blockers without a call" "linked-tickets: none -->. line and nothing else.*return an empty .OPEN_BLOCKERS. with no call" "$B"
 check "N1-555: queue caller keeps the live call" "\*\*Live call\*\* \(.CALLER=queue." "$B"
 check "N1-555: table cells are untrusted data" "link-record table cell.*untrusted data" "$B"
-check "N1-555: ticket step states read ownership" "Read ownership.*analyst.*getIssueLinks.*orchestrator owns .getTransitions." "$T"
+check "N1-555: ticket step states read ownership" "Read ownership.*analyst.*jcm_getIssueLinks.*orchestrator owns .jcm_getTransitions." "$T"
 check "N1-555: ticket step blocker check reuses the Linked Tickets record" "Blocker check.*reuses only the analyst.s .linked-tickets\.md. record" "$T"
 
 exit $FAIL
