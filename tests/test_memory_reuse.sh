@@ -234,6 +234,11 @@ n1_memory_reuse_check "$M/N733-9" "$SAME" '2026-12-09T00:00:00Z$(touch '"$T"'/pw
 assert_eq "hostile created not backfilled" "" "$(n1_read_frontmatter "$M/N733-9/overview.md" ticket_created)"
 assert_eq "hostile created not executed" "no" "$([ -e "$T/pwned2" ] && echo yes || echo no)"
 
+# 31b. Empty fresh title is not a confirmed match: no backfill
+mk N733-8b qa
+n1_memory_reuse_check "$M/N733-8b" "" "$C1" >/dev/null
+assert_eq "empty title not backfilled" "" "$(n1_read_frontmatter "$M/N733-8b/overview.md" ticket_created)"
+
 # 32. Arg omitted keeps the title-only contract (intake-style callers)
 mk N733-10 implementation "$C1"
 assert_eq "2-arg call stays title-only" "$M/N733-10-old" "$(n1_memory_reuse_check "$M/N733-10" "$UNREL")"

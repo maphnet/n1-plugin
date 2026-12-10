@@ -163,6 +163,19 @@ _n1_title_words() {
     { LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C grep -oE '[a-z0-9]{3,}' || true; } | LC_ALL=C sort -u
 }
 
+# n1_memory_stored_words <memory_dir> — title words of the stored ticket (empty when none).
+n1_memory_stored_words() {
+    local dir="${1%/}" stored
+    if [ -s "$dir/ticket.md" ]; then
+        # CR-2: compare against the stored **Title:** line only; the body inflates the hit rate.
+        stored=$({ grep -m1 '^\*\*Title:\*\*' "$dir/ticket.md" || true; } | _n1_title_words)
+        [ -n "$stored" ] || stored=$(_n1_title_words < "$dir/ticket.md")
+    else
+        stored=$({ grep -m1 '^# ' "$dir/overview.md" || true; } | _n1_title_words)
+    fi
+    printf '%s' "$stored"
+}
+
 # n1_memory_title_mismatch <memory_dir> <fresh_title>
 # Ticket-ID reuse predicate (NP-235, N1-56). rc 0 (stale) when <memory_dir>/overview.md exists and
 # fewer than 50% of <fresh_title>'s words (3+ chars) appear in the stored ticket.md **Title:** line (fallback: whole ticket.md,
@@ -174,13 +187,7 @@ n1_memory_title_mismatch() {
     [ -f "$ov" ] || return 1
     fwords=$(printf '%s\n' "$fresh" | _n1_title_words)
     [ -n "$fwords" ] || return 1
-    if [ -s "$dir/ticket.md" ]; then
-        # CR-2: compare against the stored **Title:** line only; the body inflates the hit rate.
-        stored=$({ grep -m1 '^\*\*Title:\*\*' "$dir/ticket.md" || true; } | _n1_title_words)
-        [ -n "$stored" ] || stored=$(_n1_title_words < "$dir/ticket.md")
-    else
-        stored=$({ grep -m1 '^# ' "$ov" || true; } | _n1_title_words)
-    fi
+    stored=$(n1_memory_stored_words "$dir")
     [ -n "$stored" ] || return 1
     total=$(printf '%s\n' "$fwords" | wc -l)
     hits=$(LC_ALL=C comm -12 <(printf '%s\n' "$fwords") <(printf '%s\n' "$stored") | wc -l)
@@ -217,7 +224,9 @@ n1_memory_reuse_check() {
         se=$(_n1_created_epoch "$stored")
     fi
     if ! n1_memory_title_mismatch "$dir" "$fresh"; then
-        if [ "$gate" = 1 ] && [ -f "$dir/overview.md" ] && [ -z "$stored" ] && [ -n "$fe" ]; then
+        if [ "$gate" = 1 ] && [ -f "$dir/overview.md" ] && [ -z "$stored" ] && [ -n "$fe" ] \
+            && [ -n "$(printf '%s\n' "$fresh" | _n1_title_words)" ] \
+            && [ -n "$(n1_memory_stored_words "$dir")" ]; then
             n1_write_frontmatter "$dir/overview.md" ticket_created "$3" >/dev/null 2>&1 || true
         fi
         return 0
