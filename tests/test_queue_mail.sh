@@ -370,6 +370,48 @@ test_failed_escalation_retries() {
     assert_eq "retry: delivered escalation stays deduped" 2 "$(calls)"
 }
 
+# N1-769 D3: Orca rejects the sender for good; logged once, never retried, dedupe key kept.
+SNA_OUT='{"ok":false,"error":{"code":"sender_not_assignee","message":"sender is not the assignee"}}'
+test_sender_not_assignee_permanent() {
+    local q; q=$(newq sna1 term_main)
+    reset_stub; export ORCA_STUB_OUT="$SNA_OUT"
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    retry "$q"
+    assert_eq "permanent: sent once, not retried" 1 "$(calls)"
+    assert_eq "permanent: one .mail-failed row" 1 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    has "permanent: row names the code" "sender_not_assignee" "$(cut -f5 "$q/.mail-failed")"
+    assert_eq "permanent: no pending row" no "$(nonempty "$q/.mail-pending")"
+    reset_stub
+}
+
+test_sender_not_assignee_escalated_keeps_key() {
+    local q; q=$(newq sna2 term_main)
+    reset_stub; export ORCA_STUB_OUT="$SNA_OUT"
+    ev "$q" escalated ticket=T-1 reason="same q" 2>/dev/null
+    ev "$q" escalated ticket=T-1 reason="same q" 2>/dev/null
+    assert_eq "permanent escalated: identical event not re-mailed" 1 "$(calls)"
+    assert_eq "permanent escalated: one .mail-failed row" 1 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    has "permanent escalated: dedupe key kept" "T-1" "$(cat "$q/.mail-relayed" 2>/dev/null)"
+    reset_stub
+}
+
+test_sender_not_assignee_stderr_fallback() {
+    local q; q=$(newq sna3 term_main)
+    reset_stub; export ORCA_STUB_RC=1 ORCA_STUB_ERR="error: sender_not_assignee"
+    ev "$q" stalled ticket=T-3 reason="no beacon" 2>/dev/null
+    assert_eq "permanent stderr: no pending row" no "$(nonempty "$q/.mail-pending")"
+    assert_eq "permanent stderr: one .mail-failed row" 1 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    reset_stub
+}
+
+test_other_error_code_still_retries() {
+    local q; q=$(newq sna4 term_main)
+    reset_stub; export ORCA_STUB_OUT='{"ok":false,"error":{"code":"timeout","message":"slow"}}'
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    assert_eq "other code: pending row kept for retry" 1 "$(wc -l < "$q/.mail-pending" | tr -d ' ')"
+    reset_stub
+}
+
 test_record_fail_closed() {
     local q out rc; q=$(newq rc1 term_main)
     mkdir "$q/.mail-relayed"; touch "$q/.mail-relayed/x"; chmod -w "$q/.mail-relayed" "$q"
@@ -520,6 +562,10 @@ test_runner_retry_wiring
 test_retry_recovers_work_file
 test_escalation_dedupe
 test_failed_escalation_retries
+test_sender_not_assignee_permanent
+test_sender_not_assignee_escalated_keeps_key
+test_sender_not_assignee_stderr_fallback
+test_other_error_code_still_retries
 test_record_fail_closed
 test_strip_and_cut
 test_background_send

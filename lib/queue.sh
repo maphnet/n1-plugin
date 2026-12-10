@@ -2470,8 +2470,9 @@ _n1_queue_mail_send() {
     # rc, 127 = no CLI, or a receipt with ok:false; receipt shape unverified) prints one stderr line (runner.log for
     # the runner) and appends ts, event, ticket, rc, reason to <queue_dir>/.mail-failed, which --status shows. Always rc 0.
     # N1-759: reason = first stderr line of the send (N1_ORCA_STDERR), else the receipt's error message; tabs and
-    # newlines become spaces, cut to 200 chars.
-    local dir="$1" ev="$2" t="$3" out rc=0 err reason=""; shift 3
+    # newlines become spaces, cut to 200 chars. N1-769: a sender_not_assignee failure is permanent (no key-drop, no
+    # .mail-pending row).
+    local dir="$1" ev="$2" t="$3" out rc=0 err reason="" perm=""; shift 3
     err=$(mktemp 2>/dev/null) || err=""
     out=$(N1_ORCA_STDERR="${err:-/dev/null}" n1_orca "$@") || rc=$?
     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
@@ -2482,14 +2483,20 @@ _n1_queue_mail_send() {
     fi
     echo "n1-queue: mail send failed ($ev $t rc=$rc)" >&2
     [ -n "$reason" ] || reason=$(jq -r '.error.message? // .error? // .message? // empty | strings' <<<"$out" 2>/dev/null | head -1)
+    # N1-769 D3: Orca rejects this sender for good (receipt error.code, or the stderr reason when rc != 0 prints no
+    # receipt): one .mail-failed row, no retry row, dedupe key kept so an identical event does not re-mail.
+    case "$reason $(jq -r '.error.code? // empty | strings' <<<"$out" 2>/dev/null)" in
+        *sender_not_assignee*) perm=1
+            case "$reason" in *sender_not_assignee*) ;; *) reason="sender_not_assignee: $reason" ;; esac ;;
+    esac
     reason=$(printf '%s' "$reason" | tr '\t\r\n' '   '); reason="${reason:0:200}"
     # A failed escalation must retry: drop its dedupe key (best-effort; a leftover key only suppresses one retry).
-    if [ "$ev" = escalated ] && [ -f "$dir/.mail-relayed" ]; then
+    if [ -z "$perm" ] && [ "$ev" = escalated ] && [ -f "$dir/.mail-relayed" ]; then
         awk -F'\t' -v t="$t" '$1 != t' "$dir/.mail-relayed" > "$dir/.mail-relayed.$$" \
             && mv "$dir/.mail-relayed.$$" "$dir/.mail-relayed" || rm -f "$dir/.mail-relayed.$$"
     fi
     # N1-759: a waking event is retried by n1_queue_mail_retry on a later runner tick (one append, race-safe enough).
-    if [ -n "${_N1_MAIL_RETRY:-}" ] && [ -n "${_N1_MAIL_JSON:-}" ]; then
+    if [ -z "$perm" ] && [ -n "${_N1_MAIL_RETRY:-}" ] && [ -n "${_N1_MAIL_JSON:-}" ]; then
         _n1_queue_mail_locked "$dir" _n1_queue_mail_append "$dir/.mail-pending" "${_N1_MAIL_ATT:-1}" "$_N1_MAIL_JSON" 2>/dev/null \
             || echo "n1-queue: mail retry row not saved ($ev $t)" >&2
     fi
