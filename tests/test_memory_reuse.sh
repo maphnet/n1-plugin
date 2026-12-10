@@ -240,4 +240,10 @@ assert_eq "2-arg call stays title-only" "$M/N733-10-old" "$(n1_memory_reuse_chec
 assert_eq "epoch: +0300 and Z forms agree" "$(_n1_created_epoch "$C1")" "$(_n1_created_epoch "$C1Z")"
 assert_eq "epoch: garbage is empty" "" "$(_n1_created_epoch "tomorrow")"
 
+# 34. Wiring (N1-733): resume.md passes the fresh created file as the 3rd arg and removes it
+RESUME="$REPO_ROOT/skills/n1-start/procedures/resume.md"
+assert_eq "resume.md passes .fresh-created- to n1_memory_reuse_check" "1" \
+    "$(grep -c 'n1_memory_reuse_check "$N1_HOME/memory/$ID" .*\.fresh-created-\$ID\.txt' "$RESUME")"
+assert_eq "resume.md removes the fresh created file" "1" "$(grep -c '^rm -f .*\.fresh-created-\$ID\.txt' "$RESUME")"
+
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]

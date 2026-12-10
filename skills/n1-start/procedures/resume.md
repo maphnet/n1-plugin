@@ -19,17 +19,17 @@ Check if `$N1_HOME/memory/<input>/overview.md` exists.
 source ~/.n1/preamble.sh
 TYPE=$(n1_read_type "$N1_HOME/memory/$ID/overview.md")
 ```
-**ID reuse check** — if `<input>` is a tracker ID and `readTicket` is configured, at any `step` (a reused key's old run can stop at `finish` or `investigation-deliverable`, N1-56): fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` (a sibling of `$N1_HOME/memory/$ID/`, so an archive can't sweep it in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
+**ID reuse check** — if `<input>` is a tracker ID and `readTicket` is configured, at any `step` (a reused key's old run can stop at `finish` or `investigation-deliverable`, N1-56): fetch the ticket (error → skip) and write its title to `$N1_HOME/memory/.fresh-title-$ID.txt` and its `created` field to `$N1_HOME/memory/.fresh-created-$ID.txt` (siblings of `$N1_HOME/memory/$ID/`, so an archive can't sweep them in) via the file-write mechanism, never a shell string (untrusted text, NP-203 SEC-1).
 ```bash
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/memory.sh"
 STEP=$(n1_read_frontmatter "$N1_HOME/memory/$ID/overview.md" "step")
-ARCHIVED=$(n1_memory_reuse_check "$N1_HOME/memory/$ID" "$(cat "$N1_HOME/memory/.fresh-title-$ID.txt")")
-rm -f "$N1_HOME/memory/.fresh-title-$ID.txt"
+ARCHIVED=$(n1_memory_reuse_check "$N1_HOME/memory/$ID" "$(cat "$N1_HOME/memory/.fresh-title-$ID.txt")" "$(cat "$N1_HOME/memory/.fresh-created-$ID.txt" 2>/dev/null)")
+rm -f "$N1_HOME/memory/.fresh-title-$ID.txt" "$N1_HOME/memory/.fresh-created-$ID.txt"
 case "$STEP" in done|finish|investigation-deliverable) [ -n "$ARCHIVED" ] && n1_archive_stale_branch "<TARGET>" "${ARCHIVED##*/$ID}" ;; esac
 echo "ARCHIVED=$ARCHIVED"
 ```
-`<TARGET>` is the working branch for `<ID>` (as in `workspace-isolation.md`); renaming it keeps the new ticket off the old commits. Only a finished run (`done`, `finish`, `investigation-deliverable`) gets the branch/worktree rename: an in-flight step may be a retitled live run, whose worktree and PR branch must not move (memory is still archived, as a rename). Non-empty `ARCHIVED`: tell the user old memory moved there, continue as **Not exists**. Empty `ARCHIVED` (including a failed archive move): resume as today.
+`<TARGET>` is the working branch for `<ID>` (as in `workspace-isolation.md`); renaming it keeps the new ticket off the old commits. Only a finished run (`done`, `finish`, `investigation-deliverable`) gets the branch/worktree rename: an in-flight step keeps its worktree and PR branch. Archiving needs a title mismatch and a different `created` than overview `ticket_created` (N1-733): a retitled live ticket keeps its memory, and memory without `ticket_created` is kept (backfilled when the title matches). Non-empty `ARCHIVED`: tell the user old memory moved there, continue as **Not exists**. Empty `ARCHIVED` (including a failed archive move): resume as today.
 
 Step `escalated` + non-headless: print `## Escalations`, move to `inProgress` (if `tracker.statuses.blocked` set), reset step per `procedures/autonomy-headless.md`.
 
