@@ -241,13 +241,17 @@ n1_orca_link() {
 
 n1_orca_rm() {
     # Usage: n1_orca_rm <abs-path> — remove an Orca-owned worktree through Orca (never --force).
-    # Prints a one-line reason and returns 1 on failure. Only n1_finish_cleanup (via n1_clean_ticket) calls this;
-    # the tail-worker is denied it (hooks/enforce-agent-policy.py TAIL_DENY_RE).
+    # Prints a one-line reason on failure: rc 2 when Orca refuses because the caller's terminal or session belongs to the
+    # target workspace (N1-753; the removal is deferred to a caller outside it), else rc 1. Only n1_finish_cleanup (via
+    # n1_clean_ticket) calls this; the tail-worker is denied it (hooks/enforce-agent-policy.py TAIL_DENY_RE).
     local p="${1:-}" out
     case "$p" in /*) ;; *) echo "invalid path"; return 1 ;; esac
     n1_orca_owns "$p" || { echo "not a workspace-manager worktree"; return 1; }
     out=$(N1_ORCA_TIMEOUT=60 n1_orca worktree rm --worktree "path:$p") && return 0
     jq -r '.error.message // empty' <<<"$out" 2>/dev/null | head -1
+    # The JSON field carrying the refusal code is unverified, so the whole raw reply is matched (code in any field, or
+    # the live terminal-variant message).
+    grep -qE 'caller_(terminal|session)_in_target_workspace|belongs to the workspace being removed' <<<"$out" && return 2
     return 1
 }
 

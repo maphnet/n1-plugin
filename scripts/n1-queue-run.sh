@@ -129,6 +129,10 @@ ev() { n1_queue_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$@"; }
 # N1-676 D3: merge poll interval; N1_QUEUE_TEST_MERGE_POLL_SECS is a test-only override.
 MERGE_POLL_SECS=300; [[ "${N1_QUEUE_TEST_MERGE_POLL_SECS:-}" =~ ^[0-9]+$ ]] && MERGE_POLL_SECS=$N1_QUEUE_TEST_MERGE_POLL_SECS
 LAST_MERGE_POLL=0
+# N1-753: bounded end-of-run wait for the n1-clean sessions this run launched (clean_wait); N1_QUEUE_TEST_CLEAN_WAIT_SECS
+# is a test-only override of the timeout (poll 1 s).
+CLEAN_WAIT_SECS=300 CLEAN_POLL_SECS=5 CLEAN_LEFT=""
+[[ "${N1_QUEUE_TEST_CLEAN_WAIT_SECS:-}" =~ ^[0-9]+$ ]] && { CLEAN_WAIT_SECS=$N1_QUEUE_TEST_CLEAN_WAIT_SECS; CLEAN_POLL_SECS=1; }
 hb_rebase() {   # N1-315: <ticket> — a wait the worker cannot beacon through (parked question, usage limit) must not age its beacon
     local p=-
     IFS=$'\t' read -r _ p 2>/dev/null < "$N1_QUEUE_DIR/.hb-$1" || p=-
@@ -577,7 +581,7 @@ chain_merged() {
 
 # chain_clean <num> <ticket> <repo> <n1-home> — N1-339: launch one background `n1-clean --ticket <ticket>` for a merged
 # row whose overview does not yet show its branch deleted. Fire and forget: results land in the overview Cleanup
-# line and a ticket_cleanup event. .cleaned-<ticket> (line 1 run id, line 2 launched) is written before the launch, so it
+# line and a ticket_cleanup event. .cleaned-<ticket> (line 1 run id, line 2 launched, line 3 the row's overview, read by clean_wait) is written before the launch, so it
 # runs once per run, also across a runner restart. The runner removes nothing itself. Runs only when chain_authorized holds (mergeOnFinish and fullAuto).
 chain_clean() {
     local marker="$N1_QUEUE_DIR/.cleaned-$2" out sid
@@ -585,15 +589,42 @@ chain_clean() {
     chain_authorized "$4" || return 0
     n1_queue_cleanup_needed "$4/memory/$2/overview.md" || return 0
     [ "$(head -n1 "$marker" 2>/dev/null)" = "$RUN_ID" ] && return 0
-    printf '%s\nlaunched\n' "$RUN_ID" > "$marker"
+    printf '%s\nlaunched\n%s\n' "$RUN_ID" "$4/memory/$2/overview.md" > "$marker"
     if out=$(bash -c "$(n1_queue_clean_cmd "$3" "$2" sonnet "$RUN_ID" "n1-${QUEUE_ID}-$2-$1-clean")" </dev/null 2>&1) \
         && sid=$(n1_queue_parse_launch "$out") && [ -n "$sid" ]; then
+        printf '%s\n' "$sid" >> "$marker"   # line 4: the launched session, read by clean_wait
         echo "[$1] $2 n1-clean launched ($sid)"
     else
         rm -f "$marker"
         ev ticket_cleanup ticket="$2" outcome=failed reason="launch-failed"
         echo "[$1] $2 n1-clean launch-failed (run /n1:n1-clean --ticket $2)"
     fi
+}
+
+# clean_wait — N1-753: end of run, before the digest: wait up to CLEAN_WAIT_SECS for each n1-clean this run launched
+# (.cleaned-<ticket> with line 1 this run id and line 3 an overview path) until its overview Cleanup line shows
+# branch:deleted|none, or its launched session (line 4) is no longer live (done/failed: a kept or skipped result is final).
+# Sets CLEAN_LEFT to the tickets still pending at the timeout. No such marker: returns at once.
+# A marker from another run or without line 3 (older runner) is not waited on.
+clean_wait() {
+    local waited=0 m ov pending agents="" csid
+    while :; do
+        pending=""
+        agents=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) && printf '%s' "$agents" | jq -e . >/dev/null 2>&1 || agents=""
+        for m in "$N1_QUEUE_DIR"/.cleaned-*; do
+            [ -f "$m" ] && [ "$(sed -n 1p "$m")" = "$RUN_ID" ] || continue
+            ov=$(sed -n 3p "$m"); [ -n "$ov" ] || continue
+            csid=$(sed -n 4p "$m")
+            if [ -n "$agents" ] && [ -n "$csid" ]; then
+                case "$(n1_queue_bg_state "$agents" "$csid")" in done|failed) continue ;; esac
+            fi
+            n1_queue_cleanup_needed "$ov" && pending="$pending${pending:+, }${m##*/.cleaned-}"
+        done
+        [ -n "$pending" ] || return 0
+        [ "$waited" -ge "$CLEAN_WAIT_SECS" ] && { CLEAN_LEFT="$pending"; return 0; }
+        nap "$CLEAN_POLL_SECS"
+        waited=$((waited + CLEAN_POLL_SECS))
+    done
 }
 
 # chain_finish_merged <num> <ticket> <repo> <n1-home> — N1-478 (Orca only): a PR merged outside the worker (the user merged
@@ -2244,6 +2275,10 @@ if [ -n "$RUN_MODE" ]; then final_prs; fi
 # digest and queue_done, so queue_done stays the queue's last event. force: this runner's own pid is still set.
 # Not in integration-branch runs: reconcile accepts a PR merged into any base, but those rows are merged only into SB (story_merge).
 if [ -z "$RUN_MODE" ]; then n1_queue_reconcile "$QUEUE" force || true; fi
+# N1-753: the last clean can launch above; wait (bounded) for the launched ones so a check right after queue_done finds
+# no leftover worktree. A timeout names the rows in queue_done's reason (it stays the last event).
+clean_wait
+[ -z "$CLEAN_LEFT" ] || echo "n1-clean still running after ${CLEAN_WAIT_SECS}s: $CLEAN_LEFT"
 count_rows() { n1_queue_pending_rows "$QUEUE" "$1" | wc -l | tr -d ' '; }
 NOPR=$(count_rows no-pr)
 # N1-616: a pr row whose review FAILed at the fix cap waits for a human: count it as awaiting, not as PR.
@@ -2254,6 +2289,7 @@ FW=$(n1_queue_final_prs "$QUEUE" "$N1_QUEUE_DIR/events.jsonl" "$RUN_ID" | awk -F
 # N1-752: a pr row whose Runs Outcome is merged has landed (Plan Status stays pr): count it as merged, not as PR. RF excludes merged rows.
 MG=$(n1_queue_merged_rows "$QUEUE" | wc -l | tr -d ' ')
 DIGEST="$(( $(count_rows pr) - MG - RF )) PR / $([ "$MG" = 0 ] || printf '%s merged / ' "$MG")$([ "$NOPR" = 0 ] || printf '%s no-PR / ' "$NOPR")$(( $(count_rows 'awaiting-human|escalated') + RF + FW )) awaiting / $(count_rows failed) failed"
+[ -z "$CLEAN_LEFT" ] || DIGEST="$DIGEST; cleanup pending: $CLEAN_LEFT"
 # N1-270: close the runner's coordinator terminal unless a row still waits on an answer (--answer replies from it,
 # and the waiting worker's next message must still land in a terminal that discards the nudge). A crash or halt
 # leaves it open on purpose.

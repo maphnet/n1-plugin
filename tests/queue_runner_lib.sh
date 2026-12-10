@@ -176,6 +176,11 @@ case "$1" in
             fi ;;
         esac
         t="${prompt##* }"
+        # N1-753: a launched n1-clean (<name>-clean) finishes at once: it writes branch:deleted into the child's overview
+        # (the runner's end-of-run clean wait reads it). $D/clean-hang.<t> keeps the clean unfinished.
+        case "$name" in *-clean)
+            [ -f "$D/clean-hang.$t" ] || { mkdir -p "$FAKE_N1H/memory/$t"; printf -- '- **Cleanup:** worktree:removed, branch:deleted (/w)\n' >> "$FAKE_N1H/memory/$t/overview.md"; } ;;
+        esac
         grep '^queue_tag_removed:' "$FAKE_N1H/memory/$t/overview.md" > "$D/flag.$t" 2>/dev/null || true
         n=$(( $(cat "$D/seq" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$D/seq"
         printf '%08x' "$n" > "$D/id.$name"
