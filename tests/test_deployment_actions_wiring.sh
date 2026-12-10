@@ -286,6 +286,69 @@ check "parse include prod: nothing deferred" "^deferred:0$" <(printf '%s\n' "$ou
 export GH_BODY="$T/body-rel.md"
 check "Parse documents prod-row deferral" 'name prod and no dev environment' "$P"
 
+# --- behavior (N1-730): with RELEASE_ROWS=include, a before/after row that names dev/development and no prod
+# goes to "$OUT.dev" and prints dev-leftover lines; both-named, env-neutral and Before release rows stay in OUT.
+# defer mode prints no dev-leftover line and writes nothing to .dev.
+cat > "$T/body-dev.md" <<'EOF'
+## Deployment Actions
+
+### Before deploy
+- [ ] Manual: restart dev worker
+- [ ] `echo before`
+
+### Before release
+- [ ] Manual: reset dev cache
+
+### After deploy
+- [ ] Manual: verify on development
+- [ ] Manual: dev smoke, then prod
+- [ ] `./seed --env dev >/dev/null`
+- [ ] `echo done >/dev/null`
+- [ ] Manual: seed pre-prod data
+- [x] Manual: dev already done
+EOF
+export GH_BODY="$T/body-dev.md" GH_EDITED="$T/edited-dev.md"
+
+out=$(run6 include)
+check "parse include dev: unticked excludes dev-only rows" "^unticked:5$" <(printf '%s\n' "$out")
+check "parse include dev: nothing deferred" "^deferred:0$" <(printf '%s\n' "$out")
+check "parse include dev: counts dev leftovers" "^dev-leftover:3$" <(printf '%s\n' "$out")
+check "parse include dev: lists the Before deploy dev row with its phase" '^dev-leftover #7 before Manual: restart dev worker$' <(printf '%s\n' "$out")
+check "parse include dev: lists the After deploy development row" '^dev-leftover #7 after Manual: verify on development$' <(printf '%s\n' "$out")
+[ "$(sed -n 1p "$TSV6.dev" 2>/dev/null)" = "$(printf '7\tbefore\tbefore\tManual: restart dev worker')" ] \
+    && echo "PASS: parse include dev: .dev row 1 keeps phase before" || { echo "FAIL: parse include dev: .dev row 1"; FAIL=1; }
+[ "$(sed -n 3p "$TSV6.dev" 2>/dev/null)" = "$(printf '7\tafter\tafter\t`./seed --env dev >/dev/null`')" ] \
+    && echo "PASS: parse include dev: /dev/null mask keeps --env dev row dev-only" || { echo "FAIL: parse include dev: .dev row 3"; FAIL=1; }
+if grep -qE 'restart dev worker|verify on development|seed --env dev' "$TSV6" 2>/dev/null; then
+    echo "FAIL: parse include dev: dev-only row leaked into OUT"; FAIL=1
+else echo "PASS: parse include dev: OUT holds no dev-only row"; fi
+for row in "$(printf '7\tbefore\tbefore\t`echo before`')" "$(printf '7\trelease\tbefore\tManual: reset dev cache')" \
+    "$(printf '7\tafter\tafter\tManual: dev smoke, then prod')" "$(printf '7\tafter\tafter\t`echo done >/dev/null`')" \
+    "$(printf '7\tafter\tafter\tManual: seed pre-prod data')"; do
+    grep -qxF -- "$row" "$TSV6" 2>/dev/null \
+        && echo "PASS: parse include dev: kept '$(printf '%s' "$row" | cut -f4-)'" || { echo "FAIL: parse include dev: '$(printf '%s' "$row" | cut -f4-)' not in OUT"; FAIL=1; }
+done
+
+sed -n 1p "$TSV6.dev" > "$TSV7"
+rm -f "$T/edited-dev.md"
+out=$(run7)
+check "tick dev leftover: reports success" "^ticked:#7$" <(printf '%s\n' "$out")
+[ "$(grep -A1 '^### Before deploy' "$T/edited-dev.md" 2>/dev/null | tail -1)" = '- [x] Manual: restart dev worker' ] \
+    && echo "PASS: tick dev leftover: flips the Before deploy line" || { echo "FAIL: tick dev leftover: line not flipped"; FAIL=1; }
+
+out=$(run6 defer)
+check "parse defer dev: every before/after row stays" "^unticked:7$" <(printf '%s\n' "$out")
+check "parse defer dev: Before release row deferred" "^deferred:1$" <(printf '%s\n' "$out")
+if printf '%s\n' "$out" | grep -q '^dev-leftover'; then echo "FAIL: parse defer dev: printed dev-leftover"; FAIL=1
+else echo "PASS: parse defer dev: no dev-leftover output"; fi
+[ ! -s "$TSV6.dev" ] && echo "PASS: parse defer dev: .dev is empty" || { echo "FAIL: parse defer dev: .dev has rows"; FAIL=1; }
+
+export GH_BODY="$T/body-prod.md"
+out=$(run6 include)
+check "parse include prod: dev-leftover:0 when no dev-only row" "^dev-leftover:0$" <(printf '%s\n' "$out")
+export GH_BODY="$T/body-rel.md" GH_EDITED="$T/edited-rel.md"
+check "Parse documents the dev-only split" 'name dev or development and no prod' "$P"
+
 # --- agents
 TW=$(split_cat "$T/tw.md" TW)
 check "tech-writer template has Deployment Actions" "^## Deployment Actions" "$TW"
