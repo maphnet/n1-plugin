@@ -42,8 +42,7 @@ fi
 echo "gh:$G branch=$B"
 P=$(c git.prMode); [ -n "$P" ] || { [ "$(c git.draftPR)" = false ] && P=ready || P=draft; }
 echo "id=$ID prMode=$P${Q:+ queue-key:$Q}"
-for k in finishWork.{mergeMethod,deployWatch.workflowName} delivery.mode git.{defaultBranch,branchPattern} tracker.{mcp,versionMcp,statuses.done} release.enabled; do echo "$k=$(c $k)"; done
-echo "tracker.operations=$(n1_config_ops .tracker.operations)"
+for k in finishWork.{mergeMethod,deployWatch.workflowName} delivery.mode git.{defaultBranch,branchPattern} tracker.{mcp,statuses.done} release.enabled; do echo "$k=$(c $k)"; done
 [ -z "${N1_QUEUE_RUN_ID:-}" ] || echo queue-run:yes; [ "${N1_HEADLESS:-}" != 1 ] || echo headless:yes
 [ "$(n1_merge_authorized)" = true ] && echo merge-on-finish:yes; [ "$CH" != yes ] || echo chained:yes
 RA=(); H=no; [ "$R" = false ] && [ "$(n1_post_deploy_verification_enabled)" = false ] && H=yes

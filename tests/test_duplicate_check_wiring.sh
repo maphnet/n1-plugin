@@ -116,11 +116,9 @@ check "n1-queue intake hands matches to plan-time resolution" "CONTEXT=queue-pla
 check "n1-queue blocker check still present" "^## Blocker check" skills/n1-queue/steps/intake.md
 check "n1-queue blocker check still excludes blocked candidates" "excluded with reason .blocked by <ID>." skills/n1-queue/steps/intake.md
 
-check "NP-239: n1-finish resolves link op from linkIssues" "tracker\.operations\.linkIssues" skills/n1-finish/steps/05-telemetry-followup.md
-check "NP-239: n1-finish maps Relates to the relates to YouTrack command" "Map \`Relates\` .+ \`relates to\`" skills/n1-finish/steps/05-telemetry-followup.md
+check "N1-757 D6: n1-finish links via jcm_addIssueLink, new ticket as source" 'jcm_addIssueLink. with .issueKey: <new ticket ID>., .targetIssueKey: <ID>., .linkType: "Relates".' skills/n1-finish/steps/05-telemetry-followup.md
 check "NP-239: n1-finish warns instead of skipping silently on link failure" "Could not link .+ → .+:" skills/n1-finish/steps/05-telemetry-followup.md
 check "NP-239: investigation-deliverable resolves link op from linkIssues" "tracker\.operations\.linkIssues" skills/n1-start/steps/investigation-deliverable.md
-check "NP-239 fix: n1-finish Jira link payload includes cloudId" "cloudId\`, \`inwardIssue" skills/n1-finish/steps/05-telemetry-followup.md
 check "NP-239 fix: investigation-deliverable Jira link payload includes cloudId" "cloudId\`, \`inwardIssue" skills/n1-start/steps/investigation-deliverable.md
 
 # N1-231: shared blocker-check lookup

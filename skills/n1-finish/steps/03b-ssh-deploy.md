@@ -91,7 +91,7 @@ Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `d
    n1_delivery_runbook "<ID>" "<SHA>" "<FIRST>" "$ROWS"
    ```
    `<FIRST>` is empty unless the calling path names a value (N1-51). Empty keeps the saved multi-step position when it was saved for `<SHA>` (headless runs, `pr-lookup:failed`, `fetch-failed`, `WALK=aborted`); only the multi-step verify failure passes `0`, and the checkout-failed and Abort paths pass `<K>`.
-2. When `tracker.mcp` is set, post a short comment via `mcp__<tracker.mcp>__<operations.addComment>`: `N1: Deploy pending — resume with /n1:n1-finish <ID> (runbook in N1 memory).` Never post the runbook content or the `delivery.command`/`delivery.steps`/`delivery.verifyCommand` text itself — it may contain hosts, paths, or secrets, and the runbook is local-only. When `operations.getComments` exists, skip the comment if an identical one is already present. If the tracker call fails, warn and continue; never block.
+2. When `tracker.mcp` is set, post a short comment via `mcp__<tracker.mcp>__jcm_addComment`: `N1: Deploy pending — resume with /n1:n1-finish <ID> (runbook in N1 memory).` Never post the runbook content or the `delivery.command`/`delivery.steps`/`delivery.verifyCommand` text itself — it may contain hosts, paths, or secrets, and the runbook is local-only. Skip the comment if an identical one is already present in the `jcm_getIssue` comments. If the tracker call fails, warn and continue; never block.
 3. Add this line to the `## Finish` section of overview.md: `- **Delivery:** pending (runbook: memory/<ID>/runbook.md)`.
 4. Do **not** close the ticket. Skip the rest of Step 4 and Step 5 and go to Step 6 (the runbook already lists the After deploy rows).
 
