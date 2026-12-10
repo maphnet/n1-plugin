@@ -39,6 +39,7 @@ test_bg_chain_merges() {
     assert_eq "N1-339: clean session is an unattended queue run" "1,$(n1_read_frontmatter "$tmp/queue.md" run_id)" \
         "$(jq -r '[.env.N1_HEADLESS,.env.N1_QUEUE_RUN_ID]|join(",")' "$tmp/fake/settings.n1-bgq-T-B-2-clean")"
     assert_eq "N1-339: marker run id and state" "$(n1_read_frontmatter "$tmp/queue.md" run_id),launched" "$(head -n2 "$tmp/.cleaned-T-B" | paste -sd,)"
+    assert_eq "N1-753: marker line 3 is the overview" "$tmp/n1home/memory/T-B/overview.md" "$(sed -n 3p "$tmp/.cleaned-T-B")"
     assert_eq "N1-339: runner.log line" yes "$(grep -q 'T-B n1-clean launched' "$tmp/output.txt" && echo yes || echo no)"
     rm -rf "$tmp"
 }

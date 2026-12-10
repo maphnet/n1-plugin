@@ -1313,6 +1313,56 @@ test_orca_fin_working_merge_waits() {
     rm -rf "$tmp"
 }
 
+# N1-753: queue_done waits, bounded, for the n1-clean this run launched. A clean that never finishes times out:
+# queue_done is still the last event and its reason names the row; a marker from another run is ignored.
+test_orca_clean_wait_timeout() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.autonomy.fullAuto = true | .finishWork.mergeOnFinish = true | .queue.subtaskTimeoutMinutes = 10'
+    echo OPEN > "$tmp/fake/gh-state"; printf 'OPEN\nOPEN\nMERGED\n' > "$tmp/fake/gh-state-seq"
+    echo "working working working done" > "$tmp/fake/states.T-A.fin"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
+    touch "$tmp/fake/clean-hang.T-A"
+    printf 'OLD\nlaunched\n%s\n' "$tmp/n1home/memory/T-Z/overview.md" > "$tmp/.cleaned-T-Z"
+    assert_eq "clean-wait-timeout: exit 0" "0" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_CLEAN_WAIT_SECS=2)"
+    assert_eq "clean-wait-timeout: n1-clean launched" "1" "$(count_x "$tmp/fake/events" 'launch n1-oq-T-A-1-clean')"
+    assert_eq "clean-wait-timeout: marker line 3 is the overview" "$tmp/n1home/memory/T-A/overview.md" "$(sed -n 3p "$tmp/.cleaned-T-A")"
+    assert_eq "clean-wait-timeout: queue_done names the pending row" yes \
+        "$(jq -r 'select(.event == "queue_done") | .reason' "$tmp/events.jsonl" | grep -q '; cleanup pending: T-A$' && echo yes || echo no)"
+    assert_eq "clean-wait-timeout: queue_done is the last event" "queue_done" "$(jq -rs 'map(.event) | last' "$tmp/events.jsonl")"
+    assert_eq "clean-wait-timeout: runner.log names the row" yes \
+        "$(grep -q 'n1-clean still running after 2s: T-A' "$tmp/output.txt" && echo yes || echo no)"
+    rm -rf "$tmp"
+}
+
+# N1-753: a clean that finishes while the runner waits ends the wait with no pending note.
+test_orca_clean_wait_finishes() {
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
+    cfg_set "$tmp" '.autonomy.fullAuto = true | .finishWork.mergeOnFinish = true | .queue.subtaskTimeoutMinutes = 10'
+    echo OPEN > "$tmp/fake/gh-state"; printf 'OPEN\nOPEN\nMERGED\n' > "$tmp/fake/gh-state-seq"
+    echo "working working working done" > "$tmp/fake/states.T-A.fin"
+    printf -- '---\nstep: pr\n---\n## Pending\npr_url: https://github.com/o/r/pull/7\n' > "$tmp/fake/overview.T-A"
+    touch "$tmp/fake/clean-hang.T-A"
+    # The first poll sleep after the clean launch plays the clean finishing late.
+    cat > "$tmp/bin/sleep" <<'EOF'
+#!/bin/sh
+if [ ! -f "$FAKE_DIR/late-done" ] && grep -q 'T-A n1-clean launched' "$FAKE_DIR/../output.txt" 2>/dev/null; then
+    touch "$FAKE_DIR/late-done"
+    printf -- '- **Cleanup:** worktree:removed, branch:deleted (/w)\n' >> "$FAKE_N1H/memory/T-A/overview.md"
+    echo "late-clean" >> "$FAKE_DIR/events"
+fi
+exit 0
+EOF
+    chmod +x "$tmp/bin/sleep"
+    assert_eq "clean-wait-finishes: exit 0" "0" "$(run_orca_queue "$tmp" N1_QUEUE_TEST_CLEAN_WAIT_SECS=30)"
+    assert_eq "clean-wait-finishes: the late clean ran" "1" "$(count_x "$tmp/fake/events" 'late-clean')"
+    assert_eq "clean-wait-finishes: no pending note" no \
+        "$(jq -r 'select(.event == "queue_done") | .reason' "$tmp/events.jsonl" | grep -q 'cleanup pending' && echo yes || echo no)"
+    assert_eq "clean-wait-finishes: no timeout line" no "$(grep -q 'n1-clean still running' "$tmp/output.txt" && echo yes || echo no)"
+    rm -rf "$tmp"
+}
+
 # N1-422 review. Bug caught: after MERGED any non-working state, including a transient "missing", ended the wait and
 # let the runner's cleanup overlap a finish session that was still cleaning up. Missing keeps the BG_POLL_GRACE.
 test_orca_fin_merged_missing_grace() {
@@ -1644,6 +1694,8 @@ test_orca_chain_after_settle
 test_orca_fin_blocked_sees_merge
 test_orca_fin_blocked_pr_closed
 test_orca_fin_working_merge_waits
+test_orca_clean_wait_timeout
+test_orca_clean_wait_finishes
 test_orca_fin_merged_missing_grace
 test_orca_fallback_bg
 test_orca_tick_cap
