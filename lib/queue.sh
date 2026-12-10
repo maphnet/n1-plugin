@@ -2360,19 +2360,27 @@ _n1_queue_final_wait_text() {
         "${target:+; review and merge it, then /n1:n1-finish $target}"
 }
 
-_n1_queue_mail_type() {
-    # Usage: _n1_queue_mail_type <event> <outcome> <reason> — N1-726 D1: the Orca message type for one queue event:
-    # escalation (wakes the idle session), status (passive), or nothing (no mail). The event set mirrors what
-    # n1_queue_watch prints (D5); answer_delivered is written by the main session's own --answer, so it sends nothing.
-    # An unknown ticket_finished outcome is passive, so a new outcome never wakes the session by accident.
-    # Live probe (AC1): not run yet; D1 defaults.
+_n1_queue_mail_class() {
+    # Usage: _n1_queue_mail_class <event> <outcome> <reason> — N1-726 D1 / N1-769: waking (sent with --priority high
+    # and retried by N1-759), passive, or nothing (no mail). The event set mirrors what n1_queue_watch prints (D5);
+    # answer_delivered is written by the main session's own --answer, so it sends nothing. An unknown ticket_finished
+    # outcome is passive, so a new outcome never wakes the session by accident.
     case "$1" in
-        escalated|worker_owed|stalled|halted|queue_done) echo escalation ;;
-        worker_stopped) case "$3" in 'stopped (errored)'*) echo escalation ;; esac ;;
-        ticket_finished) case "$2" in pr|failed|stopped) echo escalation ;; *) echo status ;; esac ;;
-        answered|escalation_retracted|ticket_comment|ticket_replan|slot_held|ticket_add_rejected) echo status ;;
-        final_pr_merge) [ "$2" != waits ] || echo status ;;   # N1-708: a waiting final PR; merged sends nothing
+        escalated|worker_owed|stalled|halted|queue_done) echo waking ;;
+        worker_stopped) case "$3" in 'stopped (errored)'*) echo waking ;; esac ;;
+        ticket_finished) case "$2" in pr|failed|stopped) echo waking ;; *) echo passive ;; esac ;;
+        answered|escalation_retracted|ticket_comment|ticket_replan|slot_held|ticket_add_rejected) echo passive ;;
+        final_pr_merge) [ "$2" != waits ] || echo passive ;;   # N1-708: a waiting final PR; merged sends nothing
     esac
+    return 0
+}
+
+_n1_queue_mail_type() {
+    # Usage: _n1_queue_mail_type <event> <outcome> <reason> — N1-769: the Orca message type, status for every mailed
+    # event (empty = no mail). Orca rejects --type escalation from the runner, which holds no Dispatch
+    # (error.code sender_not_assignee, queue list-5593ed82, Orca 1.4.299); waking events add --priority high instead.
+    # Live probe (AC1): not run yet; D1 defaults.
+    [ -n "$(_n1_queue_mail_class "$@")" ] && echo status
     return 0
 }
 
@@ -2495,7 +2503,7 @@ _n1_queue_mail() {
     # The send runs in the background (n1_orca blocks up to N1_ORCA_TIMEOUT s); N1_QUEUE_MAIL_SYNC=1 (tests) waits.
     # ponytail: the runner and the sweep can race on .mail-relayed and background sends can reorder; worst case one
     # duplicate or out-of-order mail. Serialize through a per-queue lock if that is observed.
-    local dir="${1%/*}" to ev t out pr s reason full ts type text key subj rel
+    local dir="${1%/*}" to ev t out pr s reason full ts cls text key subj rel
     [ -f "$dir/queue.md" ] || return 0
     to=$(n1_read_frontmatter "$dir/queue.md" mail_handle 2>/dev/null)
     _n1_queue_mail_ok_handle "$to" || return 0
@@ -2507,8 +2515,8 @@ _n1_queue_mail() {
         answered|answer_delivered|unblocked|escalation_retracted)   # a re-ask after these mails again (watch: relayed)
             if [ -f "$rel" ]; then awk -F'\t' -v t="$t" '$1 != t' "$rel" > "$rel.$$" && mv "$rel.$$" "$rel"; fi ;;
     esac
-    type=$(_n1_queue_mail_type "$ev" "$out" "$reason")
-    [ -n "$type" ] || return 0
+    cls=$(_n1_queue_mail_class "$ev" "$out" "$reason")
+    [ -n "$cls" ] || return 0
     # N1-761: a closed event carrying a pr (n1_queue_finish_event reads it from overview.md) is not mailed: the
     # runner's merged mail is the one finished mail, whatever the arrival order.
     [ "$ev" = ticket_finished ] && [ "$out" = closed ] && [ -n "$pr" ] && return 0
@@ -2523,14 +2531,16 @@ _n1_queue_mail() {
     # N1-759: context for _n1_queue_mail_send (dynamic scope, also seen by the background subshell): a failed waking
     # send other than escalated (own key-drop retry) is saved to .mail-pending with its attempt number.
     local _N1_MAIL_JSON="$2" _N1_MAIL_ATT="${_N1_MAIL_ATT:-1}" _N1_MAIL_RETRY="" _N1_MAIL_HINTED="" hint
-    [ "$type" = escalation ] && [ "$ev" != escalated ] && _N1_MAIL_RETRY=1
+    [ "$cls" = waking ] && [ "$ev" != escalated ] && _N1_MAIL_RETRY=1   # N1-769 D2: keyed on the event, not the type
     # halted/queue_done end the runner, so no later tick retries: hint (and drop) every pending row (cap 0).
     local hcap="$_N1_QUEUE_MAIL_RETRY_CAP"
     case "$ev" in halted|queue_done) hcap=0 ;; esac
     hint=$(_n1_queue_mail_hint "$dir" "$hcap")
     [ -n "$hint" ] && { text="$text"$'\n'"$hint"; _N1_MAIL_HINTED="$hcap"; }
     subj="n1-queue ${dir##*/}: ${t:+$t }$ev"; subj="${subj:0:100}"
-    local -a a=(orchestration send --to "$to" --type "$type" --subject "$subj" --body "$text")
+    # N1-769: every queue mail is status (Orca rejects the runner's escalation: sender_not_assignee); waking adds high.
+    local -a a=(orchestration send --to "$to" --type status --subject "$subj" --body "$text")
+    [ "$cls" = waking ] && a+=(--priority high)
     _n1_queue_mail_ok_handle "${ORCA_TERMINAL_HANDLE:-}" && a+=(--from "$ORCA_TERMINAL_HANDLE")
     if [ "${N1_QUEUE_MAIL_SYNC:-}" = 1 ]; then
         _n1_queue_mail_send "$dir" "$ev" "$t" "${a[@]}"
