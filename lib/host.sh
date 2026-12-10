@@ -256,17 +256,21 @@ n1_orca_rm() {
 }
 
 n1_orca_handoff() {
-    # Usage: n1_orca_handoff <ID> <type|""> create|launch [abs-path]
+    # Usage: n1_orca_handoff <ID> <type|""> create|launch [abs-path] [abs-repo]
+    # abs-repo (create only, N1-784): the workspace is created in that repo (--repo path:<dir>); the caller sets N1_HOME to that repo's home.
     # Hands the run to a fresh agent in an Orca workspace. Prints exactly one line:
     #   handoff:ok <workspace-name> <agent-handle> | handoff:failed (<reason>). Always returns 0.
     # Delivered = zero exit AND an agent handle AND (when reported) a prompt outcome kind that is not a known failure (failed|skipped|error); Orca documents terminal|chat; field paths pinned by the live check.
-    local id="${1:-}" ty="${2:-}" mode="${3:-}" path="${4:-}" prompt out msg handle kind name a=()
+    local id="${1:-}" ty="${2:-}" mode="${3:-}" path="${4:-}" repo="${5:-}" prompt out msg handle kind name a=()
     [[ "$id" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || { echo "handoff:failed (invalid ticket id)"; return 0; }
     [ -z "$ty" ] || [[ "$ty" =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "handoff:failed (invalid type)"; return 0; }
     n1_orca_active || { echo "handoff:failed (workspace manager inactive)"; return 0; }
     prompt="/n1:n1-start $id${ty:+ --type $ty} --no-handoff"
     case "$mode" in
         create) name="$id"; a=(worktree create --name "$id" --no-parent)
+                if [ -n "$repo" ]; then
+                    case "$repo" in /*) a+=(--repo "path:$repo") ;; *) echo "handoff:failed (invalid repo)"; return 0 ;; esac
+                fi
                 if type n1_config_val >/dev/null 2>&1 && [ -n "$(n1_config_val '.tracker.mcp' 2>/dev/null)" ] \
                     && n1_orca jira connection | jq -e '.result.connected == true' >/dev/null 2>&1; then a+=(--reference "$id"); fi   # N1-335: unconnected Jira fails create
                 a+=(--agent claude --prompt "$prompt") ;;
