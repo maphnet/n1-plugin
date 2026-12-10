@@ -173,8 +173,8 @@ has "assumption line format" '<X> (default). If wrong: <what changes>.' "$W"
 before "block sections in order" '### Scope' '### Assumptions' "$W"
 has "write re-fetches before writing" 'Re-fetch the ticket immediately before the write' "$W"
 has "write replaces in place" 'replace exactly the lines from it' "$W"
-has "single editTicket call" 'one `mcp__<TRACKER_MCP>__<EDIT_OP>` call' "$W"
-has "comment mode posts one comment" 'one `mcp__<TRACKER_MCP>__<COMMENT_OP>` call' "$W"
+has "single editIssue call" 'one `mcp__<TRACKER_MCP>__jcm_editIssue` call' "$W"
+has "comment mode posts one comment" 'one `mcp__<TRACKER_MCP>__jcm_addComment` call' "$W"
 has "handoff prints n1-start" '/n1:n1-start <ID>' "$W"
 has "architecture lists n1-refine" '| n1-refine |' references/architecture.md
 
@@ -186,14 +186,12 @@ line_has "create hints refine on risky tickets" '/n1:n1-refine <TICKET_ID>' 'nee
 F=skills/n1-refine/steps/01-fetch.md
 has "N1-296: fetch parses issue_type" '"issue_type"' "$F"
 has "N1-296: fetch parses subtask_count" '"subtask_count"' "$F"
-has "N1-296: fetch reads createIssue op" ".tracker.operations.createIssue" "$F"
-has "N1-296: fetch reads linkIssues op" ".tracker.operations.linkIssues" "$F"
-has "N1-296: fetch reads getIssueLinks op" ".tracker.operations.getIssueLinks" "$F"
-has "N1-296: fetch reads versionMcp" ".tracker.versionMcp" "$F"
+lacks "N1-758: fetch reads no op config" '.tracker.operations' "$F"
+lacks "N1-758: fetch reads no versionMcp" 'versionMcp' "$F"
+has "N1-758: fetch reads links via jcm_getIssueLinks" 'jcm_getIssueLinks' "$F"
 line_has "N1-296: fetch lists Jira children by parent JQL, every page" 'parent = <ID>' 'startAt' "$F"
 has "N1-296: fetch lists children of a Task" '`epic`, `story` or `task` only' "$F"
 has "N1-296: Task with children is never converted" 'a Task with children is never offered Story conversion' "$L"
-line_has "N1-296: fetch lists YouTrack subtask links" '<LINKS_OP>' '`subtask` link' "$F"
 lacks "N1-296: fetch never uses the existence-only form" 'maxResults 1' "$F"
 has "N1-296: subtask_count is a hint only" '`SUBTASK_COUNT` is a hint only' "$F"
 has "N1-296: children lookup failure sets unknown" '`CHILDREN=unknown`' "$F"
@@ -213,8 +211,6 @@ has "N1-296: child type rule exists" '**Child type rule:**' "$W"
 line_has "N1-296: Story under Epic" '**Child type rule:**' 'Story under an Epic' "$W"
 line_has "N1-296: Sub-task under Story" '**Child type rule:**' 'Sub-task under a Story' "$W"
 line_has "N1-296: never Task under Story" '**Child type rule:**' 'Never `Task` under a Story' "$W"
-line_has "N1-296: YouTrack child links subtask of" '**Child type rule:**' '`subtask of`' "$W"
-line_has "N1-296: YouTrack children need a link op" '**Actions** come from' 'YouTrack children when `LINK_OP` is empty' "$W"
 has "N1-296: per-child duplicate check" 'duplicate-check.md` § Check with `CONTEXT=create`' "$W"
 has "N1-296: dup prompt has no recommendation" 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$W"
 has "N1-557: duplicate hit listed as adopt candidate" 'adopt candidate <HIT_ID> for C<n>' "$W"
@@ -399,7 +395,7 @@ line_has "N1-557: write uses the Step 1 block" 'never overwrite blindly' 'Use th
 line_has "N1-557: second changed description aborts" 'never overwrite blindly' 'Description changed again; re-run /n1:n1-refine <ID>.' "$W"
 line_has "N1-557: diff is output, not a question" 'never overwrite blindly' 'this is output, not a question' "$W"
 line_has "N1-557: edit failure falls back to comment without asking" 'On failure: print the error' 'without asking' "$W"
-has "N1-557: no tracker write prints the block" 'No tracker write available; paste it yourself.' "$W"
+lacks "N1-758: write has no op-empty fallback" 'No tracker write available; paste it yourself.' "$W"
 has "N1-557: conversion listed, not run" '## Step 3b: Conversion (listed, not run)' "$W"
 has "N1-557: handoff lists unrun items" 'Listed, not run:' "$W"
 has "N1-557: handoff offers a re-run" 'Re-run /n1:n1-refine <ID> to change the block.' "$W"
@@ -538,7 +534,7 @@ has "N1-650: headless drops nothing" 'print the table, ask nothing, drop nothing
 has "N1-650: transition name order" "\`Won't Do\`, \`Rejected\`, \`Declined\`, \`Obsolete\`, \`Won't Fix\`, \`Closed\`" "$Q"
 line_has "N1-650: comment only after a successful move" 'Only after a successful move' 'ticket obsolete: <reason> (<evidence>)' "$Q"
 has "N1-650: failed drop keeps the ticket" 'print "Could not drop <KEY>: <error>" and the ticket stays in the run' "$Q"
-has "N1-650: no status op drops nothing" 'No status op configured; nothing dropped.' "$Q"
+lacks "N1-758: drop has no op-empty branch" 'No status op configured; nothing dropped.' "$Q"
 has "N1-650: shared point tagged with all keys" 'Q<n> [<KEY1>, <KEY2>] <topic>:' "$Q"
 has "N1-650: shared answer recorded per ticket" 'Why: decided with <KEYS>' "$Q"
 has "N1-650: shared questions at most 4 per message" 'Ask at most 4 questions per message' "$Q"
@@ -605,7 +601,7 @@ has "N1-652: n1-telemetry Section 7 runs the analyzer" 'scripts/telemetry_analyz
 # Catches: label written on the Comment path or after a failed Write; label step placed before the Write; loop not naming the labels.
 W=skills/n1-refine/steps/03-write.md
 has "N1-706: write applies the readiness label rule" '<N1_ROOT>/references/ticket-tagging.md` § Readiness label' "$W"
-before "N1-706: readiness label follows the description Write call" 'one `mcp__<TRACKER_MCP>__<EDIT_OP>` call carrying only the description' '§ Readiness label' "$W"
+before "N1-706: readiness label follows the description Write call" 'one `mcp__<TRACKER_MCP>__jcm_editIssue` call carrying only the description' '§ Readiness label' "$W"
 before "N1-706: readiness label precedes the Comment path" '§ Readiness label' '**Comment:**' "$W"
 has "N1-706: Comment path and failed Write write no label" 'The Comment path and a failed Write apply no readiness label.' "$W"
 line_has "N1-706: label uses the Step 5 verdict" '§ Readiness label' 'Step 5 verdict' "$W"
@@ -615,13 +611,14 @@ line_has "N1-706: loop points at the reference section" 'Executable without ques
 
 # --- N1-711: bare call lists need-refine tickets and asks before refining
 # Catches: a bare call falling into the brain-dump message; refine running before approval; a search not limited to open
-# need-refine tickets or ignoring the service; more than one Recommended option; YouTrack reaching the search.
+# need-refine tickets or ignoring the service; more than one Recommended option; an unconfigured tracker reaching the search.
 PK=skills/n1-refine/steps/00-pick.md
 line_has "N1-711: empty argument reads 00-pick.md" 'Empty argument' 'skills/n1-refine/steps/00-pick.md' skills/n1-refine/SKILL.md
 has "N1-711: brain-dump message kept" 'n1-refine works on an existing ticket. Run `/n1:n1-ticket` first' skills/n1-refine/SKILL.md
 has "N1-711: nothing before approval" 'Nothing is refined and nothing is written to the tracker before the user approves.' "$PK"
-has "N1-711: pick gate prints batch, edit and versionMcp" 'edit=$(n1_config_val '"'"'.tracker.operations.editTicket'"'"') versionMcp=' "$PK"
-has "N1-711: pick gate prints batchRead" "batch=\$(n1_config_val '.tracker.operations.batchRead')" "$PK"
+lacks "N1-758: pick gate reads no op config" '.tracker.operations' "$PK"
+lacks "N1-758: pick gate reads no versionMcp" 'versionMcp' "$PK"
+has "N1-758: pick search uses jcm_searchIssues" 'jcm_searchIssues' "$PK"
 has "N1-711: search is need-refine and open" 'labels = "need-refine" AND statusCategory != Done' "$PK"
 has "N1-711: search capped at 50" 'maxResults 50' "$PK"
 has "N1-711: pick search pages before filtering" 'Fetch every page before any filtering' "$PK"
@@ -636,5 +633,9 @@ before "N1-711: question before hand-off" '## Step 5: Question' '## Step 6: Hand
 [ "$(grep -c '(Recommended)' "$PK" 2>/dev/null)" = 1 ] && echo "PASS: N1-711: exactly one Recommended option" || { echo "FAIL: N1-711: exactly one Recommended option"; FAIL=1; }
 
 line_has "N1-711: readiness write drops need-refine" '§ Readiness label' 'need-refine' skills/n1-refine/steps/03-write.md
+
+for f in skills/n1-refine/steps/*.md; do
+    if grep -qEi 'youtrack|cloud_?id|tracker\.(type|operations|cloudId|versionMcp)\b|versionMcp|VERSION_MCP|<[A-Z_]+_OP>' "$f"; then echo "FAIL: N1-758: $f is jc-mcp only"; FAIL=1; else echo "PASS: N1-758: $f is jc-mcp only"; fi
+done
 
 exit $FAIL
