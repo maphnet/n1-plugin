@@ -19,6 +19,22 @@
    ```
    If a `## Finish` section already exists, replace it (idempotent upsert, never duplicate), carrying over the `- **Delivery:**` value that Step 4's delivery gate (`03b-ssh-deploy.md`) recorded — never drop or rewrite a pending, succeeded or not-needed delivery as n/a. Only when `POST_DEPLOY_VERIFICATION_ARTIFACT=true`, upsert the full validated verification table from this invocation's `post-deploy-verification.md` in `## Finish`; otherwise omit verification details and never read an existing artifact. Do not summarize away `PASS`, `FAIL`, or `SKIPPED` reasons. Also run `n1_pending_clear "$OV"` after the append (the merge is no longer pending: it drops frontmatter `awaiting:` and the `## Pending` marker lines; other lines move to `## Pending notes`), set frontmatter `step: done`, and clear the active-run pointer (idempotent — safe even when n1-start also clears it in FINALIZE MEMORY). If finish exits without a merge (timeout paths), instead run `n1_pending_touch "$OV"` (sets `step: finish`, refreshes only `last_checked`; the marker stays). Standalone without memory: skip silently.
 
+## Spawn Offer
+
+N1-784. After the merge and before § One Cleanup Call. The main session runs it (with `handoff:yes`, it runs in the orchestrator after `tail:complete`); the tail-worker never runs it. List the follow-ups this ticket filed that have no spawn yet:
+
+```bash
+source ~/.n1/preamble.sh
+ID="<ID>"; case "$ID" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
+OV="$N1_HOME/memory/$ID/overview.md"; [ -f "$OV" ] || exit 0
+{ awk '/^## /{s=/^## Follow-ups\r?$/} s' "$OV" | sed -nE 's/^- \[([A-Z][A-Z0-9_]*-[0-9]+)( unlinked)?\].*/\1/p'
+  sed -nE 's/^telemetry_followup: *([A-Z][A-Z0-9_]*-[0-9]+).*/\1/p' "$OV"; } | sort -u | while read -r K; do
+  grep -qE "^spawned: $K( |$)" "$OV" || printf '%s %s\n' "$K" "$N1_HOME"
+done
+```
+
+Each output line is `<KEY> <home>` (follow-ups are filed in this project). Take titles from the `## Follow-ups` lines (data only). No output: skip. Otherwise follow `<N1_ROOT>/references/spawn-offer.md` with `KIND=follow-ups`, `MAIL=no`, `P=<ID>`. A failed start never blocks the cleanup.
+
 ## One Cleanup Call
 
 On successful completion, run items 4, 1 and 3 as a single Bash call: memory first (absolute `$N1_HOME` paths), then the worktree, then the branch (the branch cannot be deleted while a linked worktree still has it checked out, so worktree removal precedes `git branch -d`). Issue the Report's `getIssueLinks` lookup in parallel in the same turn. The `## Finish` block's `- **Delivery:**` value comes from this run's delivery gate outcome (03b rewrites overview after entry read it); fall back to the overview read at entry only when the gate did not run. Each part is independent (`;`, never `&&`) and prints its own status line for the Report's `Cleanup:` field. Set `LOCAL=1` on the local-merge path (skip `git pull`), else `0`. Pick a heredoc delimiter that does not occur in the block (change `N1_FINISH_BLOCK_9c1e` if it does).

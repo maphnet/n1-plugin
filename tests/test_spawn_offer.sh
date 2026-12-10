@@ -122,6 +122,24 @@ eq "S11: invalid mail flag" "spawn:failed (invalid mail)" "$(n1_spawn_worker JC-
 eq "S12: workspace manager inactive" "spawn:failed (workspace manager inactive)" \
     "$( (unset ORCA_CLI_COMMAND _N1_ORCA_ACTIVE; n1_spawn_worker JC-12 "$ROOT/jc" yes) )"
 
-# (wiring: Tasks 5-6)
+# ---- wiring ----
+cd "$REPO_ROOT"
+SO=references/spawn-offer.md
+has "W: offer precondition skips headless, queue, no Orca" 'N1_QUEUE_RUN_ID' "$(cat $SO)"
+has "W: offer starts through n1_spawn_worker" 'n1_spawn_worker "$K" "$H" "$MAIL" "$P"' "$(cat $SO)"
+has "W: fallback prints the manual command" 'Start it yourself: /n1:n1-start <KEY>' "$(cat $SO)"
+eq "W: follow-up option list has one Recommended" 1 "$(sed -n '/^### Follow-ups/,/^### Blockers/p' $SO | grep -c '(Recommended)')"
+eq "W: blocker option list has one Recommended" 1 "$(sed -n '/^### Blockers/,/^## § Start/p' $SO | grep -c '(Recommended)')"
+has "W: follow-ups recommend None" 'None (Recommended)' "$(cat $SO)"
+has "W: blockers recommend All" 'All <N> (Recommended)' "$(cat $SO)"
+FC=skills/n1-finish/steps/06-cleanup.md
+has "W: n1-finish has the spawn offer" '## Spawn Offer' "$(cat $FC)"
+eq "W: spawn offer precedes the cleanup call" yes "$([ "$(grep -n '^## Spawn Offer' $FC | cut -d: -f1)" -lt "$(grep -n '^## One Cleanup Call' $FC | cut -d: -f1)" ] && echo yes || echo no)"
+has "W: n1-finish follows spawn-offer.md" 'references/spawn-offer.md' "$(cat $FC)"
+has "W: tail-worker never asks" 'tail-worker never runs it' "$(cat $FC)"
+eq "W1 (N1-784): skills outside n1-start never name n1_orca_handoff" "" "$(grep -rlE 'n1_orca_handoff' skills agents | grep -v '^skills/n1-start/' || true)"
+hasnt "W: Gate 3 stays report-only" 'spawn-offer' "$(cat skills/n1-start/procedures/output-gates.md)"
+
+# (wiring: Task 6)
 
 exit $FAIL
