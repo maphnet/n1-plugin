@@ -875,7 +875,7 @@ _REBIND_RE = re.compile(
     r"(?<![\w.-])\w[\w.-]*\s*\(\s*\)"
     r"|(?:^|[\s;&|({])(?:function|alias|hash|enable|shopt|coproc|mkfifo|mknod|exec|export|declare|typeset|local|readonly|eval|builtin|command|env"
     r"|read|readarray|mapfile|printf\s+-v)(?=[\s;&|)]|$)"
-    r"|(?:^|[\s;&|({])(?:(?:PATH|BASH_ENV|ENV|SHELLOPTS)\+?=|(?:BASH_CMDS|BASH_ALIASES)\[)")
+    r"|(?:^|[\s;&|({])(?:(?:PATH|BASH_ENV|ENV|SHELLOPTS)(?:\[[^]]*\])?\+?=|(?:BASH_CMDS|BASH_ALIASES)\[)")
 
 
 def _base(w: str) -> str:

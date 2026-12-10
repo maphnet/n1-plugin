@@ -560,7 +560,7 @@ eq "n1-781 AC2: n1:pr-worker allows prose body to: gh pr comment --body-file -" 
 pl="git -C 'a b' push # it's; x"
 # the shell is named only through $B (x=ba; B=${x}sh) so the rebind check, not the shell-word scan, is what denies
 for pre in "cat() { \$B; }; cat <<'E'" "function tee { \$B; }; tee <<'E'" "hash -p /bin/ba\${x}sh cat; cat <<'E'" \
-    "alias cat=\$B; cat <<'E'" "export PATH=/x:\$PATH; cat <<'E'" "coproc \$B; cat <<'E' >&\"\${COPROC[1]}\"" \
+    "alias cat=\$B; cat <<'E'" "export PATH=/x:\$PATH; cat <<'E'" "PATH[0]=/x; cat <<'E'" "coproc \$B; cat <<'E' >&\"\${COPROC[1]}\"" \
     "BASH_CMDS[cat]=/bin/ba\${x}sh; cat <<'E'" "printf -v PATH %%s /tmp/q; cat <<'E'" "mknod /tmp/p p; cat <<'E'" \
     "cat <<'E'; \$B <<'F'" "cat <<'E' && \$B <<-'F'"; do
     c="$(printf "x=ba; B=\${x}sh; %s\n%s\nE\necho ok\nF" "$pre" "$pl")"
