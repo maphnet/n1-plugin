@@ -23,7 +23,7 @@ Output: `TITLE=`, `LINKED_ERROR_URL=` (non-empty: linked error; the type is alre
 
 **Tracker ticket creation** (brain-dump/file/error-tracker+`jcm_createIssue`): Create without a prompt + ledger. →`jcm_createIssue` (summary/description per `<N1_ROOT>/references/ticket-tagging.md` § Resolve, then § Label after create), final `<ID>`, **Reconcile Memory ID & Branch**, assign, then the **Ticket URL** block below. Type: `<N1_ROOT>/references/ticket-scope.md` § Free-form creation.
 
-**Ticket URL** (every run that ends with a tracker `<ID>`: `mode=ticket` or a ticket just created): before the next block, call `mcp__<trackerMcp>__jcm_getIssue` for `<ID>` and write its `url` field alone to `$N1_HOME/memory/$ID/instance-url.txt` with the file-write mechanism. On failure or an empty `url` write nothing. `n1_ticket_persist` turns it into `ticket_url` (`<site>/browse/<ID>`).
+**Ticket URL** (every run that ends with a tracker `<ID>`: `mode=ticket` or a ticket just created): before the next block, call `mcp__<trackerMcp>__jcm_getIssue` for `<ID>` and write its `url` field alone to `$N1_HOME/memory/$ID/instance-url.txt` and its `created` field alone to `$N1_HOME/memory/$ID/created.txt` with the file-write mechanism. On failure or an empty field write nothing for it. `n1_ticket_persist` turns them into `ticket_url` (`<site>/browse/<ID>`) and `ticket_created` (ID-reuse signal, N1-733).
 
 ```bash
 source ~/.n1/preamble.sh
