@@ -253,4 +253,42 @@ assert_eq "resume.md passes .fresh-created- to n1_memory_reuse_check" "1" \
     "$(grep -c 'n1_memory_reuse_check "$N1_HOME/memory/$ID" .*\.fresh-created-\$ID\.txt' "$RESUME")"
 assert_eq "resume.md removes the fresh created file" "1" "$(grep -c '^rm -f .*\.fresh-created-\$ID\.txt' "$RESUME")"
 
+# 35. In-flight archived key (N1-734): leftover branch renamed for any step, plain and with a worktree
+N734="$T/repo734"; mkdir -p "$N734"
+git -c user.name=t -c user.email=t@t.t init -q "$N734"
+(cd "$N734" && git -c user.name=t -c user.email=t@t.t commit -q --allow-empty -m init)
+git -C "$N734" branch -M main >/dev/null 2>&1 || true
+mk N734-1 implementation "$C1"
+git -C "$N734" branch N734-1 main
+ARCH=$(n1_memory_reuse_check "$M/N734-1" "$UNREL" "$C2")
+assert_eq "in-flight memory archived" "$M/N734-1-old" "$ARCH"
+OUT=$(cd "$N734" && n1_archive_stale_branch N734-1 "${ARCH##*/N734-1}"); RC=$?
+assert_eq "in-flight leftover branch renamed" "0:N734-1-old" "$RC:$OUT"
+assert_eq "leftover name gone, -old exists" "no:yes" "$(git -C "$N734" show-ref --verify --quiet refs/heads/N734-1 && echo yes || echo no):$(git -C "$N734" show-ref --verify --quiet refs/heads/N734-1-old && echo yes || echo no)"
+git -C "$N734" branch N734-2 main
+WT734="$T/wt-n734-2"; git -C "$N734" worktree add -q "$WT734" N734-2
+OUT=$(cd "$N734" && n1_archive_stale_branch N734-2 -old)
+assert_eq "leftover worktree moved" "yes:no" "$([ -d "${WT734}-old" ] && echo yes || echo no):$([ -d "$WT734" ] && echo yes || echo no)"
+
+# 36. Retitled live ticket (same created): nothing archived, branch untouched
+mk N734-3 implementation "$C1"
+git -C "$N734" branch N734-3 main
+assert_eq "retitled live ticket not archived" "" "$(n1_memory_reuse_check "$M/N734-3" "$UNREL" "$C1")"
+assert_eq "retitled live ticket keeps memory and branch" "yes:yes" "$([ -d "$M/N734-3" ] && echo yes || echo no):$(git -C "$N734" show-ref --verify --quiet refs/heads/N734-3 && echo yes || echo no)"
+
+# 37. Branch checked out in the main checkout: helper fails, branch intact (why resume.md guards the current branch)
+git -C "$N734" checkout -q -b N734-4
+set +e
+OUT=$(cd "$N734" && n1_archive_stale_branch N734-4 -old 2>/dev/null); RC=$?
+set -e
+assert_eq "checked-out branch not renamed" "1:yes" "$RC:$(git -C "$N734" show-ref --verify --quiet refs/heads/N734-4 && echo yes || echo no)"
+git -C "$N734" checkout -q main
+
+# 38. Wiring (N1-734)
+TICKET_STEP="$REPO_ROOT/skills/n1-start/steps/ticket.md"
+assert_eq "resume.md renames outside a STEP case guard" "0:1" "$(grep -c 'case "\$STEP" in done' "$RESUME" || true):$(grep -c 'n1_archive_stale_branch "<TARGET>"' "$RESUME")"
+assert_eq "resume.md writes the leftover marker" "yes" "$(grep -q '\.leftover-branch-\$ID\.txt' "$RESUME" && echo yes || echo no)"
+assert_eq "ticket.md reads the marker and names the check" "yes" "$(grep -q '\.leftover-branch-<ID>\.txt' "$TICKET_STEP" && grep -q 'Leftover branch' "$TICKET_STEP" && echo yes || echo no)"
+assert_eq "ticket.md carries the no-recommendation sentence" "yes" "$(grep -qF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$TICKET_STEP" && echo yes || echo no)"
+
 echo; echo "Passed: $PASS  Failed: $FAIL"; [ "$FAIL" -eq 0 ]

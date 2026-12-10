@@ -42,7 +42,7 @@ INVESTIGATION_PATH_FILES=(
   "$SKILL_DIR/steps/investigation-deliverable.md"
   "$SKILL_DIR/procedures/spike.md"
 )
-MAX_INVESTIGATION_BYTES=122880  # 120 KB
+MAX_INVESTIGATION_BYTES=124661  # 120 KB + 1781 bytes for the leftover-branch rename and pause (N1-734)
 
 check_budget() {
   local label="$1" limit="$2"
