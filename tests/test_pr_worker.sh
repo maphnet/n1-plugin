@@ -521,6 +521,11 @@ eq "n1-775: tail-worker decides 6000-line continuation command under 5s" 1 "$([ 
 c="$(for k in $(seq 3000); do printf "echo '%s \\\nx'\n" "$k"; done; echo true)"
 t0=$SECONDS; polx n1:tail-worker Bash "$c" >/dev/null
 eq "n1-775: tail-worker decides 3000 quoted continuations under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+# N1-775: `\`-newline after a space joins into a comment start: the comment's own trailing backslash does not join
+c="$(printf 'echo a \\\n# note \\\nn1_review_pin x --confirmed')"
+eq "n1-775: pr-worker denies command after continued comment" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf 'echo a \\\n# note \\\ngit -C %sa b%s push' "'" "'")"
+eq "n1-775: tail-worker denies push after continued comment" 2 "$(polx n1:tail-worker Bash "$c")"
 # N1-722 CR-4: prose in a PR or commit body (a `| bash x |` table row, one apostrophe) must not make the command an interpreter
 for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
     "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do

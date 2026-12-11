@@ -695,8 +695,11 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 break
             c = cmd[i]
             if c == "\\":
+                # a `#` right after an escaped character is part of a word, not a comment. A line continuation is removed by
+                # bash first, so it carries the word state of the character before it: `a \`+newline+`#` is a comment (N1-775)
+                if cmd[i + 1:i + 2] != "\n" or st["esc"] == i or (i > 0 and cmd[i - 1] not in " \t\n;&|()"):
+                    st["esc"] = i + 2
                 i += 2
-                st["esc"] = i  # a `#` right after an escaped character is part of a word, not a comment
             elif c == "'":
                 i = sq(i)
             elif c == '"':
