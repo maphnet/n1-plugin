@@ -551,6 +551,25 @@ for c in 'G=git; $G push' "G=git; \$G -C 'a b' push" 'G=git; ${G} push' 'G=git; 
     "G=gh; \"\$G\" pr"" merge 7"; do
     eq "n1-773: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
 done
+# N1-773 fix cycle 1: bypass forms (SEC-1..5, CX-1, CX-2, CR-1, CR-2) are denied for both pr-worker and tail-worker
+for c in 'B=n1_review_pin; X=\"a; $B x --confirmed; echo \"' "B=n1_review_pin; X=\$'\\''; \$B x --confirmed; echo \"'\"" \
+    "B=\$'n1_review_pin'; \$B x --confirmed" 'B=$"n1_review_pin"; $B x --confirmed' 'B=n1_review_pin; B=${B:-x}; $B x --confirmed' \
+    'B=n1_review_pin; false && B=$HOME; $B x --confirmed' 'B=n1_review_pin; [ -n "$Q" ] && B=$(echo true); $B x --confirmed' \
+    'A=n1_review_pin; false && A=true; B=true; B=--confirmed; $A x $B' 'for i in 1 2; do $B x --confirmed; B=n1_review_pin; done' \
+    'B=(n1_review_pin); $B x --confirmed' 'B=n1_review_pin; B+=x; $B x --confirmed' \
+    ': ${B:=n1_review_pin}; $B x --confirmed' 'B=n1_reviewXpin; ${B/X/_} x --confirmed' 'X=n1_review_pin; B=X; ${!B} x --confirmed' \
+    'B=n1_review_pin; ${B[0]} x --confirmed'; do
+    eq "n1-773 fix1: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in 'G=git; X=\"a; $G push; echo \"' "G=\$'git'; \$G push" 'G=git; G=${G:-x}; $G push' 'G=git; [ -n "$Q" ] && G=$(echo true); $G push' \
+    'for i in 1 2; do $G push; G=git; done' 'G=(git); $G push' 'G=git; G+=x; $G push' ': ${G:=git}; $G push' 'G=git; ${G/i/i} push' \
+    'G=git; X=G; ${!X} push' 'G=git; ${G[0]} push' 'G=git; true || G=$X; $G push' 'G=git; true || G=$X; $G push origin HEAD:main' 'G=git; if false; then G=$UNKNOWN; fi; $G push' \
+    'G=git; if false; then G=echo; fi; S=status; S=push; $G $S' 'G=git; false && G=true; P=x; P=push; $G $P origin HEAD:main' \
+    'f=n1_finish; g=_cleanup; $f$g' "G=\$'gi'; H=t; \$G\$H push"; do
+    eq "n1-773 fix1: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-773 benign variables stay allowed for a main session and a non-restricted persona
+eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
 # N1-773: benign variables stay allowed (substituted views hold no denied command)
 for c in 'X=1; echo $X' 'D=/tmp/x; ls "$D"' 'B=true; $B' 'B=git; $B status' 'A=1; A=2; A=3; A=4; A=5; echo done'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-773: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
@@ -561,6 +580,13 @@ eq "n1-773: pr-worker allows a long PR body variable" 0 "$(polx n1:pr-worker Bas
 # N1-773 budget: a referenced name with more than 3 distinct values, and A=$A$A doubling, fail closed fast
 eq "n1-773: pr-worker denies a referenced name with 4 distinct values" 2 "$(polx n1:pr-worker Bash 'A=1; A=2; A=3; A=4; echo $A')"
 c="A=xxxx"; for k in $(seq 30); do c="$c; A=\$A\$A"; done; c="$c; \$A"
+for w in n1:pr-worker; do eq "n1-773 budget: $w denies A=\$A\$A (distinct-values rule)" 2 "$(polx $w Bash "$c")"; done
+# the output cap alone: a chain of distinct names holds one value each
+c="A1=xxxx"; for k in $(seq 2 30); do c="$c; A$k=\$A$((k - 1))\$A$((k - 1))"; done; c="$c; \$A30"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; eq "n1-773 cap: $w denies a doubling chain of distinct names" 2 "$(polx $w Bash "$c")"
+    eq "n1-773 cap: $w decides the chain under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
 for w in n1:pr-worker n1:tail-worker; do
     t0=$SECONDS; eq "n1-773 budget: $w denies A=\$A\$A doubling" 2 "$(polx $w Bash "$c")"
     eq "n1-773 budget: $w decides doubling under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"

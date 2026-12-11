@@ -69,6 +69,7 @@ Usage: enforce-agent-policy.py <config_file> <plugin_root>   (payload on stdin)
 import fnmatch
 import functools
 import glob
+import itertools
 import json
 import os
 import re
@@ -1058,56 +1059,96 @@ def _doc_views(cmd: str):
 
 # N1-773 SEC: a command word held in a variable assigned earlier in the same command (`B=n1_review_pin; $B x --confirmed`,
 # `G=git; ${G} push`, `"$B"`, `env $B`, `export B=x`, chains `A=x; B=$A`, `B=${A}pin`) is read through substituted views.
-# Assignments match anywhere in the text (over-approximation toward deny; shell scoping, branches and unset are ignored).
-# One view per value index (0..2) covers names assigned in branches; a referenced name with more than 3 distinct values,
-# or substituted output over 4*len(cmd)+4096 chars (A=$A$A doubling), fails closed. Residual: values from read, $(..),
-# ${X:-y}, a value that still holds $ or a backtick after expansion, or one set in an earlier command or a file.
-_VAR_REF_RE = re.compile(r"\$([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*)\}")
-_VAR_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=((?:\"[^\"]*\"|'[^']*'|[^\s;&|<>()\"'`])*)|" + _VAR_REF_RE.pattern)
+# Assignments are collected over the whole text in up to 4 passes (a reference before its assignment, as in a function body
+# or a trap, resolves too); shell scoping, branches and unset are ignored (over-approximation toward deny). An assignment
+# that cannot be resolved ($HOME, $(..)) adds no value and keeps the earlier ones. One view per combination of the values of
+# the referenced names (product over 9, more than 3 distinct values for a referenced name, or substituted output over
+# 4*len(cmd)+4096 chars such as A=$A$A doubling) fails closed, as does a reference to an assigned name through an array
+# (`B=(..)`, `B[0]=x`), an append (`B+=x`) or a `${B..}` / `${!B}` operator form other than `${B:-w}`. Residual: values from read, $(..),
+# `printf -v`, `for B in ...` loop variables and namerefs, a value that still holds $ or a backtick after
+# expansion, one set in an earlier command or a file.
+_VAR_REF_RE = re.compile(r"\$([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*)(?:\}|:?-[^}]*\})")  # $B, ${B}, ${B:-w} (read as B's value)
+_VAR_ASSIGN_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\s;&|]*\])?(\+?)=(\(?)((?:\\[\s\S]|\$?\"(?:[^\"\\]|\\[\s\S])*\"|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|[^\s;&|<>()\"'`\\])*)")
+_VAR_OPREF_RE = re.compile(r"\$\{(!?)([A-Za-z_]\w*)(?=([^}]?[^}]?))")
+_VAR_OPASSIGN_RE = re.compile(r"\$\{([A-Za-z_]\w*):?=")
+_VAR_QUOTE_RE = re.compile(r"\\([\s\S])|'([^']*)'|\$'((?:[^'\\]|\\[\s\S])*)'|\$?\"((?:[^\"\\]|\\[\s\S])*)\"")
 _VAR_VALUES = 3
+_VAR_VIEWS = 9
 
 
 class _VarBudget(Exception):
     pass
 
 
+def _var_unquote(v: str) -> str:
+    def f(m):
+        if m.group(1) is not None:
+            return m.group(1)
+        if m.group(2) is not None:
+            return m.group(2)
+        if m.group(3) is not None:
+            return "$" if "\\" in m.group(3) else m.group(3)  # ANSI-C escapes are unresolved ("$" marks it)
+        return re.sub(r"\\([\\\"$`])", r"\1", m.group(4))
+    return _VAR_QUOTE_RE.sub(f, v)
+
+
+def _var_combos(text: str, table: dict):
+    names = sorted({r.group(1) or r.group(2) for r in _VAR_REF_RE.finditer(text)} & table.keys())
+    total = 1
+    for n in names:
+        if len(table[n]) > _VAR_VALUES:
+            raise _VarBudget
+        total *= len(table[n])
+        if total > _VAR_VIEWS:
+            raise _VarBudget
+    return [dict(zip(names, c)) for c in itertools.product(*(table[n] for n in names))]
+
+
+def _var_subst(text: str, vals: dict, used: list, cap: int) -> str:
+    def r(m):
+        v = vals.get(m.group(1) or m.group(2))
+        if v is None:
+            return m.group(0)
+        used[0] += len(v)
+        if used[0] > cap:
+            raise _VarBudget
+        return v
+    return _VAR_REF_RE.sub(r, text)
+
+
 def _var_views(cmd: str):
-    """N1-773: `cmd` with same-command assignments substituted into later references; None over budget (fail closed)."""
+    """N1-773: views of `cmd` with same-command assignments substituted into every reference; None when it cannot be resolved within budget (fail closed)."""
     if "$" not in cmd or "=" not in cmd:
         return []
     cap = 4 * len(cmd) + 4096
+    table: dict = {}
+    opaque: set = set()
+    used = [0]
+    for _ in range(4):
+        before = {k: list(v) for k, v in table.items()}
+        for m in _VAR_ASSIGN_RE.finditer(cmd):
+            name = m.group(1)
+            if m.group(2) or m.group(3) or m.group(4):
+                opaque.add(name)
+                continue
+            for v in _var_combos(m.group(5), table) or [{}]:
+                v = _var_unquote(_var_subst(m.group(5), v, used, cap))
+                if "$" in v or "`" in v:
+                    continue  # unresolved: earlier values stay, this one is not added
+                lst = table.setdefault(name, [])
+                if v not in lst and len(lst) <= _VAR_VALUES:
+                    lst.append(v)  # one past the cap marks overflow: a reference then fails closed
+        if table == before:
+            break
+    assigned = set(table) | opaque | {m.group(1) for m in _VAR_OPASSIGN_RE.finditer(cmd)}
+    if any((r.group(1) or r.group(2)) in opaque for r in _VAR_REF_RE.finditer(cmd)) or any(
+            r.group(2) in assigned and (r.group(1) or (r.group(3) and not r.group(3).startswith(("-", ":-")))) for r in _VAR_OPREF_RE.finditer(cmd)):
+        raise _VarBudget
+    if not table:
+        return []
     views: list = []
-    for k in range(_VAR_VALUES):
-        table: dict = {}
-        used = [0]
-
-        def ref(name, whole):
-            vals = table.get(name)
-            if not vals:
-                return whole  # unknown name: left as written
-            if len(vals) > _VAR_VALUES:
-                raise _VarBudget
-            v = vals[min(k, len(vals) - 1)]
-            used[0] += len(v)
-            if used[0] > cap:
-                raise _VarBudget
-            return v
-
-        def step(m):
-            if m.group(1) is None:
-                return ref(m.group(3) or m.group(4), m.group(0))
-            val = _VAR_REF_RE.sub(lambda r: ref(r.group(1) or r.group(2), r.group(0)), m.group(2))
-            val = val.replace('"', "").replace("'", "")
-            if "$" in val or "`" in val:
-                table.pop(m.group(1), None)  # unresolved (e.g. ${X:-y}): later references stay as written (residual)
-            elif val not in table.setdefault(m.group(1), []):
-                table[m.group(1)].append(val)
-            return m.group(0)
-
-        try:
-            out = _VAR_RE.sub(step, cmd)
-        except _VarBudget:
-            return None
+    for vals in _var_combos(cmd, table):
+        out = _var_subst(cmd, vals, [0], cap)
         if out != cmd and out not in views:
             views.append(out)
     return views
@@ -1201,7 +1242,7 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         except Exception:
             views = None  # SEC-3: fail closed like _worker_deny
         if views is None:
-            sys.stderr.write(f"N1: {tail_persona} may not run a command whose variables exceed the resolution budget (N1-773)\n")
+            sys.stderr.write(f"N1: {tail_persona} may not run a command whose variables it cannot resolve within budget (N1-773)\n")
             return 2
         for view in views:
             if merge_deny({**payload, "tool_input": {"command": view}}, config, config_file, True) == 2:
