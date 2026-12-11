@@ -745,7 +745,9 @@ def _unbalanced(cmd: str, names=_POINTER_NAMES) -> bool:
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
     arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
     (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
-    a bracket class (`[[:alpha:]]`), a brace-glob (`{a,}ctive*`) or a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723)."""
+    a bracket class (`[[:alpha:]]`), a brace-glob (`{a,}ctive*`) or a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723).
+    _doc_views adds (N1-781): an unlexable heredoc body read by anything but a literal receiver (`X=1 cat`, `/bin/cat`,
+    `git -C p commit -F-`, `gh -R o/r pr create --body-file -`, a future receiver: add it to _literal_receiver then)."""
     return not _lex(cmd, names=names)[1]
 
 
@@ -848,6 +850,74 @@ def _worker_sink(masked: str, spans=None) -> int:
     return res
 
 
+_GH_BODY_CMDS = {(a, b) for a in ("pr", "issue") for b in ("create", "edit", "comment")}
+
+
+def _literal_receiver(words) -> bool:
+    """N1-781 (D2): a program that reads a heredoc body only as data. Exact program word: no path, assignment or wrapper."""
+    if not words:
+        return False
+    w0, rest = words[0], words[1:]
+    flags, pairs = set(rest), set(zip(rest, rest[1:]))
+    if w0 in ("cat", "tee", "jq"):
+        return True
+    if w0 == "git" and rest[:1] == ["commit"]:
+        return bool({"-F-", "--file=-"} & flags or {("-F", "-"), ("--file", "-")} & pairs)
+    if w0 == "gh" and tuple(rest[:2]) in _GH_BODY_CMDS:
+        return bool({"-F-", "--body-file=-"} & flags or {("-F", "-"), ("--body-file", "-")} & pairs)
+    if w0 == "gh" and rest[:1] == ["api"]:
+        return "--input=-" in flags or ("--input", "-") in pairs
+    return False
+
+
+# SEC-1/SEC-5/CR-6: every alternative is anchored at a word start (linear), a listed word ends at whitespace or a separator
+_REBIND_RE = re.compile(
+    r"(?<![\w.-])\w[\w.-]*\s*\(\s*\)"
+    r"|(?:^|[\s;&|({])(?:function|alias|hash|enable|shopt|coproc|mkfifo|mknod|exec|export|declare|typeset|local|readonly|eval|builtin|command|env"
+    r"|read|readarray|mapfile|printf\s+-v)(?=[\s;&|)]|$)"
+    r"|(?:^|[\s;&|({])(?:(?:PATH|BASH_ENV|ENV|SHELLOPTS)(?:\[[^]]*\])?\+?=|(?:BASH_CMDS|BASH_ALIASES)\[)")
+
+
+def _base(w: str) -> str:
+    return re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1]
+
+
+def _heredoc_literal_sink(masked_head: str) -> bool:
+    """N1-781 (D1): True only when every stage that reads a heredoc body (a `<<` stage and every stage piped to or from it,
+    `|` and `|&`; `||` is not a pipe) is a _literal_receiver without `<(`, `>(` or `$(`. Anything else, or no heredoc
+    stage at all, is False: the caller then denies an unlexable body. Same stage split as _worker_sink, linear."""
+    masked = re.sub(r"(?<=[<>])&|&(?=>)", " ", masked_head.replace("\\\n", ""))
+    parts = _SEP_KEEP_RE.split(masked)
+    chains, cur = [], []
+    pend, prev_empty, prev_sep = False, True, ""
+    for i in range(0, len(parts), 2):
+        if i:
+            sep = parts[i - 1]
+            if sep == "|":
+                pend = not (prev_empty and prev_sep == "|")
+            elif sep == ";" or not prev_empty:
+                pend = False
+            prev_sep = sep
+        if not pend and cur:
+            chains.append(cur)
+            cur = []
+        prev_empty = not parts[i].strip()
+        if not prev_empty:
+            cur.append(parts[i])
+    chains.append(cur)
+    if _REBIND_RE.search(masked) or any(_base(w) in (_SHELLS - {".", "source"}) | _INTERPS or _base(w).startswith("python")
+                                       for w in re.findall(r"[^\s;&|<>()]+", masked)):
+        return False  # SEC-1: a receiver word may be rebound to a shell in the same command (function, alias, hash, PATH, coproc)
+    found = False
+    for chain in chains:
+        if not any("<<" in s.replace("<<<", "") for s in chain):
+            continue
+        found = True
+        if any(re.search(r"[<>$]\(", s) or not _literal_receiver(_stage_words(s)) for s in chain):
+            return False
+    return found
+
+
 def _every_word(text: str) -> str:
     # [ ] and , split list-form calls (subprocess.run(["gh","pr","merge"]), system("gh","pr","merge"))
     return re.sub(r"[ \t]+", f" {SUBST} ", re.sub(r"[(){}!\[\],]", " ", text.replace("<<<", f" {SUBST} ")))
@@ -907,23 +977,34 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
 def _doc_views(cmd: str):
     """N1-722/N1-764: every heredoc body that lexes as shell may be shell code, whatever starts the shell (`bash <<E`,
     `. /dev/stdin <<E`, `cat <<E | bash`, `$B <<E`, `builtin source /dev/stdin <<E`, `coproc bash <<E`, `{ bash; } <<E`,
-    `... done <<E`): its masked and space-lexed forms are read as commands. The sink is read from the command with its bodies
-    cut down to the delimiter line (CR-4) and decides only what an unlexable body does: None when the command hands text to an
-    interpreter (known false deny: an interpreter heredoc with an unbalanced quote), otherwise that body stays data, so an
-    apostrophe in a `gh pr create --body-file -` or `git commit -F-` body is not denied (N1-498). Too deep or over budget is
-    None for any sink (SEC-8)."""
+    `... done <<E`): its masked and space-lexed forms are read as commands. N1-781: a body that does not lex is data only
+    when every program reading it is a literal receiver (_heredoc_literal_sink on the command with its bodies cut down to the
+    delimiter line, CR-4), so an apostrophe in a `gh pr create --body-file -` or `git commit -F-` body is not denied
+    (N1-498); its lexable lines are joined and viewed once (SEC-4). Any other receiver (`$B`, `env cat`, a pipe into a
+    shell), an interpreter sink, or an unlexable nested body is None. Too deep or over budget is None for any sink (SEC-8)."""
     bodies: list = []
     _lex(cmd, ";", bodies)
     if not bodies:
         return []
     budget = 4 * len(cmd)  # SEC-8: bound the nested-body work; over budget or too deep fails closed
-    head, last = [], 0
+    head, last, pos, blank = [], 0, 0, []
     for a, b in bodies:
         head.append(cmd[last:a])
-        head.append(cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1] + ("\n" if cmd[a:b].endswith("\n") else ""))
+        pos += a - last
+        d = cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1]  # SEC-6: the delimiter line stays while masking so the head lexes
+        head.append(d + ("\n" if cmd[a:b].endswith("\n") else ""))
+        blank.append((pos, pos + len(d)))
+        pos += len(head[-1])
         last = b
     head.append(cmd[last:])
-    sink1 = _worker_sink(_mask("".join(head))) == 1
+    masked_head = _mask("".join(head))
+    parts, prev = [], 0  # SEC-2: then blank it (length-preserving), delimiter text would read as a pipe stage
+    for x, y in blank:  # one pass: spans are ordered and disjoint
+        parts += [masked_head[prev:x], " " * (y - x)]
+        prev = y
+    masked_head = "".join(parts) + masked_head[prev:]
+    sink1 = _worker_sink(masked_head) == 1
+    literal = None  # lazy: the receiver check runs only when some body does not lex
     docs, work = [], [(cmd[a:b], 1) for a, b in bodies]
     while work:  # nested heredocs inside a shell body are shell code too (SEC-6)
         t, depth = work.pop()
@@ -933,13 +1014,18 @@ def _doc_views(cmd: str):
         sub = []
         m, ok = _lex(t, ";", sub)
         if not ok:
-            if sink1:
-                return None
-            budget -= len(t)
-            for ln in t.split("\n"):  # N1-764 CX-1: an unlexable line must not hide the lexable lines around it
-                if _lex(ln, ";")[1]:
-                    docs += [_mask(ln), _lex(ln, " ")[0]]
-            continue  # prose stays data; unlexable lines are skipped, the others are read as commands
+            if literal is None:
+                literal = not sink1 and _heredoc_literal_sink(masked_head)
+            if depth > 1 or not literal:
+                return None  # N1-781: only a literal receiver makes an unlexable body data; a nested one has no known receiver
+            masks, lines = [], []
+            for ln in t.split("\n"):  # SEC-4: one lex per line, the joined lexable lines are viewed once
+                lm, lok = _lex(ln, ";")
+                if lok:
+                    masks.append(lm)
+                    lines.append(ln)
+            docs += ["\n".join(masks), _lex("\n".join(lines), " ")[0]]
+            continue
         docs += [m, _lex(t, " ")[0]]
         work += [(t[a:b], depth + 1) for a, b in sub]
     return docs
