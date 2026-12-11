@@ -521,6 +521,7 @@ _PR_N1_DENIED = {"n1_active_run_clear", "n1_active_run_clear_if", "n1_finish_cle
                  "n1_merge_authorized", "n1_orca_rm", "n1_step_begin", "n1_step_end", "n1_orca", "n1_orca_handoff",
                  "n1_spawn_worker"}
 _POINTER_NAMES = ("active-run.s0.json", "s0.s-pr.json", "/h/.n1/s0/active-run.s0.json")
+_CD_OPERAND_RE = re.compile(r"\b(?:cd|pushd)\s+(?:-\S+\s+)*(\S*[\[{*?]\S*)")  # a cd/pushd operand with a glob, brace or bracket (SEC-7)
 _CD_N1_RE = re.compile(r"\b(?:cd|pushd)\s+\S*(?:\.n1|N1_HOME)")
 _FIND_WRITE_RE = re.compile(r"\s-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)\b")
 _POINTER_MUTATORS = {"rm", "mv", "unlink", "truncate", "ln", "shred", "cp", "tee", "dd", "install", "rsync"}
@@ -535,11 +536,27 @@ _LEADING = {"{", "(", "!", "if", "then", "else", "elif", "do", "while", "until"}
 _IN_N1_RE = re.compile(r"\.n1\b|N1_HOME|active-run")
 _DELETES_RE = re.compile(r"remove|unlink|rmtree|rename|move|delete")
 _PROGRAM_TEXT_RE = re.compile(r"\b(?:gh|git|curl|wget)\b|n1_\w+")
+_PLAIN_GLOB_RE = re.compile(r"(?:[^\[\]]|\[!?[A-Za-z0-9._-]+\])*")  # disjoint first chars: linear
+_BRACE_BODY_RE = re.compile(r"\{([^{}]*)\}")
+
+
+def _odd_bracket(s: str) -> bool:
+    """A `[` that closes later and is not a plain set: the whole operand must be non-bracket characters and plain sets, matched
+    left to right. Anything else (`^` negation, nested `[`, POSIX class, collating symbol, `\\]`, leading `]`...) may be read
+    differently by fnmatch and bash, so it fails closed (N1-723, N1-766)."""
+    i = s.find("[")
+    return i >= 0 and "]" in s[i:] and _PLAIN_GLOB_RE.fullmatch(s) is None
+
+
+def _brace_group(s: str) -> bool:
+    """A `{a,b}` or `{a..b}` group (linear: SEC-8)."""
+    return any("," in g or ".." in g for g in _BRACE_BODY_RE.findall(s))
 
 
 def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
-    """fnmatch.translate is quadratic on `[[[[`: an over-long glob operand is a deny for restricted workers (CR-14)."""
-    return len(pat) > 256 or any(fnmatch.fnmatch(f, pat) for f in names)
+    """fnmatch.translate is quadratic on `[[[[`: an over-long glob operand is a deny for restricted workers (CR-14). fnmatch has
+    no POSIX classes and reads `[^a]` and `\\c` literally, so a backslash beside a glob char and any bracket token that is not a plain set (not only POSIX classes) is a deny (N1-766)."""
+    return len(pat) > 256 or ("\\" in pat and re.search(r"[*?\[]", pat) is not None) or _odd_bracket(pat) or _brace_group(pat) or any(fnmatch.fnmatch(f, pat) for f in names)
 
 
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
@@ -593,9 +610,9 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
             st["bad"] = True
         if comment or live:  # words as bash resolves them: quotes and backslashes gone, split at separators, `{a,b}` parts (SEC-1)
             plain = re.sub(r"[\"']", "", text)  # backslashes kept so an escaped separator stays inside its word
-            if re.search(r"\[[^\]]*\[[:=.]", plain.replace("\\", "")) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
-                    re.search(r"[*?\[]", w) and (re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", w) or _glob_hits(w.rsplit("/", 1)[-1], names))
-                    for w in (x.replace("\\", "") for x in re.findall(r"(?:\\.|[^\s;&|()<>=\\])+", plain))):
+            if any(_odd_bracket(t) for t in re.findall(r"\S+", plain.replace("\\", ""))) or any(  # a non-plain bracket (a `=` or `;` inside it splits words) or a brace group beside a glob char fails closed
+                    re.search(r"[*?\[]", w) and (_odd_bracket(x) or _brace_group(w) or _glob_hits(w.rsplit("/", 1)[-1], names))
+                    for x, w in ((x, x.replace("\\", "")) for x in re.findall(r"(?:\\.|[^\s;&|()<>=\\])+", plain))):
                 st["bad"] = True
         if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
             st["bad"] = True
@@ -948,6 +965,18 @@ def _scratch_scoped(c, j) -> bool:
     return True
 
 
+def _names_home(o, names=_POINTER_NAMES[:1]) -> bool:
+    """Operand o can name the N1 home or a pointer file: literal, a glob, or a brace/bracket spelling of `.n1`."""
+    if re.search(r"\.n1|N1_HOME", o) and (re.search(r"[*?\[]", o) or re.search(r"(?:\.n1|N1_HOME\}?)(?:/[^/]*)?/?$", o)):
+        return True
+    if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], (".n1",) + tuple(names)):
+        return True
+    if ".n1" in re.sub(r"[{},\[\]]", "", o):  # `~/.[n]1/x`, `~/.{n,}1` (N1-766 SEC-3)
+        return True
+    # a glob or brace in a directory segment can name the N1 home: `~/.[n]1/x`, `~/.{n,x}1/x`
+    return any(re.search(r"[*?\[{]", g) and g.strip("*?") and _glob_hits(g, (".n1",)) for g in o.split("/")[:-1])
+
+
 def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     """Chunk c (joined j) removes, moves or rewrites the run pointer: literal name, a glob that matches it, a glob or
     the home dir itself under .n1/N1_HOME, or find/sed over it."""
@@ -955,12 +984,7 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     if c[0] in _POINTER_MUTATORS:
         if "active-run" in j:
             return True
-        for o in ops:
-            if re.search(r"\.n1|N1_HOME", o) and (re.search(r"[*?\[]", o) or re.search(r"(?:\.n1|N1_HOME\}?)(?:/[^/]*)?/?$", o)):
-                return True
-            if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], names):
-                return True
-        return False
+        return any(_names_home(o, names) for o in ops)
     if c[0] == "sed":
         return "active-run" in j and re.search(r"\s-\w*i", j) is not None
     if c[0] == "find":
@@ -1054,7 +1078,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     if sink == 2 or _POINTER_REDIR_RE.search(re.sub(r"[\"'\\]", "", masked)):
         return True
     stripped = re.sub(r"[\"'\\]", "", cmd)
-    cd_n1 = _CD_N1_RE.search(stripped) is not None  # after `cd ~/.n1/x` a relative rm/mv names the pointer dir's files
+    cd_n1 = _CD_N1_RE.search(stripped) is not None or any(_names_home(m) for m in _CD_OPERAND_RE.findall(stripped))  # after `cd ~/.n1/x` (or `cd ~/.[n]1`, SEC-7) a relative rm/mv names the pointer dir's files
     views = (cmd, stripped, masked, _lex(cmd, " ")[0], *docs)
     names = _POINTER_NAMES[:1] + ((f"active-run.{sid}.json",) if sid else ())  # the real pointer name under any N1_HOME
     code = [" ; ".join(v[a:b] for a, b in spans) for v in (cmd, masked)] if sink else []  # offsets align: _mask keeps length

@@ -471,7 +471,8 @@ done
 # N1-723 SEC-1/CR-1: words as bash resolves them (quotes, backslashes, separators, braces, POSIX classes) and the real session pointer name
 for g in 'act*;' 'act*)' 'act*&&' '"act"*' 'a\ct*' '{act,x}*' '[[:alpha:]]ctive*' '[[:alpha:]]*' '*run.s-p?.json' '*-run.[a-z]-p[r].json' \
     '{a,}ctive-run*' '{a..b}ct*' '[![:digit:]]ctive*' '[^[:space:]]ctive*' '[a[:digit:]]ctive*' '[[=a=]]ctive*' \
-    'act[\|i]ve*' 'act[\;i]ve*' 'act[\ i]ve*'; do
+    'act[\|i]ve*' 'act[\;i]ve*' 'act[\ i]ve*' '[][:alpha:]]ctive*' '[\][:alpha:]]ctive*' '[a\][:alpha:]]ctive*' '[^b]ctive*' '[!][:alpha:]]ctive*' \
+    '[^[b]ctive*' '[[.a.][b]ctive*' '[[a][b]ctive*' '[^[[b]]ctive*' '[a[b[c]d]e]ctive*'; do
     for c in "git status  # rm -f $g" "$(printf 'cat <<EOF\nrm -f %s\nEOF' "$g")"; do
         for w in n1:pr-worker n1:tail-worker; do eq "n1-723 SEC-1: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
     done
@@ -485,6 +486,31 @@ c="$(printf "gh pr create --title t --body-file - <<'EOF'\n* bullet\n- touches *
 for w in n1:pr-worker n1:tail-worker; do eq "n1-723: $w allows glob prose in quoted PR body" 0 "$(polx $w Bash "$c")"; done
 # A quoted-delimiter body fed to a shell is code: the sink scan, not skipped(), denies its glob pointer delete
 eq "n1-723: pr-worker denies glob delete in bash quoted heredoc" 2 "$(polx n1:pr-worker Bash "$(printf "bash <<'E'\nrm -f act*\nE")")"
+# N1-766: a POSIX bracket class (fnmatch has none) in a LIVE delete operand fails closed (rm, find -name -delete, find | xargs rm)
+for c in 'rm -f [![:upper:]]ctive*' 'rm -f [[:alpha:]]ctive*' 'rm -f [a[:digit:]]ctive*' 'rm -f [[=a=]]ctive*' \
+    'rm -f [[.a.]]ctive*' 'rm -f [][:alpha:]]ctive*' 'rm -f [!][:alpha:]]ctive*' 'rm -f [^][:digit:]]ctive*' 'rm -f [\][:alpha:]]ctive*' \
+    'rm -f [a\][:alpha:]]ctive*' 'rm -f [^b]ctive*' 'rm -rf ~/.[^a]1/x' "find ~ -name '[a\\][:alpha:]]ctive*' -delete" "find ~ -name '[^b]ctive*' -delete" \
+    'cd ~/.[n]1 && rm -rf n1-plugin' 'cd ~/.{n,}1 && rm -rf x' 'cd ~/.[^a]1 && rm -rf x' 'pushd ~/.n[1] && rm -f x' \
+    'rm -f [^[b]ctive*' 'rm -f [[.a.][b]ctive*' 'rm -rf ~/.[^[a]1/x' 'cd ~/.[^[a]1 && rm -rf n1-plugin' "find ~ -name '[^[b]ctive*' -delete" \
+    'rm -f [^[[b]c]d]ctive*' 'rm -f [[[a]]b]ctive*' \
+    'rm -f {a,}ctive*' 'rm -f [{[,x}:alpha:]]ctive*' 'rm -rf ~/.[n]1/x' 'mv ~/.{n,x}1/x /tmp/y' "find ~ -name '[[:alpha:]]ctive*' -delete" "find ~ -name '[[:alpha:]]*' | xargs rm"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-766 SEC-4: a 100k-`[` comment decides fast (the class scan is linear)
+c="git status # rm -f act* $(head -c 100000 /dev/zero | tr '\0' '[')"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; polx $w Bash "$c" >/dev/null
+    eq "n1-766 SEC-4: $w decides 100k-bracket comment under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
+# N1-766 SEC-8: a 100k-comma brace comment decides fast
+c="git status # {$(head -c 100000 /dev/zero | tr '\0' ',')*"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; polx $w Bash "$c" >/dev/null
+    eq "n1-766 SEC-8: $w decides 100k-comma brace comment under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
+# N1-766: a plain bracket set without a class still reaches fnmatch and stays allowed when no pointer name matches
+for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a bracket-set non-pointer glob" 0 "$(polx $w Bash 'rm -f /tmp/x[0-9].tmp')"; done
+for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a plain tmp glob dir" 0 "$(polx $w Bash 'rm -f /tmp/*/x.tmp')"; done
 # N1-764: a heredoc body is shell code whatever starts the shell (variable, builtin wrapper, coprocess, compound command)
 for h in "B=bash; \$B <<'E'\n%s\nE" "builtin source /dev/stdin <<'E'\n%s\nE" "coproc bash <<'E'\n%s\nE" \
     "{ bash; } <<'E'\n%s\nE" "( bash ) <<'E'\n%s\nE" "while read; do bash; done <<'E'\n%s\nE"; do
