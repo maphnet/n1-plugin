@@ -186,10 +186,20 @@ assert_eq "page 2 completes: files consumed" "0" "$(find "$M" -name '.tw-*.json'
 # Lock: a held lock serialises the hook (waits, then completes); concurrent pair -> exactly one line
 if command -v flock >/dev/null 2>&1; then
     seed; hook "$GI" "$K" "$I1" >/dev/null
-    flock "$M/.tw-lock" sleep 1 & sleep 0.2
+    rm -f "$T/ready"; flock "$M/.tw-lock" sh -c 'touch "$1"; sleep 1' _ "$T/ready" &
+    until [ -e "$T/ready" ]; do sleep 0.05; done
     c=$(ctx "$(hook "$GL" "$K" "$(own_log)")"); wait
     assert_eq "held lock: hook waits then reports" "ticket-watch: no external change" "$c"
 fi
+# mkdir branch (no flock on PATH): a stale lock dir is cleared and removed after the run; a fresh one blocks the capture
+NF="$T/noflock"; mkdir -p "$NF"; for f in /usr/bin/* /bin/*; do [ "${f##*/}" = flock ] || ln -sf "$f" "$NF/${f##*/}"; done
+seed; mkdir "$M/.tw-lock.d"; touch -d '5 minutes ago' "$M/.tw-lock.d"
+PATH="$NF" hook "$GI" "$K" "$I1" >/dev/null
+assert_eq "stale mkdir lock: capture saved, dir removed" "yes no" "$(has "$M/.tw-issue.json") $([ -e "$M/.tw-lock.d" ] && echo yes || echo no)"
+seed; mkdir "$M/.tw-lock.d"
+PATH="$NF" hook "$GI" "$K" "$I1" >/dev/null
+assert_eq "fresh mkdir lock: nothing saved" "no" "$(has "$M/.tw-issue.json")"
+rmdir "$M/.tw-lock.d"
 seed; hook "$GI" "$K" "$I1" > "$T/a" & hook "$GL" "$K" "$(own_log)" > "$T/b" & wait
 assert_eq "concurrent issue+changelog: exactly one line" "1" "$(cat "$T/a" "$T/b" | grep -o 'ticket-watch: no external change' | wc -l | tr -d ' ')"
 
