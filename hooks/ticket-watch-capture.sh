@@ -102,8 +102,9 @@ if command -v flock >/dev/null 2>&1; then
     exec 9>>"$LOCK" 2>/dev/null || exit 0
     flock -w 5 9 || exit 0
 else
-    # ponytail: mkdir lock; a hook killed while holding it leaves the dir, and captures then fall
-    # back to the procedure's bash path until it is removed.
+    # ponytail: mkdir lock; a hook killed while holding it leaves the dir, so one older than a minute
+    # is stale and removed (same rule as _n1_tw_locked in lib/ticket-watch.sh).
+    [ -n "$(find "$LOCK.d" -maxdepth 0 -type d -mmin +1 2>/dev/null)" ] && rmdir "$LOCK.d" 2>/dev/null
     n=0; until mkdir "$LOCK.d" 2>/dev/null; do n=$((n + 1)); [ "$n" -ge 50 ] && exit 0; sleep 0.1; done
     trap 'rmdir "$LOCK.d" 2>/dev/null' EXIT
 fi

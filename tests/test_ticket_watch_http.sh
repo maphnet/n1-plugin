@@ -168,16 +168,31 @@ assert_eq "ro gates: no tracker calls" "" "$(calls)"
 
 # N1-743: the cursor advance takes the capture hook's $M/.tw-lock
 ro_fx() { reset; fx jcm_searchIssues 1 "$(probe "$T1")"; fx jcm_getIssue 1 "$(issue "$EXT_C")"; fx jcm_getIssueChangelog 1 '{"entries":[],"truncated":false}'; }
+holder() { # <secs>: hold the flock, return once it is taken
+    rm -f "$T/ready"; flock "$M/.tw-lock" sh -c 'touch "$1"; sleep "$2"' _ "$T/ready" "$1" &
+    until [ -e "$T/ready" ]; do sleep 0.05; done
+}
 if command -v flock >/dev/null 2>&1; then
-    ro_fx; flock "$M/.tw-lock" sleep 3 & hp=$!; sleep 0.2
+    ro_fx; holder 3; hp=$!
     assert_eq "held lock: lock-busy" "TW_FALLBACK lock-busy" "$(N1_TW_LOCK_WAIT=1 ro)"
     assert_eq "held lock: cursor untouched" "yes" "$(same_cursor)"
     kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
-    ro_fx; flock "$M/.tw-lock" sleep 1 & hp=$!; sleep 0.2
+    ro_fx; holder 1; hp=$!
     out=$(N1_TW_LOCK_WAIT=5 ro); wait "$hp" 2>/dev/null
     assert_eq "lock released during wait: digest" "yes" "$([[ "$out" == "$P"* ]] && echo yes || echo no)"
     assert_eq "lock released during wait: cursor advanced" "$T1" "$(jq -r .updated "$M/.ticket-watch")"
 fi
+# mkdir branch (no flock on PATH): a fresh lock dir is busy, an aged one is stale, and the dir is removed after a run
+NF="$T/noflock"; mkdir -p "$NF"; for f in /usr/bin/* /bin/*; do [ "${f##*/}" = flock ] || ln -sf "$f" "$NF/${f##*/}"; done
+ro_nf() { PATH="$NF" N1_TW_LOCK_WAIT=1 ro; }
+ro_fx; mkdir "$M/.tw-lock.d"
+assert_eq "mkdir lock held: lock-busy" "TW_FALLBACK lock-busy" "$(ro_nf)"
+assert_eq "mkdir lock held: cursor untouched" "yes" "$(same_cursor)"
+ro_fx; mkdir "$M/.tw-lock.d"; touch -d '5 minutes ago' "$M/.tw-lock.d"
+out=$(ro_nf)
+assert_eq "stale mkdir lock: digest" "yes" "$([[ "$out" == "$P"* ]] && echo yes || echo no)"
+assert_eq "stale mkdir lock: cursor advanced" "$T1" "$(jq -r .updated "$M/.ticket-watch")"
+assert_eq "mkdir lock: dir removed after run" "no" "$([ -e "$M/.tw-lock.d" ] && echo yes || echo no)"
 ro_fx; ln -s /nonexistent "$M/.tw-lock"
 assert_eq "symlinked lock: lock-busy" "TW_FALLBACK lock-busy" "$(ro)"
 assert_eq "symlinked lock: cursor untouched" "yes" "$(same_cursor)"

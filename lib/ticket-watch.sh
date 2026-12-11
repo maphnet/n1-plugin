@@ -259,8 +259,9 @@ _n1_tw_locked() { # <ID> <cmd...> — run cmd under the capture hook's $M/.tw-lo
     if command -v flock >/dev/null 2>&1; then
         ( exec 9>>"$lock" 2>/dev/null || exit 75; flock -w "$w" 9 || exit 75; "$@" )
     else
-        # ponytail: mkdir lock; a holder killed mid-call leaves the dir and checks fall back until it is removed.
-        ( n=0; until mkdir "$lock.d" 2>/dev/null; do n=$((n + 1)); [ "$n" -ge $((w * 10)) ] && exit 75; sleep 0.1; done
+        # ponytail: mkdir lock; a holder killed mid-call leaves the dir, so one older than a minute is stale (same rule as the capture hook).
+        ( [ -n "$(find "$lock.d" -maxdepth 0 -type d -mmin +1 2>/dev/null)" ] && rmdir "$lock.d" 2>/dev/null
+          n=0; until mkdir "$lock.d" 2>/dev/null; do n=$((n + 1)); [ "$n" -ge $((w * 10)) ] && exit 75; sleep 0.1; done
           trap 'rmdir "$lock.d" 2>/dev/null' EXIT; "$@" )
     fi
 }
