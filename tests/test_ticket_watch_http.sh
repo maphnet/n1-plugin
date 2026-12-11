@@ -71,7 +71,7 @@ assert_eq "own-only: probe, issue, changelog" "jcm_searchIssues jcm_getIssue jcm
 assert_eq "own-only: changelog args" "{\"issueKey\":\"T-1\",\"since\":\"$T0\",\"maxResults\":50}" "$(grep '|jcm_getIssueChangelog|' "$T/calls" | cut -d'|' -f4)"
 assert_eq "own-only: cursor advanced" "$T1" "$(jq -r .updated "$M/.ticket-watch")"
 assert_eq "own-only: one initialize" "1" "$(grep -c '^initialize|' "$T/calls")"
-assert_eq "own-only: temp files removed" "0" "$(find "$M" -name '.tw-*' ! -name .ticket-watch | wc -l | tr -d ' ')"
+assert_eq "own-only: temp files removed" "0" "$(find "$M" -name '.tw-*' ! -name .ticket-watch ! -name .tw-lock | wc -l | tr -d ' ')"
 
 # External comment -> labelled digest line
 reset; fx jcm_searchIssues 1 "$(probe "$T1")"; fx jcm_getIssue 1 "$(issue "$EXT_C")"; fx jcm_getIssueChangelog 1 '{"entries":[],"truncated":false}'
@@ -165,6 +165,22 @@ assert_eq "ro bad id: fallback" "TW_FALLBACK bad-id" "$(N1_SESSION_ID=s2 n1_tw_c
 # regression: the non-ro check keeps the owner gate
 assert_eq "non-ro other session: still not-run-owner" "TW_FALLBACK not-run-owner" "$(N1_SESSION_ID=s2 n1_tw_check_http "$ID")"
 assert_eq "ro gates: no tracker calls" "" "$(calls)"
+
+# N1-743: the cursor advance takes the capture hook's $M/.tw-lock
+ro_fx() { reset; fx jcm_searchIssues 1 "$(probe "$T1")"; fx jcm_getIssue 1 "$(issue "$EXT_C")"; fx jcm_getIssueChangelog 1 '{"entries":[],"truncated":false}'; }
+if command -v flock >/dev/null 2>&1; then
+    ro_fx; flock "$M/.tw-lock" sleep 3 & hp=$!; sleep 0.2
+    assert_eq "held lock: lock-busy" "TW_FALLBACK lock-busy" "$(N1_TW_LOCK_WAIT=1 ro)"
+    assert_eq "held lock: cursor untouched" "yes" "$(same_cursor)"
+    kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+    ro_fx; flock "$M/.tw-lock" sleep 1 & hp=$!; sleep 0.2
+    out=$(N1_TW_LOCK_WAIT=5 ro); wait "$hp" 2>/dev/null
+    assert_eq "lock released during wait: digest" "yes" "$([[ "$out" == "$P"* ]] && echo yes || echo no)"
+    assert_eq "lock released during wait: cursor advanced" "$T1" "$(jq -r .updated "$M/.ticket-watch")"
+fi
+ro_fx; ln -s /nonexistent "$M/.tw-lock"
+assert_eq "symlinked lock: lock-busy" "TW_FALLBACK lock-busy" "$(ro)"
+assert_eq "symlinked lock: cursor untouched" "yes" "$(same_cursor)"
 
 # Seed over HTTP: getCurrentUser + getIssue -> cursor, silent
 reset; rm -f "$M/.ticket-watch"; fx jcm_getCurrentUser 1 '{"accountId":"me-1","displayName":"Me"}'; fx jcm_getIssue 1 "$(issue "$EXT_C")"
