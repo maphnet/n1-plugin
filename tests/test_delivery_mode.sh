@@ -815,6 +815,17 @@ $(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<
         esac
     done
     rm -rf "$sd"
+    # N1-739: 04 after-deploy resume lookup uses the same exact merge-commit match
+    local s4="$REPO_ROOT/skills/n1-finish/steps/04-close-ticket.md" cmd4 jq4
+    cmd4=$(grep -o "gh api \"repos/{owner}/{repo}/commits/<SHA>/pulls\" --jq '[^']*'" "$s4" | head -1)
+    jq4=$(sed "s/^.*--jq '//; s/'\$//; s/<SHA>/abc123/g" <<<"$cmd4")
+    sd=$(mktemp -d)
+    echo '[{"number":1,"merged_at":"x","merge_commit_sha":"def456"},{"number":2,"merged_at":"x","merge_commit_sha":"abc123"}]' > "$sd/f.json"
+    assert_eq "N1-739: 04 resume lookup selects only the exact merge-commit PR" "2" "$(jq -r "$jq4" "$sd/f.json")"
+    assert_eq "N1-739: first-merged-PR lookup would pick the wrong PR" "1" "$(jq -r '[.[] | select(.merged_at)] | .[0].number' "$sd/f.json")"
+    echo '[{"number":1,"merged_at":"x","merge_commit_sha":"def456"}]' > "$sd/f.json"
+    assert_eq "N1-739: 04 resume lookup fails closed without an exact match" "" "$(jq -r "$jq4" "$sd/f.json")"
+    rm -rf "$sd"
     assert_eq "N1-533: step text documents pr-lookup:nomatch" "yes" \
         "$(grep -F -- '`pr-lookup:failed`' "$step" | grep -qF 'pr-lookup:nomatch' && echo yes || echo no)"
     assert_eq "fail-closed: entry snippet prints the PR number" "yes" \
