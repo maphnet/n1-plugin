@@ -465,7 +465,7 @@ def _command(payload):
 
 
 # N1-392: also no push and no PR comment, in every tail-worker mode (gh pr edit stays allowed: finish-mode deployment ticking) (codex-triage hands its file to the orchestrator). Best effort like the rest of this regex. N1-641: n1-release/n1-clean match only as a claude spawn or in command position, not as a mention.
-TAIL_DENY_RE = re.compile(r"\bn1_(active_run_clear|active_run_clear_if|finish_cleanup|clean_ticket|containers_teardown|merge_authorized|orca_rm)\b|\b(?:claude|n1_headless_cmd|n1_bg_launch_cmd)\b[^;&|]*\bn1-(?:release|clean)\b|(?:^|[;&|\n])[ \t]*n1-(?:release|clean)\b|\bn1_orca(_rm|_handoff)?\b|\bn1_spawn_worker\b|ORCA_CLI_COMMAND|\borca\b[\s\S]*\bworktree\s+(rm|remove)\b|\bgit(?:\s+(?:-[Cc]\s+(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s-]\S*)|--(?:git-dir|work-tree|namespace|config-env|exec-path|super-prefix|attr-source)\s+[^\s-]\S*|--?[\w-]+(?:=\S+)?))*\s+push\b|\bgh\s+pr\s+comment\b")
+TAIL_DENY_RE = re.compile(r"\bn1_(active_run_clear|active_run_clear_if|finish_cleanup|clean_ticket|containers_teardown|merge_authorized|orca_rm)\b|\b(?:claude|n1_headless_cmd|n1_bg_launch_cmd)\b[^;&|]*\bn1-(?:release|clean)\b|(?:^|[;&|\n])[ \t]*n1-(?:release|clean)\b|\bn1_orca(_rm|_handoff)?\b|\bn1_spawn_worker\b|ORCA_CLI_COMMAND|\borca\b[\s\S]*\bworktree\s+(rm|remove)\b|\bgit(?:\s+(?:-[Cc]\s+(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s\x22\x27-])\S*|--(?:git-dir|work-tree|namespace|config-env|exec-path|super-prefix|attr-source)\s+(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s\x22\x27-])\S*|--?[\w-]+(?:=\S+)?))*\s+push\b|\bgh\s+pr\s+comment\b")
 
 
 # Bash text of an Orca child (best effort, accidental tamper only, like TAIL_DENY_RE: an obfuscated command is
@@ -1105,6 +1105,20 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
 _LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+push\b|\bgh(?:\s+(?:(?:-R|--repo)\s+\S+|--?[\w-]+=\S+))*\s+pr\s+(?:create|comment)\b")
 
 
+def _tail_git_push(cmd: str) -> bool:
+    """N1-772 SEC-2/3: token view of `git <global options> push`; resolves escaped spaces and `-C -` that the regex views miss."""
+    try:
+        lex = shlex.shlex(cmd.replace("\\\n", ""), posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex)
+    except ValueError:
+        return False  # unbalanced quote: the regex views and _worker_deny already read it
+    for i, tok in enumerate(toks):
+        if tok.rsplit("/", 1)[-1] == "git" and _positionals(toks[i + 1:], GIT_VALUE_FLAGS)[0][:1] == ["push"]:
+            return True
+    return False
+
+
 def _tail_doc_hit(cmd: str) -> bool:
     cmd = cmd.replace("\\\n", "")
     try:  # SEC-2: fail closed like _worker_deny
@@ -1123,7 +1137,7 @@ def merge_deny(payload: dict, config: dict, config_file: str = "") -> int:
     sink_worker = gated_worker or tail_persona == "tech-writer"  # tech-writer outside a run returns below
     if tail:
         cmd = _command(payload) or ""
-        if TAIL_DENY_RE.search(cmd) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", cmd)) or TAIL_DENY_RE.search(_mask(cmd.replace("\\\n", ""))) or _tail_doc_hit(cmd) or _worker_deny(cmd, False, str(payload.get("session_id") or "")):
+        if TAIL_DENY_RE.search(cmd) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", cmd)) or TAIL_DENY_RE.search(_mask(cmd.replace("\\\n", ""))) or _tail_git_push(cmd) or _tail_doc_hit(cmd) or _worker_deny(cmd, False, str(payload.get("session_id") or "")):
             sys.stderr.write(f"N1: {tail_persona} may not run merge/cleanup/run-pointer/release/push/PR-comment commands; the orchestrator owns them\n")
             return 2
     elif persona_of(agent_type) in ("pr-worker", "tech-writer", "ci-worker", "local-testing-worker"):
