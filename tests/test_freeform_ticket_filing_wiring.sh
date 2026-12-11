@@ -30,6 +30,9 @@ check "F7 rest are unfiled" 'the remaining chosen proposals are `unfiled`' "$P"
 check "F8 failed line" '`failed: <error>`' "$P"
 check "F8 warns and continues" 'warns and continues' "$P"
 
+check "F9 worker offer" '**F9** Workers' "$P"
+check "F9 uses spawn-offer" 'spawn-offer.md' "$P"
+check "Offer allows the F9 question" 'Ask nothing else before § File' "$P"
 check "n1-run sentence" 'freeform-ticket-filing.md` § Offer' skills/n1-run/SKILL.md
 TC=$(grep '^TICKET CREATION:' hooks/session-start.sh)
 case "$TC" in *freeform-ticket-filing.md*"section File"*) echo "PASS: session-start line"; ;; *) echo "FAIL: session-start line"; FAIL=1;; esac

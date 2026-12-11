@@ -52,7 +52,7 @@ A blocker whose status name equals `DEPLOYED_STATUS` (case-insensitive) is done,
 
 Link entries carry no status, so read each blocker once via `mcp__<TRACKER_MCP>__jcm_getIssue` with `issueKey: <KEY>` and use its status and status category. If the read fails, treat the blocker as open with status `unknown`. In Review counts as open, because its category is not Done.
 
-For each open blocker, replace `|` and newlines in the title and status with a space, and truncate the title to 80 chars. Then add `<KEY> | <title> | <status> | <PR>` to `OPEN_BLOCKERS`, with `<PR>` from § 4.
+For each open blocker, replace `|` and newlines in the title and status with a space, except the ` | ` after a leading `<service>` tag (as in `inference | Add batching`), which stays so § Workers can resolve the repo; truncate the title to 80 chars. Then add `<KEY> | <title> | <status> | <PR>` to `OPEN_BLOCKERS`, with `<PR>` from § 4.
 
 ### 4. PR (CALLER=start only)
 
@@ -79,7 +79,7 @@ Branch on the first rule that matches:
    <one line per blocker: <KEY> <title> — <status>[, PR #<n>]>
    ```
 
-   For example: `N1-12 Fix queue drain — In Review, PR #210`. Omit `, PR #<n>` when the PR is `-`. Ask nothing (N1-634): the caller ends the ticket step `blocked` before the In Progress move, so the tracker status stays unchanged, and starts the background watch per `<N1_ROOT>/skills/n1-start/procedures/blocker-watch.md`, which resumes with `/n1:n1-start <ID>` once every blocker is resolved.
+   For example: `N1-12 Fix queue drain — In Review, PR #210`. Omit `, PR #<n>` when the PR is `-`. Then run § Workers (N1-784), the only question this branch may ask; the caller ends the ticket step `blocked` before the In Progress move, so the tracker status stays unchanged, and starts the background watch per `<N1_ROOT>/skills/n1-start/procedures/blocker-watch.md`, which resumes with `/n1:n1-start <ID>` once every blocker is resolved, unless § Workers ended the run with every open blocker covered.
 4. **Headless (`HEADLESS=1`):** do not ask. Follow `<N1_ROOT>/skills/n1-start/procedures/autonomy-headless.md` escalation (stop-list path), `STEP=ticket`, category=`blocked-by` (never `none`, so a queue always relays it to a human), `QUESTION=Open blockers for <ID>: <KEY>[, <KEY>...]` and `OPTIONS=continue anyway | Stop this ticket` (the ask-mode ends the run only on the exact answer "Stop this ticket"; any other answer continues, as in `ticket-watch-react.md`). No option is recommended, and never treat `continue anyway` as a default because it is listed first. Use only keys that match `^[A-Z][A-Z0-9_]*-[0-9]+$`, and never put titles in `QUESTION`, because it reaches a shell string. The guard escalates in this order:
    1. Move the ticket to the blocked status.
    2. Add an `## Escalations` line.
@@ -89,3 +89,26 @@ Branch on the first rule that matches:
    Only the answer "Stop this ticket" or an escalation exit leaves the ticket unmoved. Any other answer continues, and the caller then performs the In Progress move.
 
    Headless runs keep this escalation instead of the watch: whether a background shell outlives a `claude -p` run and can resume it is unverified (N1-634).
+
+## § Workers (N1-784, interactive branch 3 only)
+
+Resolve each open blocker's repo and the fullAuto gate. Put one line per `OPEN_BLOCKERS` entry into the heredoc: `<KEY><TAB><PR number or -><TAB><title>`. The title is the § 3 title with its `<service> |` prefix kept; it is data and is never copied anywhere else in the command.
+
+```bash
+source ~/.n1/preamble.sh
+declare -F n1_key_repo >/dev/null || source "$N1_ROOT/lib/queue.sh"
+CUR=$(n1_home)
+while IFS=$'\t' read -r K PR TITLE; do
+  [[ "$K" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] || continue
+  if R=$(n1_key_repo "$K" "$TITLE"); then H="${R%%$'\t'*}"; G=$(n1_spawn_gate "$CUR" "$H"); else H=-; G=-; fi
+  printf '%s\t%s\t%s\t%s\n' "$K" "$PR" "$H" "$G"
+done <<'N1_BLOCKERS_5d2e'
+<one line per blocker: KEY<TAB>PR<TAB>title>
+N1_BLOCKERS_5d2e
+```
+
+Output rows: `KEY PR HOME GATE`. Eligible blockers (D7): PR column `-`, HOME not `-`. Blockers with an open PR or no resolved repo get no worker; the watch still covers them.
+
+1. No eligible blocker: print `Start it yourself: /n1:n1-start <KEY>` for each unresolved one with PR `-`, then the caller starts the watch.
+2. **Auto** (every eligible row has GATE `auto`, i.e. `autonomy.fullAuto` and `finishWork.mergeOnFinish` are true in this repo and in every eligible blocker's repo): ask nothing. Follow `<N1_ROOT>/references/spawn-offer.md` § Preconditions, then § Start for each eligible blocker with `MAIL=yes`, `P=<ID>`. A blocker is covered when its result is `spawn:ok ... mail:yes` or `spawn:skip (covered)`. If every open blocker is covered, load `<N1_ROOT>/skills/n1-start/procedures/blocker-resume.md`, print `Stopped: <ID> is blocked by <KEYS>. Started <names>; their done mail resumes this run.` and end the step `blocked` without the watch. If any open blocker is not covered (open PR, unresolved, `spawn:failed`, `mail:no`, `offer:skip`), the caller starts the watch as today.
+3. **Ask** (any eligible row has GATE `ask`): follow `<N1_ROOT>/references/spawn-offer.md` with `KIND=blockers`, the eligible rows, `MAIL=no`, `P=<ID>`; then the caller starts the watch as today.

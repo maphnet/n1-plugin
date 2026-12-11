@@ -37,6 +37,7 @@ for N1H in "" 1; do
     eq "authorized[headless=$N1H]: run pointer clear denied" 2 "$(pol 'n1_active_run_clear')"
     eq "authorized[headless=$N1H]: step end denied" 2 "$(pol 'n1_step_end pr 1 success')"
     eq "authorized[headless=$N1H]: branch delete denied" 2 "$(pol 'git branch -D feat/x')"
+    eq "authorized[headless=$N1H]: spawn worker denied (N1-784)" 2 "$(pol 'n1_spawn_worker X-1 /h no')"
     eq "authorized[headless=$N1H]: feature push allowed" 0 "$(pol 'git push -u origin feat/x')"
     eq "authorized[headless=$N1H]: gh pr create allowed" 0 "$(pol 'gh pr create --title t --body-file /tmp/b --base main')"
     eq "authorized[headless=$N1H]: gh pr comment allowed" 0 "$(pol 'gh pr comment 7 --body-file /tmp/c')"

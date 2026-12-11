@@ -9,7 +9,7 @@ ok() { echo "PASS: $1"; }
 no() { echo "FAIL: $1"; FAIL=1; }
 unset N1_RUN_ID N1_SESSION_ID N1_QUEUE_RUN_ID
 
-SNIP=$(awk '/^```bash/{b=1;next} b&&/^```/{exit} b' skills/n1-finish/steps/06-cleanup.md \
+SNIP=$(awk '/^## One Cleanup Call/{c=1} c&&/^```bash/{b=1;next} b&&/^```/{exit} b' skills/n1-finish/steps/06-cleanup.md \
     | sed -e 's#^source ~/.n1/preamble.sh$#source "$N1_ROOT/lib/preamble.sh"#' -e 's/<ID>/T-1/' -e 's/<defaultBranch>/main/' -e 's/<0|1>/1/' -e 's/<PR number; empty on local merge>//' -e 's/<headRefName>/${HR_TEST:-main}/' \
           -e 's/^<the rendered ## Finish block from item 4>$/## Finish\n- **Merged:** abc1234\npr_url: u7/')
 

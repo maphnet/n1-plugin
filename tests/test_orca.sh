@@ -159,6 +159,12 @@ eq "H19: CLI error -> failed with its reason" "handoff:failed (create failed)" "
 reset; eq "H20 (AC2): launch into an existing workspace" "handoff:ok otter term-42" "$(n1_orca_handoff X-4 "" launch "$WO")"
 has "H20 (AC2): launch by path selector" "agent launch --worktree path:$WO --agent claude --prompt /n1:n1-start X-4 --no-handoff --json" "$(calls)"
 eq "H21: inactive runtime -> failed" "handoff:failed (workspace manager inactive)" "$(FAKE_ORCA_DOWN=1 n1_orca_handoff X-1 "" create)"
+reset; eq "H22 (N1-784): create in another repo ok" "handoff:ok X-1 term-42" "$(n1_orca_handoff X-1 "" create "" /r/other)"
+has "H22 (N1-784): --repo by path selector after --no-parent" "worktree create --name X-1 --no-parent --repo path:/r/other" "$(calls)"
+reset; eq "H23 (N1-784): relative repo rejected" "handoff:failed (invalid repo)" "$(n1_orca_handoff X-1 "" create "" rel/x)"
+hasnt "H23 (N1-784): no create call for a relative repo" "worktree create" "$(calls)"
+reset; (n1_orca_handoff X-1 "" create >/dev/null)
+hasnt "H24 (N1-784): no --repo without the argument" "--repo" "$(calls)"
 rm -f "$N1_HOME/config.json"
 
 # ---- ownership + decision (lib/config.sh) ----

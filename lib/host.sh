@@ -256,17 +256,21 @@ n1_orca_rm() {
 }
 
 n1_orca_handoff() {
-    # Usage: n1_orca_handoff <ID> <type|""> create|launch [abs-path]
+    # Usage: n1_orca_handoff <ID> <type|""> create|launch [abs-path] [abs-repo]
+    # abs-repo (create only, N1-784): the workspace is created in that repo (--repo path:<dir>); the caller sets N1_HOME to that repo's home.
     # Hands the run to a fresh agent in an Orca workspace. Prints exactly one line:
     #   handoff:ok <workspace-name> <agent-handle> | handoff:failed (<reason>). Always returns 0.
     # Delivered = zero exit AND an agent handle AND (when reported) a prompt outcome kind that is not a known failure (failed|skipped|error); Orca documents terminal|chat; field paths pinned by the live check.
-    local id="${1:-}" ty="${2:-}" mode="${3:-}" path="${4:-}" prompt out msg handle kind name a=()
+    local id="${1:-}" ty="${2:-}" mode="${3:-}" path="${4:-}" repo="${5:-}" prompt out msg handle kind name a=()
     [[ "$id" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || { echo "handoff:failed (invalid ticket id)"; return 0; }
     [ -z "$ty" ] || [[ "$ty" =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "handoff:failed (invalid type)"; return 0; }
     n1_orca_active || { echo "handoff:failed (workspace manager inactive)"; return 0; }
     prompt="/n1:n1-start $id${ty:+ --type $ty} --no-handoff"
     case "$mode" in
         create) name="$id"; a=(worktree create --name "$id" --no-parent)
+                if [ -n "$repo" ]; then
+                    case "$repo" in /*) a+=(--repo "path:$repo") ;; *) echo "handoff:failed (invalid repo)"; return 0 ;; esac
+                fi
                 if type n1_config_val >/dev/null 2>&1 && [ -n "$(n1_config_val '.tracker.mcp' 2>/dev/null)" ] \
                     && n1_orca jira connection | jq -e '.result.connected == true' >/dev/null 2>&1; then a+=(--reference "$id"); fi   # N1-335: unconnected Jira fails create
                 a+=(--agent claude --prompt "$prompt") ;;
@@ -287,4 +291,62 @@ n1_orca_handoff() {
     kind=$(jq -r '(.result.launch.outcome.kind? // .result.prompt.outcome.kind? // empty)' <<<"$out" 2>/dev/null)
     case "$kind" in failed|skipped|error) type n1_notify_drop >/dev/null 2>&1 && n1_notify_drop "$id"; echo "handoff:failed (prompt $kind)"; return 0 ;; esac
     echo "handoff:ok $name $handle"
+}
+
+n1_spawn_worker() {
+    # Usage: n1_spawn_worker <KEY> <home> <yes|no> [<parent-ID>] — N1-784: start /n1:n1-start <KEY> --no-handoff in a
+    # new workspace-manager worktree of the repo owning <home> (another home: its repoPath via --repo). Runs in a
+    # subshell with N1_HOME=<home> and cwd = that repo, so n1_find_workspace and the --reference check use the
+    # target. yes = after handoff:ok, write this session's handle to <home>/memory/<KEY>/.notify-handle (the run
+    # mails it); no = remove a handle the handoff wrote. Prints one line, rc 0:
+    #   spawn:ok <workspace> <handle> mail:yes|mail:no | spawn:skip (covered|workspace) | spawn:failed (<reason>)
+    # covered = a workspace exists and its handle is this session's. ok + parent: "spawned: <KEY> <workspace> <handle>" (covered: the
+    # existing record) is appended to the caller's memory/<parent>/overview.md (D12). Skills call this, never n1_orca_handoff (W1).
+    local key="${1:-}" home="${2:-}" mail="${3:-}" parent="${4:-}" cur repo="" out name
+    [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || { echo "spawn:failed (invalid ticket id)"; return 0; }
+    case "$mail" in yes|no) ;; *) echo "spawn:failed (invalid mail)"; return 0 ;; esac
+    [ -z "$parent" ] || [[ "$parent" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || { echo "spawn:failed (invalid parent id)"; return 0; }
+    case "$home" in /*) ;; *) echo "spawn:failed (invalid home)"; return 0 ;; esac
+    [ -f "$home/config.json" ] || { echo "spawn:failed (no config)"; return 0; }
+    cur=$(n1_home)
+    if [ "$(cd "$home" && pwd -P)" != "$(cd "$cur" 2>/dev/null && pwd -P)" ]; then
+        repo=$(jq -r '.repoPath // empty' "$home/config.json" 2>/dev/null)
+        case "$repo" in /*) [ -d "$repo" ] || repo="" ;; *) repo="" ;; esac
+        [ -n "$repo" ] || { echo "spawn:failed (no repoPath)"; return 0; }
+    fi
+    out=$(
+        export N1_HOME="$home"
+        [ -z "$repo" ] || cd "$repo" || { echo "spawn:failed (repo unreachable)"; exit 0; }
+        hf="$home/memory/$key/.notify-handle"
+        ours() { [ -n "${ORCA_TERMINAL_HANDLE:-}" ] && [ "$(head -1 "$hf" 2>/dev/null)" = "$ORCA_TERMINAL_HANDLE" ]; }
+        if [ -n "$(n1_find_workspace "$key")" ]; then
+            if ours; then echo "spawn:skip (covered)"; else echo "spawn:skip (workspace)"; fi
+            exit 0
+        fi
+        r=$(n1_orca_handoff "$key" "" create "" "$repo")
+        case "$r" in "handoff:ok "*) ;; *) echo "spawn:failed ${r#handoff:failed }"; exit 0 ;; esac
+        m=no
+        if [ "$mail" = yes ]; then
+            mkdir -p "$home/memory/$key" && n1_notify_write_handle "$key"
+            ours && m=yes
+        else
+            ours && rm -f "$hf"
+        fi
+        echo "spawn:${r#handoff:} mail:$m"
+    )
+    printf '%s\n' "$out"
+    [ -n "$parent" ] && [ -f "$cur/memory/$parent/overview.md" ] || return 0
+    local ov="$cur/memory/$parent/overview.md" hdl="" line=""
+    case "$out" in
+        "spawn:ok "*) read -r _ name hdl _ <<<"$out"
+            [[ "$hdl" =~ ^[A-Za-z0-9._:-]+$ ]] || hdl=""
+            line="spawned: $key $name${hdl:+ $hdl}" ;;
+        "spawn:skip (covered)")
+            # N1-784 CR-5: a worker another ticket of this session started also resumes this parent; reuse its record.
+            grep -qE "^spawned: $key( |$)" "$ov" && return 0
+            line=$(grep -hm1 -E "^spawned: $key " "$cur"/memory/*/overview.md 2>/dev/null)
+            [ -n "$line" ] || line="spawned: $key covered" ;;
+    esac
+    [ -z "$line" ] || printf '%s\n' "$line" >> "$ov"
+    return 0
 }
