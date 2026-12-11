@@ -49,6 +49,7 @@ claude --plugin-dir ~/dev/n1-plugin          # loads the working tree live; /rel
 /n1:n1-queue --story STORY-12       # run a story's subtasks (for a Jira Epic, each child's Sub-tasks) through the pipeline one by one (each ticket stops after PR + CI; the runner merges it into story/STORY-12 once review passes and CI is green or absent, and held tickets start from the updated story branch). Also: --tag <tag> (To Do tickets with the tag, limited to this service when ticketTagging sets one), --goal "<text>" (rank this service's To Do tickets against a goal; text optional; you approve the list), --plan, --run <queue-id>, --dry-run, --status, --watch, --answer <ticket> <text>, --retry <ticket>, --add [<queue-id>] <ticket>, --discard <id>, --close [<id>].
 /n1:n1-queue --add N1-20            # append a ticket to the one running list or tag queue (or name it: --add <queue-id> N1-20); picked up within queue.pollSeconds, no restart
 /n1:n1-groom                        # groom the Jira backlog: verify, rank Now/Next/Later, apply what you approve, then print queue/refine/start commands (starts none)
+/n1:n1-groom created last 48 hours  # same, pool narrowed by created|updated last <N> hours|days|weeks; service filter still applies
 ```
 
 ## Skills
