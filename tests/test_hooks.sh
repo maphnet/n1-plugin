@@ -429,6 +429,20 @@ assert_eq "tail-worker plain command allowed" 0 "$(tw_rc "gh pr view 12")"
 for c in "git push origin feature/x" "git -C /w push origin HEAD" "cd /w && git push" "gh pr comment 12 --body-file /tmp/t"; do
     assert_eq "tail-worker denied push/PR post: $c" 2 "$(tw_rc "$c")"
 done
+# N1-772: git global options between git and push do not hide the push
+for c in "git -c k=v push" 'git -c "a b" push origin HEAD' "git --no-pager push" "git -P push" "git --git-dir=/x push" "git --git-dir /x --work-tree /y push" "git -C /w -c k=v push" \
+    'git -c x.y=a\ b push origin HEAD' 'git --git-dir /r\ x/.git push' 'git --work-tree /a\ b push' "git -C - push" \
+    'git -c core.x="a b" push' 'git -C "a b" push' "git --namespace x push"; do
+    assert_eq "tail-worker denied push after global options: $c" 2 "$(tw_rc "$c")"
+done
+# N1-772 SEC-1: repeated quoted option values must not backtrack exponentially (a hook timeout fails open)
+redos="git $(printf -- '-c "a.b=c" %.0s' $(seq 40))version; gh pr merge 1"
+t0=$SECONDS
+assert_eq "tail-worker denied repeated quoted -c values" 2 "$(tw_rc "$redos")"
+assert_eq "tail-worker repeated quoted -c values fast" 1 "$(( SECONDS - t0 <= 2 ))"
+for c in "git status; echo push" "git -c k=v status" "git --no-pager diff"; do
+    assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
+done
 for c in "gh pr diff 12 --name-only" "git log --oneline -1" "gh pr edit 12 --body-file -"; do
     assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
 done
