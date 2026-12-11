@@ -513,11 +513,9 @@ def sentinel_deny(payload: dict) -> int:
 # workers only, a read of text handed to another interpreter (every word a command). Best effort: a later line of a
 # multi-line commit message (heredoc body line) that starts with a denied name, and quoted `|`/`;`/`&` before one, still match
 # (fail toward deny).
-# Same-command variable command words (`f=n1_x; $f`) are resolved by _var_views (N1-773). Residual (text matching cannot
-# close them): script indirection (`bash script.sh`, a script that merges or deletes), variables set by read, $(..), `printf -v`,
-# for-loop variables, namerefs or an earlier command or file, a value that still holds $ or a backtick after expansion
-# (`${X:-y}` with a runtime-only X, `$'\x24'`), interpreter code built at runtime, other file-removal routes (`mv` of an ancestor under a
-# variable, `git clean`), and a nested `claude` session without -p/--print.
+# Same-command variable command words (`f=n1_x; $f`) are resolved by _var_views (N1-773). Residual (not closable by text matching): a value from `read`, `$(..)`, `printf -v`, `for B in ...` loop variables, namerefs, an earlier command or a file, and a value that still holds `$` or a backtick after expansion (`${X:-y}` with a runtime-only X, `$'\x24'`).
+# Also not closable: script indirection (`bash script.sh`), interpreter code built at runtime, other file-removal routes (`mv` of an
+# ancestor under a variable, `git clean`), and a nested `claude` session without -p/--print.
 # N1-435 SEC-1: pr-worker keeps feature push, gh pr create and gh pr comment; merges and default-branch pushes are denied
 # by the generic gate in merge_deny; --confirmed only as an n1_review_pin argument.
 _PR_N1_DENIED = {"n1_active_run_clear", "n1_active_run_clear_if", "n1_finish_cleanup", "n1_clean_ticket", "n1_containers_teardown",
@@ -1059,34 +1057,30 @@ def _doc_views(cmd: str):
 
 
 # N1-773 SEC: a command word held in a variable assigned earlier in the same command (`B=n1_review_pin; $B x --confirmed`,
-# `G=git; ${G} push`, `"$B"`, `env $B`, `export B=x`, chains `A=x; B=$A`, `B=${A}pin`) is read through substituted views.
-# Assignments are collected over the whole text until the table stops changing (up to 8 passes; a reference before its
-# assignment, as in a function body or a trap, resolves too; an assignment that references its own name, `D=$D/x`, is read
-# once); a table still changing after the last pass denies when a changed name is referenced. Shell scoping, branches and
-# unset are ignored (over-approximation toward deny). An assignment that cannot be resolved ($HOME, $(..)) adds no value and
-# keeps the earlier ones; ANSI-C `$'\xNN'` values are decoded. One view per combination of the values of the referenced
-# names (product over 9, more than 3 distinct values for a referenced name, or substituted output over 4*len(cmd)+4096
-# chars such as A=$A$A doubling) fails closed. `${X:-w}` / `${X:+w}` / `${X=w}` are read as X's value and as the default
-# word w (a nested `${` in w denies); `${X:=w}`, an array (`B=(..)`, `B[0]=x`) or append (`B+=x`) name referenced as
-# `$B`, and `${!B}` deny. Any other `${B..}` / `${B[..]}` form on an assigned name denies in command position (first word
-# of its simple command, or after env/exec/command/git/...) and in argument position reads as the name's values
-# (`gh pr create "${DRAFT_ARGS[@]}"`, `n1_review_pin set "${URL##*/}"` stay allowed). Residual: values from read, $(..),
-# `printf -v`, `for B in ...` loop variables and namerefs, a value that still holds $ or a backtick after expansion
-# (`${X:-y}` with a runtime-only X, `$'\x24'`), an operator that builds a denied word in argument position
-# (`B=xmerge; gh pr ${B:1}`), one set in an earlier command or a file.
-_VAR_REF_RE = re.compile(r"\$([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*)\}")  # $B, ${B}
+# `G=git; ${G} push`, `"$B"`, `env $B`, `export B=x`, chains `A=x; B=$A`, `B=${A}pin`, `B=${U:-n1_review_pin}`) is read through
+# substituted views. Every reference form is EVALUATED over each value of its name and the result substituted in every position,
+# with no command-position test: `${B:off:len}`, `${B#p}` `##` `%` `%%` (simple globs), `${B/p/r}` `//`, `${B^^}` `,,`, `${#B}`,
+# `${B:-w}` `-` `:+` `+` `:=` `=` (the value and the default word w, itself resolved; a name not set here yields w). Any other operator
+# on an assigned name (`${!B}`, `${B@Q}`, `${B?..}`, a `[..]` glob class, a nested `${`) and an array (`B=(..)`, `B[0]=x`) or append
+# (`B+=x`) name in any form but `"${NAME[@]}"` over literal elements deny. Assignments are collected over the whole text until the
+# table stops changing (up to 8 passes; a reference before its assignment resolves too); an assignment that references only its
+# own name, `D=$D/x`, is read once, one that also reads another assigned name (`B=$B$C`) is re-evaluated each pass and
+# fails closed on overflow; an unset self-reference is empty. A table still changing after the last pass denies when a changed name is
+# referenced. Shell scoping, branches and unset are ignored (over-approximation toward deny). An assignment that cannot be resolved
+# adds no value and keeps the earlier ones; ANSI-C `$'\xNN'` values are decoded. One view per combination of the distinct
+# references (product over 9, more than 3 distinct values for a referenced name, or output over 4*len(cmd)+4096 chars such as
+# A=$A$A doubling) fails closed. Residual: a value from `read`, `$(..)`, `printf -v`, `for B in ...` loop variables, namerefs, an earlier command or a file, and a value that still holds `$` or a backtick after expansion (`${X:-y}` with a runtime-only X, `$'\x24'`).
+_VAR_TOK_RE = re.compile(r"\"\$\{([A-Za-z_]\w*)\[@\]\}\"|\$\{([!#]?)([A-Za-z_]\w*)([^{}]*)\}|\$([A-Za-z_]\w*)")  # "${A[@]}", ${B..}, $B
 _VAR_ASSIGN_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\s;&|]*\])?(\+?)=(\(?)((?:\\[\s\S]|\$?\"(?:[^\"\\]|\\[\s\S])*\"|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|[^\s;&|<>()\"'`\\])*)")
-_VAR_OPREF_RE = re.compile(r"\$\{(!?)([A-Za-z_]\w*)(?=([^}]?[^}]?))")
-_VAR_OPFULL_RE = re.compile(r"\$\{([A-Za-z_]\w*)([^{}]*)\}")
-_VAR_DFLT_RE = re.compile(r"\$\{([A-Za-z_]\w*):?[-+=]([^{}]*)\}")
-_VAR_NESTED_RE = re.compile(r"\$\{[A-Za-z_]\w*:?[-+=][^}]*\$\{")
+_VAR_NESTED_RE = re.compile(r"\$\{[!#]?[A-Za-z_]\w*[^}]*\$\{")
 _VAR_OPASSIGN_RE = re.compile(r"\$\{([A-Za-z_]\w*):?=")
+_VAR_DFLT_RE = re.compile(r":?[-+=]")
+_VAR_SLICE_RE = re.compile(r":\s*(-?\d+)(?::\s*(-?\d+))?")
 _VAR_QUOTE_RE = re.compile(r"\\([\s\S])|'([^']*)'|\$'((?:[^'\\]|\\[\s\S])*)'|\$?\"((?:[^\"\\]|\\[\s\S])*)\"")
 _VAR_VALUES = 3
 _VAR_VIEWS = 9
 _VAR_PASSES = 8
-_VAR_WRAPPERS = frozenset(("env", "exec", "command", "builtin", "sudo", "nohup", "xargs", "eval", "time", "nice", "timeout", "stdbuf", "git"))
-_VAR_KEYWORDS = frozenset(("if", "then", "do", "else", "elif", "while", "until", "!", "{", "(", "}"))
+_VAR_OPLEN = 2000
 
 
 class _VarBudget(Exception):
@@ -1110,49 +1104,88 @@ def _var_unquote(v: str) -> str:
     return _VAR_QUOTE_RE.sub(f, v)
 
 
-def _var_names(text: str) -> set:
-    return {r.group(1) or r.group(2) for r in _VAR_REF_RE.finditer(text)}
+def _var_tok(m):
+    """(prefix, name, rest) of a reference match: `$B` -> ("", B, ""), `${B:1}` -> ("", B, ":1"), `"${A[@]}"` -> ("", A, "[@]")."""
+    if m.group(1):
+        return ("", m.group(1), "[@]")
+    if m.group(3):
+        return (m.group(2), m.group(3), m.group(4))
+    return ("", m.group(5), "")
 
 
-def _var_combos(text: str, table: dict):
-    names = sorted(_var_names(text) & table.keys())
-    total = 1
-    for n in names:
-        if len(table[n]) > _VAR_VALUES:
-            raise _VarBudget
-        total *= len(table[n])
-        if total > _VAR_VIEWS:
-            raise _VarBudget
-    return [dict(zip(names, c)) for c in itertools.product(*(table[n] for n in names))]
+def _var_refs(text: str) -> set:
+    return {_var_tok(m)[1] for m in _VAR_TOK_RE.finditer(text)}
 
 
-def _var_subst(text: str, vals: dict, used: list, cap: int) -> str:
-    def r(m):
-        v = vals.get(m.group(1) or m.group(2))
-        if v is None:
-            return m.group(0)
-        used[0] += len(v)
-        if used[0] > cap:
-            raise _VarBudget
+def _var_glob(p: str):
+    """Regex for a simple glob (`*`, `?`, literals); a class, escape, quote or expansion in it is not evaluated (fail closed)."""
+    if re.search(r"[\[\]\\$`'\"()]", p):
+        raise _VarBudget
+    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p), re.S)
+
+
+def _var_op(v: str, rest: str) -> str:
+    """Exact result of `${B<rest>}` for the value v: `#` `##` `%` `%%`, `/` `//`, `:off[:len]`, `^` `^^` `,` `,,`; anything else raises."""
+    if len(v) > _VAR_OPLEN:
+        raise _VarBudget
+    if rest[:1] in ("#", "%"):
+        long = rest[:2] in ("##", "%%")
+        rx = _var_glob(rest[2 if long else 1:])
+        if rest[0] == "#":
+            for k in (range(len(v), -1, -1) if long else range(len(v) + 1)):
+                if rx.fullmatch(v[:k]):
+                    return v[k:]
+        else:
+            for k in (range(len(v) + 1) if long else range(len(v), -1, -1)):
+                if rx.fullmatch(v[k:]):
+                    return v[:k]
         return v
-    return _VAR_REF_RE.sub(r, text)
-
-
-def _var_cmd_pos(cmd: str, idx: int) -> bool:
-    """True when the word at cmd[idx] starts a simple command or follows a wrapper word (env, exec, git, ...)."""
-    pre = cmd[:idx]
-    if re.search(r"(?<![\w$])[A-Za-z_]\w*=\"?$", pre):
-        return False  # the value of an assignment (`N=${U##*/}`), never a command word
-    for _ in range(8):
-        pre = re.sub(r"\$\{[^{}]*\}|\$\([^()]*\)", "x", pre)
-    pre = re.sub(r"\"[^\"]*\"|'[^']*'", "x", pre)
-    seg = re.split(r"[;&|(){}\n`]", pre)[-1]
-    toks = [t for t in seg.split() if t not in _VAR_KEYWORDS and not re.fullmatch(r"[A-Za-z_]\w*=\S*", t)]
-    return not toks or os.path.basename(toks[0]) in _VAR_WRAPPERS
+    if rest[:1] == "/":
+        every = rest[1:2] == "/"
+        body = rest[2:] if every else rest[1:]
+        if body[:1] in ("#", "%"):
+            raise _VarBudget
+        pat, _, rep = body.partition("/")
+        if re.search(r"[\\$`'\"&]", rep):
+            raise _VarBudget
+        if not pat:
+            return v
+        rx = _var_glob(pat)
+        out, pos = [], 0
+        while pos <= len(v):
+            m = rx.search(v, pos)
+            if not m:
+                break
+            if m.end() == m.start():
+                out.append(v[pos:m.start() + 1])
+                pos = m.start() + 1
+                continue
+            out.append(v[pos:m.start()] + rep)
+            pos = m.end()
+            if not every:
+                break
+        return "".join(out) + v[pos:]
+    if rest[:1] == ":":
+        m = _VAR_SLICE_RE.fullmatch(rest)
+        if not m:
+            raise _VarBudget
+        off = int(m.group(1))
+        start = off if off >= 0 else len(v) + off
+        if start < 0 or start > len(v):
+            return ""
+        if m.group(2) is None:
+            return v[start:]
+        n = int(m.group(2))
+        end = start + n if n >= 0 else len(v) + n
+        return v[start:end] if end >= start else ""
+    if rest in ("^^", "^", ",,", ","):
+        f = str.upper if rest[0] == "^" else str.lower
+        return f(v) if len(rest) == 2 else f(v[:1]) + v[1:]
+    raise _VarBudget
 
 
 def _var_views(cmd: str):
-    """N1-773: views of `cmd` with same-command assignments substituted into every reference; None when it cannot be resolved within budget (fail closed)."""
+    """N1-773: views of `cmd` with same-command assignments evaluated into every reference (operators included); raises _VarBudget when it cannot be resolved exactly within budget (fail closed)."""
     if "$" not in cmd:
         return []
     if _VAR_NESTED_RE.search(cmd):
@@ -1160,8 +1193,69 @@ def _var_views(cmd: str):
     cap = 4 * len(cmd) + 4096
     table: dict = {}
     arrays: dict = {}
-    opaque: set = set()
+    opaque: set = {m.group(1) for m in _VAR_OPASSIGN_RE.finditer(cmd)}
     used = [0]
+
+    def cands(k, tbl):
+        pre, name, rest = k
+        dflt = _VAR_DFLT_RE.match(rest)
+        if name not in tbl and name not in arrays and name not in opaque:
+            return alts(rest[len(dflt.group()):], tbl) if dflt and not pre else None  # a name not set here: only the default word is known
+        if pre == "!":
+            raise _VarBudget
+        if name in arrays:  # the one allowed form: "${NAME[@]}" over literal elements
+            if pre or rest not in ("[@]", "[*]") or any("$" in e or "`" in e for e in arrays[name]):
+                raise _VarBudget
+            return [" ".join(arrays[name])]
+        if name in opaque and not dflt:
+            raise _VarBudget  # `${X:=w}` made X's value runtime-only
+        vs = tbl.get(name, [])
+        if len(vs) > _VAR_VALUES:
+            raise _VarBudget
+        if pre == "#":
+            if rest:
+                raise _VarBudget
+            return [str(len(v)) for v in vs]
+        out = []
+        if dflt:
+            w = alts(rest[len(dflt.group()):], tbl)
+            colon, kind = dflt.group()[0] == ":", dflt.group()[-1]
+            for v in vs or [None]:
+                if kind == "+":
+                    out += (w + [""]) if v is not None and (v or not colon) else [""]
+                else:
+                    out += ([v] if v is not None and (v or not colon) else []) + w
+        else:
+            out = [_var_op(v, rest) if rest else v for v in vs]
+        return list(dict.fromkeys(out))
+
+    def alts(text, tbl):
+        toks = {}
+        for m in _VAR_TOK_RE.finditer(text):
+            k = _var_tok(m)
+            if k not in toks:
+                toks[k] = cands(k, tbl)
+        live = [(k, c) for k, c in toks.items() if c is not None]
+        total = 1
+        for _, c in live:
+            total *= len(c)
+            if total > _VAR_VIEWS:
+                raise _VarBudget
+        outs = []
+        for combo in itertools.product(*(c for _, c in live)):
+            pick = dict(zip((k for k, _ in live), combo))
+
+            def r(m):
+                v = pick.get(_var_tok(m))
+                if v is None:
+                    return m.group(0)
+                used[0] += len(v)
+                if used[0] > cap:
+                    raise _VarBudget
+                return v
+            outs.append(_VAR_TOK_RE.sub(r, text))
+        return outs
+
     for it in range(_VAR_PASSES):
         before = {k: list(v) for k, v in table.items()}
         for m in _VAR_ASSIGN_RE.finditer(cmd):
@@ -1172,10 +1266,12 @@ def _var_views(cmd: str):
                     raw = cmd[m.end(4):max(cmd.find(")", m.end(4)), m.end(4))] if m.group(4) else m.group(5)
                     arrays.setdefault(name, []).append(_var_unquote(raw))
                 continue
-            if it and name in _var_names(m.group(5)):
-                continue  # self-reference (D=$D/x): read once, not re-applied to its own output
-            for v in _var_combos(m.group(5), table) or [{}]:
-                v = _var_unquote(_var_subst(m.group(5), v, used, cap))
+            refs = _var_refs(m.group(5))
+            if it and name in refs and not (refs - {name}) & table.keys():
+                continue  # self-reference alone (D=$D/x): read once, not re-applied to its own output
+            tbl = table if name not in refs or name in table else {**table, name: [""]}  # an unset self-reference is empty
+            for v in alts(m.group(5), tbl):
+                v = _var_unquote(v)
                 if "$" in v or "`" in v:
                     continue  # unresolved: earlier values stay, this one is not added
                 lst = table.setdefault(name, [])
@@ -1184,38 +1280,10 @@ def _var_views(cmd: str):
         if table == before:
             break
     else:
-        changed = {k for k in table if table[k] != before.get(k)}
-        if changed & _var_names(cmd):
+        if {k for k in table if table[k] != before.get(k)} & _var_refs(cmd):
             raise _VarBudget
-    opaque |= {m.group(1) for m in _VAR_OPASSIGN_RE.finditer(cmd)}
-    assigned = set(table) | opaque | set(arrays)
-    if _var_names(cmd) & opaque:
-        raise _VarBudget
-    plain = ("-", ":-", "+", ":+", "=")
-    for r in _VAR_OPREF_RE.finditer(cmd):
-        if r.group(2) in assigned and (r.group(1) or (r.group(3) and not r.group(3).startswith(plain) and _var_cmd_pos(cmd, r.start()))):
-            raise _VarBudget
-
-    def opsub(m):
-        rest = m.group(2)
-        if m.group(1) not in assigned or not rest or rest.startswith(plain):
-            return m.group(0)
-        vs = table.get(m.group(1), []) + arrays.get(m.group(1), [])
-        used[0] += sum(len(x) + 1 for x in vs)
-        if used[0] > cap:
-            raise _VarBudget
-        return " ".join(vs)
-    texts = [cmd]
-    for t in (_VAR_DFLT_RE.sub(r"${\1}", cmd), _VAR_DFLT_RE.sub(r"\2", cmd), _VAR_OPFULL_RE.sub(opsub, cmd)):
-        if t not in texts:
-            texts.append(t)
-    views: list = []
-    for t in texts:
-        for vals in _var_combos(t, table):
-            out = _var_subst(t, vals, [0], cap)
-            if out != cmd and out not in views:
-                views.append(out)
-    return views
+    used[0] = 0
+    return [o for o in alts(cmd, table) if o != cmd]
 
 
 def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:

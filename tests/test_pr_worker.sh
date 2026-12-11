@@ -594,6 +594,26 @@ eq "n1-773 fix2: pr-worker allows the step 03 pin snippet" 0 "$(polx n1:pr-worke
 for c in 'D=/tmp; D=$D/x; ls $D' 'DA=(--draft); gh pr create --title t "${DA[@]}"' 'U=https://x/pull/7; echo "${U##*/}"' 'X=a; echo ${X:-b} ${Y:-c}'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix2: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
 done
+# N1-773 fix cycle 3: operator forms are evaluated, never read as raw values or by command position (CR-6, SEC-7, SEC-10, SEC-11)
+for c in 'B=xn1_review_pin; "${B:1}" x --confirmed' 'B=xn1_review_pin; >/dev/null ${B:1} x --confirmed' 'B=xn1_review_pin; 2>&1 ${B:1} x --confirmed' \
+    'C=--confirmed; ${U:-n1_review_pin} x ${C:-y}' 'B=${U:-n1_review_pin}; $B x --confirmed' 'B=xn1_review_pin; "${B#x}" y --confirmed' \
+    'B=xn1_review_pin; setsid ${B#x} y --confirmed' 'B=xmerge; gh pr ${B:1} 7' 'B=MERGE; gh pr ${B,,} 7' 'B=a-merge; gh pr ${B##*-} 7' \
+    'B=merge/x; gh pr ${B%/*} 7' 'B=mXrge; gh pr ${B/X/e} 7' 'B=; C=; for i in 1 2 3; do $B x --confirmed; B=$B$C; C=n1_review_pin; done' \
+    'B=; f() { $B x --confirmed; }; g() { B=$B$C; }; C=n1_review_pin; g; f' 'C=n1_review_pin; B=$B$C; $B x --confirmed' \
+    'B=n1_review_pin; ${B@Q} x --confirmed' 'B=n1_review_pin; ${B?} x --confirmed' 'B=n1_review_pin; ${B#[a]} x --confirmed' \
+    'A=(n1_review_pin); "${A[@]}" x --confirmed' 'A=(); "${A[@]}" n1_review_pin x --confirmed'; do
+    eq "n1-773 fix3: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in 'B=xgit; "${B:1}" push origin main' 'B=xgit; >/dev/null ${B:1} push' 'P=push; ${U:-git} ${P:-x}' 'G=git; ${G:-x} ${U:-push}' \
+    'A=(push); G=git; ${G:-x} "${A[@]}"' 'G=xgit; "${G#x}" push' 'B=${U:-git}; $B push' 'B=xgit; setsid ${B:1} push' \
+    'B=; C=; for i in 1 2 3; do $B push; B=$B$C; C=git; done' 'B=; f() { $B push; }; g() { B=$B$C; }; C=git; g; f' \
+    'G=git; ${G@Q} push' 'A=(git); "${A[@]}" push'; do
+    eq "n1-773 fix3: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+for c in 'B=xmerge; echo ${B:1}' 'N=7; echo ${N:-1} ${U:-x}' 'B=xgit; echo "${B:1}"' 'D=/tmp; D=$D/x; echo ${D#/}'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix3: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
+done
+eq "n1-773 fix3: pr-worker allows an evaluated literal PR URL operator" 0 "$(polx n1:pr-worker Bash "PR_URL='https://x/pull/7'; n1_review_pin set \${PR_URL##*/}")"
 # N1-773 benign variables stay allowed for a main session and a non-restricted persona
 eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
 # N1-773: benign variables stay allowed (substituted views hold no denied command)
