@@ -574,7 +574,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
     holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a bracket class (`[[:alpha:]]`, `[![:digit:]]`) or brace-glob (`{a,}ctive*`), a glob word
     matching a pointer name in a comment or unquoted-delimiter heredoc body (N1-723).
-    `nojoin` (optional list) collects the (start, end, is_quote) spans where bash keeps a backslash-newline: a comment, `'..'`, `$'..'`
+    `nojoin` (optional list) collects the (start, end, inner_shell_joins) spans where bash keeps a backslash-newline: a comment, `'..'`, `$'..'`
     and a quoted-delimiter heredoc body (N1-775, read by _join_lines)."""
     n, out = len(cmd), list(cmd)
     st = {"bad": False, "arith": False, "doc": False, "esc": -1}
@@ -760,9 +760,14 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 for dash, word, live in pending:
                     body = i
                     while True:
-                        e = cmd.find("\n", i)
+                        ls, e = i, cmd.find("\n", i)
                         line = cmd[i:n if e < 0 else e]
                         i = n if e < 0 else e + 1
+                        while live and e >= 0 and (len(line) - len(line.rstrip("\\"))) % 2 and i < n:
+                            # bash joins backslash-newline in an unquoted-delimiter body before it compares the delimiter (N1-775)
+                            e = cmd.find("\n", i)
+                            line = line[:-1] + cmd[i:n if e < 0 else e]
+                            i = n if e < 0 else e + 1
                         if (line.lstrip("\t") if dash else line) == word:
                             break
                         if e < 0:
@@ -772,7 +777,10 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                     if bodies is not None:
                         bodies.append((body, i))
                     if nojoin is not None and not live:
-                        nojoin.append((body, i, False))
+                        # a shell reading the body joins it, so the quote-joined view does too (CR-1); the delimiter line and the
+                        # backslash-newline before it stay (joining them would swallow the delimiter)
+                        k = max(body, ls - 2)
+                        nojoin.extend([(body, k, True), (k, i, False)])
                 pending = []
             else:
                 st["arith"] = st["arith"] or cmd.startswith("((", i)
@@ -1092,7 +1100,7 @@ def _doc_views(cmd: str):
         budget -= len(t)
         if budget < 0 or depth > 8:
             return None
-        t, tok = _join_lines(t)  # N1-775: a quoted body keeps its backslash-newlines; the shell reading it joins them
+        t, tok = _join_lines(t, True)  # N1-775: a quoted body keeps its backslash-newlines; the shell reading it joins them, quotes included
         sub = []
         m, ok = _lex(t, ";", sub)
         if not ok or not tok:

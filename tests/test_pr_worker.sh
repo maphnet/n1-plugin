@@ -526,6 +526,25 @@ c="$(printf 'echo a \\\n# note \\\nn1_review_pin x --confirmed')"
 eq "n1-775: pr-worker denies command after continued comment" 2 "$(polx n1:pr-worker Bash "$c")"
 c="$(printf 'echo a \\\n# note \\\ngit -C %sa b%s push' "'" "'")"
 eq "n1-775: tail-worker denies push after continued comment" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-775 CR-1: quotes inside a quoted-delimiter body read by a shell are joined by that shell
+c="$(printf "bash <<'E'\nbash -c 'n1_review_pin x \\\\\n--confirmed'\nE")"
+eq "n1-775: pr-worker denies continued command in quotes inside a quoted body" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "bash <<'E'\nbash -c 'git pu\\\\\nsh'\nE")"
+eq "n1-775: tail-worker denies split push in quotes inside a quoted body" 2 "$(polx n1:tail-worker Bash "$c")"
+c="$(printf "bash <<'E'\nbash -c 'gh pr mer\\\\\nge 7'\nE")"
+eq "n1-775: pr-worker denies split merge in quotes inside a quoted body" 2 "$(polx n1:pr-worker Bash "$c")"
+# N1-775 SEC-1: bash joins backslash-newline in an unquoted-delimiter body before it compares the delimiter
+c="$(printf "cat <<EOF\nx \\\\\nEOF\ncat <<'Q'\nEOF\nn1_step\\\\\n_end\nQ")"
+eq "n1-775: pr-worker denies continued command after a continued unquoted delimiter body" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "cat <<EOF\nx \\\\\nEOF\ncat <<'Q'\nEOF\ngit -C 'a b' pu\\\\\nsh\nQ")"
+eq "n1-775: tail-worker denies split push after a continued unquoted delimiter body" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-775 SEC-2: a continued delimiter ends the body; the comment after it does not swallow the next command
+c="$(printf "cat <<EOF\nE\\\\\nOF\n# note \\\\\nn1_review_pin x --confirmed\nEOF")"
+eq "n1-775: pr-worker denies command after comment following a continued delimiter" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "cat <<EOF\nE\\\\\nOF\n# note \\\\\ngit -C 'a b' push\nEOF")"
+eq "n1-775: tail-worker denies push after comment following a continued delimiter" 2 "$(polx n1:tail-worker Bash "$c")"
+c="$(printf "cat <<EOF\nline \\\\\nmore\nEOF")"
+eq "n1-775: pr-worker allows an unquoted body with a continued line" 0 "$(polx n1:pr-worker Bash "$c")"
 # N1-722 CR-4: prose in a PR or commit body (a `| bash x |` table row, one apostrophe) must not make the command an interpreter
 for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
     "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do
