@@ -429,6 +429,13 @@ assert_eq "tail-worker plain command allowed" 0 "$(tw_rc "gh pr view 12")"
 for c in "git push origin feature/x" "git -C /w push origin HEAD" "cd /w && git push" "gh pr comment 12 --body-file /tmp/t"; do
     assert_eq "tail-worker denied push/PR post: $c" 2 "$(tw_rc "$c")"
 done
+# N1-772: git global options between git and push do not hide the push
+for c in "git -c k=v push" 'git -c "a b" push origin HEAD' "git --no-pager push" "git -P push" "git --git-dir=/x push" "git --git-dir /x --work-tree /y push" "git -C /w -c k=v push"; do
+    assert_eq "tail-worker denied push after global options: $c" 2 "$(tw_rc "$c")"
+done
+for c in "git status; echo push" "git -c k=v status" "git --no-pager diff"; do
+    assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
+done
 for c in "gh pr diff 12 --name-only" "git log --oneline -1" "gh pr edit 12 --body-file -"; do
     assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
 done
