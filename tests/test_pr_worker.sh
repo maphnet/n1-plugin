@@ -475,6 +475,76 @@ eq "n1-722: tail-worker denies push after backslash-newline before #" 2 "$(polx 
 eq "n1-722: tail-worker denies push after escaped-space comment" 2 "$(polx n1:tail-worker Bash 'echo \ # `git -C '"'a b'"' push`')"
 eq "n1-722: pr-worker allows commit heredoc with quote and semicolon" 0 "$(polx n1:pr-worker Bash "$(printf "git commit -F- <<'EOF'\nit's; done\nEOF")")"
 eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx n1:tail-worker Bash 'n1_review_pin x --confirmed')"
+# N1-775: bash keeps backslash-newline inside a comment, '..', $'..' and a quoted-delimiter heredoc body, and after an
+# escaped backslash; the deny views must not join those lines (a join hides the next line's command)
+c="$(printf '# note \\\nn1_review_pin x --confirmed')"
+eq "n1-775: pr-worker denies command after comment ending in backslash" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf '# note \\\ngit -C %sa b%s push' "'" "'")"
+eq "n1-775: tail-worker denies push after comment ending in backslash" 2 "$(polx n1:tail-worker Bash "$c")"
+c="$(printf 'echo \\\\\nn1_review_pin x --confirmed')"
+eq "n1-775: pr-worker denies command after escaped backslash at line end" 2 "$(polx n1:pr-worker Bash "$c")"
+for d in "'EOF'" '"EOF"' '\EOF'; do
+    c="$(printf 'git commit -F- <<%s\nline one \\\nEOF' "$d")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows quoted body line ending in backslash: <<$d" 0 "$(polx $w Bash "$c")"; done
+    c="$(printf 'cat <<%s\nx \\\nEOF\nn1_review_pin x --confirmed\nEOF' "$d")"
+    eq "n1-775: pr-worker denies command after quoted body ending in backslash: <<$d" 2 "$(polx n1:pr-worker Bash "$c")"
+    c="$(printf 'cat <<%s\nx \\\nEOF\ngit -C %sa b%s push\nEOF' "$d" "'" "'")"
+    eq "n1-775: tail-worker denies push after quoted body ending in backslash: <<$d" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-775: a quoted body read by bash is joined by bash: the body views join it too
+c="$(printf 'bash <<%sE%s\nn1_review_pin x \\\n--confirmed\nE' "'" "'")"
+eq "n1-775: pr-worker denies continued command in a bash quoted body" 2 "$(polx n1:pr-worker Bash "$c")"
+# N1-775: an inner shell (bash -c, eval, | bash) joins backslash-newline inside quotes: the deny views check that join too
+c="$(printf "bash -c 'n1_review_pin x \\\\\n--confirmed'")"
+eq "n1-775: pr-worker denies continued command in bash -c single quotes" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "echo 'n1_review_pin x \\\\\n--confirmed' | bash")"
+eq "n1-775: pr-worker denies continued command in echo '..' | bash" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "bash -c 'git -C \"a b\" \\\\\npush'")"
+eq "n1-775: tail-worker denies continued push in bash -c single quotes" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-775: raw text that does not lex but whose joined text does (comment ends at the newline, next line has an open quote)
+c="$(printf 'echo a #\\\n%s' "'")"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w denies raw text that does not lex but joins to lexable text" 2 "$(polx $w Bash "$c")"; done
+# N1-775: merge check reads the quote-joined view an inner shell sees; plain quoted continuation stays allowed
+c="$(printf "bash -c 'gh pr mer\\\\\nge 7'")"
+eq "n1-775: pr-worker denies merge split by backslash-newline in bash -c quotes" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "echo 'gh pr mer\\\\\nge 7'")"
+eq "n1-775: pr-worker allows echo of a split merge text" 0 "$(polx n1:pr-worker Bash "$c")"
+# N1-775 controls: unquoted body and single quotes stay allowed
+c="$(printf 'git commit -F- <<EOF\nline one \\\nmore\nEOF')"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows unquoted body line ending in backslash" 0 "$(polx $w Bash "$c")"; done
+c="$(printf "echo 'a \\\\\nb'")"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows single-quoted backslash-newline" 0 "$(polx $w Bash "$c")"; done
+# N1-775 perf: one extra raw lex per entry stays fast on a long command (a hook timeout fails open)
+c="$(for k in $(seq 3000); do printf '# n \\\necho %s \\\n' "$k"; done; echo true)"
+t0=$SECONDS; polx n1:tail-worker Bash "$c" >/dev/null
+eq "n1-775: tail-worker decides 6000-line continuation command under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+c="$(for k in $(seq 3000); do printf "echo '%s \\\nx'\n" "$k"; done; echo true)"
+t0=$SECONDS; polx n1:tail-worker Bash "$c" >/dev/null
+eq "n1-775: tail-worker decides 3000 quoted continuations under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+# N1-775: `\`-newline after a space joins into a comment start: the comment's own trailing backslash does not join
+c="$(printf 'echo a \\\n# note \\\nn1_review_pin x --confirmed')"
+eq "n1-775: pr-worker denies command after continued comment" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf 'echo a \\\n# note \\\ngit -C %sa b%s push' "'" "'")"
+eq "n1-775: tail-worker denies push after continued comment" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-775 CR-1: quotes inside a quoted-delimiter body read by a shell are joined by that shell
+c="$(printf "bash <<'E'\nbash -c 'n1_review_pin x \\\\\n--confirmed'\nE")"
+eq "n1-775: pr-worker denies continued command in quotes inside a quoted body" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "bash <<'E'\nbash -c 'git pu\\\\\nsh'\nE")"
+eq "n1-775: tail-worker denies split push in quotes inside a quoted body" 2 "$(polx n1:tail-worker Bash "$c")"
+c="$(printf "bash <<'E'\nbash -c 'gh pr mer\\\\\nge 7'\nE")"
+eq "n1-775: pr-worker denies split merge in quotes inside a quoted body" 2 "$(polx n1:pr-worker Bash "$c")"
+# N1-775 SEC-1: bash joins backslash-newline in an unquoted-delimiter body before it compares the delimiter
+c="$(printf "cat <<EOF\nx \\\\\nEOF\ncat <<'Q'\nEOF\nn1_step\\\\\n_end\nQ")"
+eq "n1-775: pr-worker denies continued command after a continued unquoted delimiter body" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "cat <<EOF\nx \\\\\nEOF\ncat <<'Q'\nEOF\ngit -C 'a b' pu\\\\\nsh\nQ")"
+eq "n1-775: tail-worker denies split push after a continued unquoted delimiter body" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-775 SEC-2: a continued delimiter ends the body; the comment after it does not swallow the next command
+c="$(printf "cat <<EOF\nE\\\\\nOF\n# note \\\\\nn1_review_pin x --confirmed\nEOF")"
+eq "n1-775: pr-worker denies command after comment following a continued delimiter" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "cat <<EOF\nE\\\\\nOF\n# note \\\\\ngit -C 'a b' push\nEOF")"
+eq "n1-775: tail-worker denies push after comment following a continued delimiter" 2 "$(polx n1:tail-worker Bash "$c")"
+c="$(printf "cat <<EOF\nline \\\\\nmore\nEOF")"
+eq "n1-775: pr-worker allows an unquoted body with a continued line" 0 "$(polx n1:pr-worker Bash "$c")"
 # N1-722 CR-4: prose in a PR or commit body (a `| bash x |` table row, one apostrophe) must not make the command an interpreter
 for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
     "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do
