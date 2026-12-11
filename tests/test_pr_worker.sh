@@ -475,6 +475,34 @@ eq "n1-722: tail-worker denies push after backslash-newline before #" 2 "$(polx 
 eq "n1-722: tail-worker denies push after escaped-space comment" 2 "$(polx n1:tail-worker Bash 'echo \ # `git -C '"'a b'"' push`')"
 eq "n1-722: pr-worker allows commit heredoc with quote and semicolon" 0 "$(polx n1:pr-worker Bash "$(printf "git commit -F- <<'EOF'\nit's; done\nEOF")")"
 eq "n1-722: tail-worker still allows plain n1_review_pin --confirmed" 0 "$(polx n1:tail-worker Bash 'n1_review_pin x --confirmed')"
+# N1-775: bash keeps backslash-newline inside a comment, '..', $'..' and a quoted-delimiter heredoc body, and after an
+# escaped backslash; the deny views must not join those lines (a join hides the next line's command)
+c="$(printf '# note \\\nn1_review_pin x --confirmed')"
+eq "n1-775: pr-worker denies command after comment ending in backslash" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf '# note \\\ngit -C %sa b%s push' "'" "'")"
+eq "n1-775: tail-worker denies push after comment ending in backslash" 2 "$(polx n1:tail-worker Bash "$c")"
+c="$(printf 'echo \\\\\nn1_review_pin x --confirmed')"
+eq "n1-775: pr-worker denies command after escaped backslash at line end" 2 "$(polx n1:pr-worker Bash "$c")"
+for d in "'EOF'" '"EOF"' '\EOF'; do
+    c="$(printf 'git commit -F- <<%s\nline one \\\nEOF' "$d")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows quoted body line ending in backslash: <<$d" 0 "$(polx $w Bash "$c")"; done
+    c="$(printf 'cat <<%s\nx \\\nEOF\nn1_review_pin x --confirmed\nEOF' "$d")"
+    eq "n1-775: pr-worker denies command after quoted body ending in backslash: <<$d" 2 "$(polx n1:pr-worker Bash "$c")"
+    c="$(printf 'cat <<%s\nx \\\nEOF\ngit -C %sa b%s push\nEOF' "$d" "'" "'")"
+    eq "n1-775: tail-worker denies push after quoted body ending in backslash: <<$d" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-775: a quoted body read by bash is joined by bash: the body views join it too
+c="$(printf 'bash <<%sE%s\nn1_review_pin x \\\n--confirmed\nE' "'" "'")"
+eq "n1-775: pr-worker denies continued command in a bash quoted body" 2 "$(polx n1:pr-worker Bash "$c")"
+# N1-775 controls: unquoted body and single quotes stay allowed
+c="$(printf 'git commit -F- <<EOF\nline one \\\nmore\nEOF')"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows unquoted body line ending in backslash" 0 "$(polx $w Bash "$c")"; done
+c="$(printf "echo 'a \\\\\nb'")"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows single-quoted backslash-newline" 0 "$(polx $w Bash "$c")"; done
+# N1-775 perf: one extra raw lex per entry stays fast on a long command (a hook timeout fails open)
+c="$(for k in $(seq 3000); do printf '# n \\\necho %s \\\n' "$k"; done; echo true)"
+t0=$SECONDS; polx n1:tail-worker Bash "$c" >/dev/null
+eq "n1-775: tail-worker decides 6000-line continuation command under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
 # N1-722 CR-4: prose in a PR or commit body (a `| bash x |` table row, one apostrophe) must not make the command an interpreter
 for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
     "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do
