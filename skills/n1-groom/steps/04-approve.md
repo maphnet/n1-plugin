@@ -17,13 +17,13 @@ A ticket is "in To Do" when its `pool.tsv` status equals `TODO_STATUS` (case-ins
 
 Every other pool ticket is unchanged.
 
-Write `<N1_HOME>/groom/<GROOM_DATE>/table.md` with the file write tool and print it: a compact table, then one detail block per row.
+Write `<N1_HOME>/groom/<GROOM_DATE>/table.md` with the file write tool: a compact table, then one detail block per row. Then print the whole file content verbatim in reply text before the Approve question: the compact table, every detail block, `Unchanged: <n>` and the `Label need-refine` line. A file write, shell output, a summary or a file pointer does not replace the print. Response-length preferences do not apply.
 
 ```
-| # | Ticket | Title | Action |
+| # | Ticket | Title | Action | Why |
 ```
 
-Rows are numbered from 1 across groups, in group order, each group introduced by a `**<group>**` line. Escape `|` in every cell as a space.
+Rows are numbered from 1 across groups, in group order, each group introduced by a `**<group>**` line. Under the `**Move to Backlog**` line, when the group has rows, print one line without `|`: "To Do keeps only the Now tickets (at most `MAX_NOW`); these tickets leave To Do." Escape `|` in every cell, Why included, as a space. Why is one line from the same source as `Why this action:` below, shortened at a word boundary to at most 100 characters; it is display-only and the detail blocks keep the full text. An empty Why reads `no reason given`.
 
 After the table, one detail block per row, with the same number and in the same order:
 
@@ -79,5 +79,5 @@ Ask the user one question, following `<N1_ROOT>/references/question-format.md`:
     3 — Cancel: works when nothing should change in the tracker now
 
 - **Approve:** go to Step 5 with `table.md`.
-- **Edit:** the reply removes rows by number (`drop 3, 7`) or changes a row's action (`5 Move to Backlog`, `5 Comment`; valid actions: `Close (done)`, `Close (obsolete)`, `Move to To Do`, `Move to Backlog`, `Comment`, `Link to <KEY>`; an action § Transitions found unsupported from the row's status is rejected with "No <action> transition from <status>; row unchanged." and the row keeps its action). Apply the edits to `table.md`: `drop` removes the table row and its detail block and appends its key to `label-drop.txt` (file write tool, one key per line); renumber both so every block keeps the same number as its table row. Then run the `groom:label` fence again (a dropped row or a row changed to a Close action leaves the Label line). Print the table again with the `Unchanged: <n>` line and the new `Label need-refine` line, and ask the same question again.
+- **Edit:** the reply removes rows by number (`drop 3, 7`) or changes a row's action (`5 Move to Backlog`, `5 Comment`; valid actions: `Close (done)`, `Close (obsolete)`, `Move to To Do`, `Move to Backlog`, `Comment`, `Link to <KEY>`; an action § Transitions found unsupported from the row's status is rejected with "No <action> transition from <status>; row unchanged." and the row keeps its action). Apply the edits to `table.md`: `drop` removes the table row and its detail block and appends its key to `label-drop.txt` (file write tool, one key per line); renumber both so every block keeps the same number as its table row. Then run the `groom:label` fence again (a dropped row or a row changed to a Close action leaves the Label line). Print the table again verbatim in reply text under the same rule (Why column, Move to Backlog rule line, detail blocks, the `Unchanged: <n>` line and the new `Label need-refine` line; a dropped row drops its Why cell with it), and ask the same question again.
 - **Cancel:** print "Cancelled. Nothing was written to the tracker; the ledger keeps the verdict rows with applied 0." **STOP.**
