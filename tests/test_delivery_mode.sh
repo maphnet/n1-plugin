@@ -822,9 +822,9 @@ $(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<
     sd=$(mktemp -d)
     echo '[{"number":1,"merged_at":"x","merge_commit_sha":"def456"},{"number":2,"merged_at":"x","merge_commit_sha":"abc123"}]' > "$sd/f.json"
     assert_eq "N1-739: 04 resume lookup selects only the exact merge-commit PR" "2" "$(jq -r "$jq4" "$sd/f.json")"
-    assert_eq "N1-739: first-merged-PR lookup would pick the wrong PR" "1" "$(jq -r '[.[] | select(.merged_at)] | .[0].number' "$sd/f.json")"
     echo '[{"number":1,"merged_at":"x","merge_commit_sha":"def456"}]' > "$sd/f.json"
     assert_eq "N1-739: 04 resume lookup fails closed without an exact match" "" "$(jq -r "$jq4" "$sd/f.json")"
+    assert_eq "N1-739: 04 text fails closed when the merged PR is unresolved" "yes" "$(grep -qF 'Could not resolve the merged PR; after-deploy actions not checked.' "$s4" && echo yes || echo no)"
     rm -rf "$sd"
     assert_eq "N1-533: step text documents pr-lookup:nomatch" "yes" \
         "$(grep -F -- '`pr-lookup:failed`' "$step" | grep -qF 'pr-lookup:nomatch' && echo yes || echo no)"
