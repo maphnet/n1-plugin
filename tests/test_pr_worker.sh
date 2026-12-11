@@ -398,13 +398,18 @@ done
 # first unescaped inner backtick, so a body the lexer skips can hold code bash runs at top level. D hides behind quotes with
 # spaces, so only the masked view sees it (each worker denies one half: tail git push, pr worktree remove)
 D="git -c 'a b' push; git -c 'a b' worktree remove p"
+E="git -c 'user.name=a b' worktree remove p # it's; x"  # hidden only by the quote in the comment, so no other view denies it
 for c in "$(printf 'echo `cat <<E\nx\nE\n`')" \
     "$(printf "echo \`cat <<'E'\n\`;n1_review_pin x --confirmed;\`\nE\n\`")" \
     'echo `cat <<<x`' 'echo `date' \
     "$(printf "cat <<E \`echo\n$D; echo \"\${y:-'}\"\nE\n\`")" \
     "$(printf "echo \`cat <<-'E'\n\t\`;$D;\`\nE\n\`")" \
     "$(printf 'echo `echo \\\\%s; %s; echo \\\\%s`' "'" "$D" "'")" \
-    "$(printf "echo \`echo '\`;$D;echo \`echo '\`'\`'")"; do
+    "$(printf "echo \`echo '\`;$D;echo \`echo '\`'\`'")" \
+    "$(printf "cat <<E \`echo\n$E\nE\n\`")" \
+    "$(printf "cat <<E \`echo\n$E\nE\nx\`")" \
+    "$(printf 'echo `echo "\\`%s\\`"`' "$E")" \
+    "$(printf "echo \`echo \\\`echo '\\\`;$E;echo \\\`echo '\\\`'\\\`'\`")"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-774: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
 done
 for c in 'echo `date`' 'x=`git rev-parse HEAD`' 'echo `echo a` `echo b`' 'echo `echo \`date\``' 'echo `git log --format="%s"`' \

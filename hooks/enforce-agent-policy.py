@@ -569,7 +569,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
     literal pair, `\"` does not close, `$(..)` inside double quotes is code scanned as such (its `$(` and `)` become stage
     separators (a space for the quote touching them; `sep=" "` keeps the substitution inside its outer command's arguments, the second view), its own quoted words are masked), `${..}` inside double quotes is one masked span with nested quotes, an
     unquoted `#` word comment and heredoc bodies are skipped. ok is False where the text cannot be trusted (fail closed): an
-    unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, an unclosed top-level backtick, `<<`/`<<<` or `\\\\`/`\\$` inside one, or a quote, comment or heredoc body that crosses its closing backtick (N1-774), a heredoc without its
+    unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, an unclosed top-level backtick, `<<`/`<<<` or `\\\\`/`\\$` inside one, a quote, comment or heredoc body that crosses its closing backtick, a heredoc body starting inside one, or an escaped-backtick span whose unescaped text does not lex (N1-774), a heredoc without its
     delimiter line, a heredoc in a command that also uses `((`, a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
     holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a bracket class (`[[:alpha:]]`, `[![:digit:]]`) or brace-glob (`{a,}ctive*`), a glob word
@@ -710,6 +710,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
                         k += 2 if cmd[k] == "\\" else 1
                     if k >= n or "<<" in cmd[i + 1:k]:
                         st["bad"] = True  # unclosed, or a heredoc / here-string whose body span bash scopes differently
+                    if "\\`" in cmd[i + 1:k] and not _lex(cmd[i + 1:k].replace("\\`", "`"), names=names)[1]:
+                        st["bad"] = True  # bash unescapes `\`` to a live nested substitution; the unescaped text must lex (SEC-4)
                     close = k
                 i += 1
             elif c == "#" and i != st["esc"] and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
@@ -740,6 +742,9 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
                     st["bad"] = True  # no parsable delimiter (`<<$X`, `<<` at end) or `<<` in a substitution
                 i = m.end() if m else i + 2
             elif c == "\n" and pending:
+                if close >= 0:
+                    st["bad"] = True  # a heredoc body starting inside an open top-level span is never a body in bash (CR-1, SEC-3)
+                    break
                 i += 1
                 for dash, word, live in pending:
                     body = i
@@ -777,7 +782,7 @@ def _mask(cmd: str) -> str:
 def _unbalanced(cmd: str, names=_POINTER_NAMES) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
-    arithmetic shift `<<` (read as a heredoc without a body), any `<<` or `<<<`, `\\\\` or `\\$` inside a top-level backtick substitution, or a quote, comment or heredoc body crossing its closing backtick
+    arithmetic shift `<<` (read as a heredoc without a body), any `<<` or `<<<`, `\\\\` or `\\$` inside a top-level backtick substitution, a quote, comment or heredoc body crossing its closing backtick, a heredoc body starting inside one, or an escaped-backtick span whose unescaped text does not lex
     (N1-774), a comment holding a quote and `;`, `&` or `|`
     (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
     a bracket class (`[[:alpha:]]`), a brace-glob (`{a,}ctive*`) or a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723).
