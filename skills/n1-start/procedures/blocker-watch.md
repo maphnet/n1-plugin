@@ -1,6 +1,6 @@
 # Procedure: Blocker Watch (n1-start, interactive)
 
-Loaded only from `references/blocker-check.md` § Report branch 4 (interactive run with open blockers). The ticket step has already ended `blocked`; the tracker status is untouched. One background shell checks every open blocker every 30 minutes for at most 3 hours with no model turn between checks. It ends with the session; `/n1:n1-start <ID>` re-checks after a restart.
+Loaded only from `references/blocker-check.md` § Report branch 3 (interactive run with open blockers). The ticket step has already ended `blocked`; the tracker status is untouched. One background shell checks every open blocker every 30 minutes for at most 3 hours with no model turn between checks. It ends with the session; `/n1:n1-start <ID>` re-checks after a restart.
 
 ## 1. Keys
 
