@@ -535,11 +535,13 @@ _LEADING = {"{", "(", "!", "if", "then", "else", "elif", "do", "while", "until"}
 _IN_N1_RE = re.compile(r"\.n1\b|N1_HOME|active-run")
 _DELETES_RE = re.compile(r"remove|unlink|rmtree|rename|move|delete")
 _PROGRAM_TEXT_RE = re.compile(r"\b(?:gh|git|curl|wget)\b|n1_\w+")
+_BRACKET_CLASS_RE = re.compile(r"\[[^\]]*\[[:=.]")  # a POSIX class `[[:alpha:]]`, `[[=a=]]`, `[[.x.]]` (fnmatch has none: N1-723, N1-766)
 
 
 def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
-    """fnmatch.translate is quadratic on `[[[[`: an over-long glob operand is a deny for restricted workers (CR-14)."""
-    return len(pat) > 256 or any(fnmatch.fnmatch(f, pat) for f in names)
+    """fnmatch.translate is quadratic on `[[[[`: an over-long glob operand is a deny for restricted workers (CR-14). fnmatch has
+    no POSIX bracket classes, so a pattern holding one (`[[:alpha:]]ctive*`, `[![:upper:]]*`, `[[=a=]]`) is a deny (N1-766)."""
+    return len(pat) > 256 or bool(_BRACKET_CLASS_RE.search(pat)) or any(fnmatch.fnmatch(f, pat) for f in names)
 
 
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
@@ -593,7 +595,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
             st["bad"] = True
         if comment or live:  # words as bash resolves them: quotes and backslashes gone, split at separators, `{a,b}` parts (SEC-1)
             plain = re.sub(r"[\"']", "", text)  # backslashes kept so an escaped separator stays inside its word
-            if re.search(r"\[[^\]]*\[[:=.]", plain.replace("\\", "")) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
+            if _BRACKET_CLASS_RE.search(plain.replace("\\", "")) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
                     re.search(r"[*?\[]", w) and (re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", w) or _glob_hits(w.rsplit("/", 1)[-1], names))
                     for w in (x.replace("\\", "") for x in re.findall(r"(?:\\.|[^\s;&|()<>=\\])+", plain))):
                 st["bad"] = True

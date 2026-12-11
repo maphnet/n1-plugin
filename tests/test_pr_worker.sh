@@ -485,6 +485,13 @@ c="$(printf "gh pr create --title t --body-file - <<'EOF'\n* bullet\n- touches *
 for w in n1:pr-worker n1:tail-worker; do eq "n1-723: $w allows glob prose in quoted PR body" 0 "$(polx $w Bash "$c")"; done
 # A quoted-delimiter body fed to a shell is code: the sink scan, not skipped(), denies its glob pointer delete
 eq "n1-723: pr-worker denies glob delete in bash quoted heredoc" 2 "$(polx n1:pr-worker Bash "$(printf "bash <<'E'\nrm -f act*\nE")")"
+# N1-766: a POSIX bracket class (fnmatch has none) in a LIVE delete operand fails closed (rm, find -name -delete, find | xargs rm)
+for c in 'rm -f [![:upper:]]ctive*' 'rm -f [[:alpha:]]ctive*' 'rm -f [a[:digit:]]ctive*' 'rm -f [[=a=]]ctive*' \
+    'rm -f [[.a.]]ctive*' "find ~ -name '[[:alpha:]]ctive*' -delete" "find ~ -name '[[:alpha:]]*' | xargs rm"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-766: a plain bracket set without a class still reaches fnmatch and stays allowed when no pointer name matches
+for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a bracket-set non-pointer glob" 0 "$(polx $w Bash 'rm -f /tmp/x[0-9].tmp')"; done
 # N1-764: a heredoc body is shell code whatever starts the shell (variable, builtin wrapper, coprocess, compound command)
 for h in "B=bash; \$B <<'E'\n%s\nE" "builtin source /dev/stdin <<'E'\n%s\nE" "coproc bash <<'E'\n%s\nE" \
     "{ bash; } <<'E'\n%s\nE" "( bash ) <<'E'\n%s\nE" "while read; do bash; done <<'E'\n%s\nE"; do
