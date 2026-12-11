@@ -471,7 +471,8 @@ done
 # N1-723 SEC-1/CR-1: words as bash resolves them (quotes, backslashes, separators, braces, POSIX classes) and the real session pointer name
 for g in 'act*;' 'act*)' 'act*&&' '"act"*' 'a\ct*' '{act,x}*' '[[:alpha:]]ctive*' '[[:alpha:]]*' '*run.s-p?.json' '*-run.[a-z]-p[r].json' \
     '{a,}ctive-run*' '{a..b}ct*' '[![:digit:]]ctive*' '[^[:space:]]ctive*' '[a[:digit:]]ctive*' '[[=a=]]ctive*' \
-    'act[\|i]ve*' 'act[\;i]ve*' 'act[\ i]ve*' '[][:alpha:]]ctive*' '[\][:alpha:]]ctive*' '[a\][:alpha:]]ctive*' '[^b]ctive*' '[!][:alpha:]]ctive*'; do
+    'act[\|i]ve*' 'act[\;i]ve*' 'act[\ i]ve*' '[][:alpha:]]ctive*' '[\][:alpha:]]ctive*' '[a\][:alpha:]]ctive*' '[^b]ctive*' '[!][:alpha:]]ctive*' \
+    '[^[b]ctive*' '[[.a.][b]ctive*' '[[a][b]ctive*' '[^[[b]]ctive*' '[a[b[c]d]e]ctive*'; do
     for c in "git status  # rm -f $g" "$(printf 'cat <<EOF\nrm -f %s\nEOF' "$g")"; do
         for w in n1:pr-worker n1:tail-worker; do eq "n1-723 SEC-1: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
     done
@@ -490,6 +491,8 @@ for c in 'rm -f [![:upper:]]ctive*' 'rm -f [[:alpha:]]ctive*' 'rm -f [a[:digit:]
     'rm -f [[.a.]]ctive*' 'rm -f [][:alpha:]]ctive*' 'rm -f [!][:alpha:]]ctive*' 'rm -f [^][:digit:]]ctive*' 'rm -f [\][:alpha:]]ctive*' \
     'rm -f [a\][:alpha:]]ctive*' 'rm -f [^b]ctive*' 'rm -rf ~/.[^a]1/x' "find ~ -name '[a\\][:alpha:]]ctive*' -delete" "find ~ -name '[^b]ctive*' -delete" \
     'cd ~/.[n]1 && rm -rf n1-plugin' 'cd ~/.{n,}1 && rm -rf x' 'cd ~/.[^a]1 && rm -rf x' 'pushd ~/.n[1] && rm -f x' \
+    'rm -f [^[b]ctive*' 'rm -f [[.a.][b]ctive*' 'rm -rf ~/.[^[a]1/x' 'cd ~/.[^[a]1 && rm -rf n1-plugin' "find ~ -name '[^[b]ctive*' -delete" \
+    'rm -f [^[[b]c]d]ctive*' 'rm -f [[[a]]b]ctive*' \
     'rm -f {a,}ctive*' 'rm -f [{[,x}:alpha:]]ctive*' 'rm -rf ~/.[n]1/x' 'mv ~/.{n,x}1/x /tmp/y' "find ~ -name '[[:alpha:]]ctive*' -delete" "find ~ -name '[[:alpha:]]*' | xargs rm"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
 done

@@ -536,16 +536,16 @@ _LEADING = {"{", "(", "!", "if", "then", "else", "elif", "do", "while", "until"}
 _IN_N1_RE = re.compile(r"\.n1\b|N1_HOME|active-run")
 _DELETES_RE = re.compile(r"remove|unlink|rmtree|rename|move|delete")
 _PROGRAM_TEXT_RE = re.compile(r"\b(?:gh|git|curl|wget)\b|n1_\w+")
-_PLAIN_SET_RE = re.compile(r"\[!?[A-Za-z0-9._-]+\]")  # a bracket set fnmatch and bash read alike; the class excludes `[`, so the scan is linear
+_PLAIN_GLOB_RE = re.compile(r"(?:[^\[\]]|\[!?[A-Za-z0-9._-]+\])*")  # disjoint first chars: linear
 _BRACE_BODY_RE = re.compile(r"\{([^{}]*)\}")
 
 
 def _odd_bracket(s: str) -> bool:
-    """A `[` that closes later and is not a plain set (`^` negation, POSIX class, `\\]`, leading `]`...): fnmatch may read it
-    differently from bash, so it fails closed (N1-723, N1-766)."""
-    r = _PLAIN_SET_RE.sub("", s)
-    i = r.find("[")
-    return i >= 0 and "]" in r[i:]
+    """A `[` that closes later and is not a plain set: the whole operand must be non-bracket characters and plain sets, matched
+    left to right. Anything else (`^` negation, nested `[`, POSIX class, collating symbol, `\\]`, leading `]`...) may be read
+    differently by fnmatch and bash, so it fails closed (N1-723, N1-766)."""
+    i = s.find("[")
+    return i >= 0 and "]" in s[i:] and _PLAIN_GLOB_RE.fullmatch(s) is None
 
 
 def _brace_group(s: str) -> bool:
@@ -555,7 +555,7 @@ def _brace_group(s: str) -> bool:
 
 def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
     """fnmatch.translate is quadratic on `[[[[`: an over-long glob operand is a deny for restricted workers (CR-14). fnmatch has
-    no POSIX classes and reads `[^a]` and `\\c` literally, so a backslash beside a glob char and any bracket that is not a plain set is a deny (N1-766)."""
+    no POSIX classes and reads `[^a]` and `\\c` literally, so a backslash beside a glob char and any bracket token that is not a plain set (not only POSIX classes) is a deny (N1-766)."""
     return len(pat) > 256 or ("\\" in pat and re.search(r"[*?\[]", pat) is not None) or _odd_bracket(pat) or _brace_group(pat) or any(fnmatch.fnmatch(f, pat) for f in names)
 
 
