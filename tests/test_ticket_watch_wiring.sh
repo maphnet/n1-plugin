@@ -57,7 +57,7 @@ nocheck "guard never writes step: escalated" 'n1_write_frontmatter' "$G"
 check "finish SKILL.md names the guard reference" 'references/ticket-watch-guard\.md' skills/n1-finish/SKILL.md
 check "architecture documents the finish guard" 'n1_tw_check_http_ro' references/architecture.md
 check "guard re-runs the ro check while the digest is pending" 'pending: true.*n1_tw_check_http_ro "<ID>"` again until' "$G"
-check "guard merges extra digests with the file-write mechanism only" 'merge each extra digest into `M/ticket-watch-paused.json` with the file-write mechanism.*never pass digest JSON through a shell command or heredoc' "$G"
+check "guard merges extra digests with the file-write mechanism only" 'merge each extra digest into `P` with the file-write mechanism.*never pass digest JSON through a shell command or heredoc' "$G"
 check "guard caps the pending re-run loop" 'at most 5 re-runs.*more changes pending' "$G"
 check "guard posts the headless comment without a shell command" 'tracker comment operation, never a shell command' "$G"
 check "guard states pending or dropped in the question" 'state `pending` or `dropped: N`' "$G"
@@ -71,4 +71,13 @@ nocheck "guard step 1 does not append the line" '^1\. .*n1_append_escalation' "$
 check "guard Continue finish skips Record" 'Continue finish → return to Step 1 Prerequisites without running Record' "$G"
 check "guard Stop runs Record" 'Stop → run Record, then' "$G"
 check "guard headless runs Record" 'skip step 2 \(run Record instead\)' "$G"
+# N1-744: an existing paused file is kept; the new digest goes to a timestamped sibling P
+check "guard writes the fixed name when the file is absent" '`P` = `M/ticket-watch-paused\.json` when that file does not exist' "$G"
+check "guard keeps an existing file and uses a timestamped sibling" 'already exists.*keep it unchanged and use `P` = `M/ticket-watch-paused-<UTC stamp>\.json`' "$G"
+check "guard Digest comment line names P" '^   Digest: <P as an absolute path>' "$G"
+check "guard Escalations line names P" 'digest: <P as an absolute path> \(blocked-move' "$G"
+nocheck "guard Escalations and comment no longer name the fixed file" 'Digest: \$N1_HOME|digest: \$N1_HOME' "$G"
+check "react writes the fixed name when the file is absent" '`P` = `M/ticket-watch-paused\.json` when that file does not exist' "$R"
+check "react keeps an existing file and uses a timestamped sibling" 'already exists, keep it unchanged and use `P` = `M/ticket-watch-paused-<UTC stamp>\.json`' "$R"
+check "react REASON names P" 'run paused; digest: <P>' "$R"
 exit "$FAIL"
