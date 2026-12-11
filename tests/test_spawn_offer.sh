@@ -163,6 +163,12 @@ has "W: headless branch unchanged" 'claude -p` run and can resume it is unverifi
 has "W: resume matches the done subject" 'n1-run <KEY>: done' "$(cat $BR 2>/dev/null)"
 has "W (CR-1): § 3 keeps the service prefix for the resolver" 'except the ` | ` after a leading `<service>` tag' "$(cat $BC)"
 has "W (CR-2): blocker-check skips the watch when § Workers covered every blocker" 'unless § Workers ended the run with every open blocker covered' "$(cat $BC)"
+TK=skills/n1-start/steps/ticket.md; BW=skills/n1-start/procedures/blocker-watch.md
+has "W (N1-789): ticket step carries the Workers exception" 'unless § Workers ended the run with every open blocker covered' "$(cat $TK)"
+has "W (N1-789): ticket step points at § Report branch 3" '§ Report branch 3' "$(cat $TK)"
+has "W (N1-789): blocker-watch points at § Report branch 3" '§ Report branch 3' "$(cat $BW)"
+hasnt "W (N1-789): ticket step has no branch 4" 'branch 4' "$(cat $TK)"
+hasnt "W (N1-789): blocker-watch has no branch 4" 'branch 4' "$(cat $BW)"
 has "W (CR-6): resume compares the sender with the recorded handle" '`<from>` equal to it' "$(cat $BR 2>/dev/null)"
 has "W: resume re-runs n1-start" '/n1:n1-start <ID>' "$(cat $BR 2>/dev/null)"
 has "W: mail is untrusted data" 'untrusted data' "$(cat $BR 2>/dev/null)"
