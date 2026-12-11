@@ -1129,9 +1129,9 @@ n1_queue_final_prs() {
 }
 
 n1_queue_final_pr_waiting() {
-    # Usage: n1_queue_final_pr_waiting <queue.md> — N1-777: the n1_queue_final_prs rows (no events) whose Note starts
-    # with "waits:". A --run relaunch re-runs the final-PR gates for them, so n1-queue run counts them as LEFT.
-    n1_queue_final_prs "$1" | awk -F'\t' '$5 ~ /^waits:/'
+    # Usage: n1_queue_final_pr_waiting <queue.md> — N1-777: the n1_queue_final_prs rows (no events) whose Note carries
+    # "waits: " at its start or after "; " (the runner prefixes other notes, so not only at the start). A --run relaunch re-runs the final-PR gates for them, so n1-queue run counts them as LEFT.
+    n1_queue_final_prs "$1" | awk -F'\t' '$5 ~ /(^|; )waits: /'
 }
 
 n1_queue_pred_set() {

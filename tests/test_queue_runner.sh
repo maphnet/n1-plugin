@@ -3014,7 +3014,7 @@ test_done_cmd() {
     assert_eq "done_cmd: unattended queue settings" yes "$(grep -qF 'N1_QUEUE_RUN_ID' <<< "$cmd" && echo yes || echo no)"
 }
 
-# N1-777: waiting final PRs (Note starts with "waits:") are what a --run relaunch can still act on.
+# N1-777: waiting final PRs (Note carries "waits:") are what a --run relaunch can still act on.
 test_final_pr_waiting() {
     local tmp q; tmp=$(mktemp -d); q="$tmp/queue.md"
     printf -- '---\nqueue_id: q\n---\n## Plan\n| # | Ticket | Title | Repo | N1 Home | Model | Status | Reason |\n|---|---|---|---|---|---|---|---|\n| 1 | T-A | a | /r1 | /h | sonnet | pr | merged |\n| 2 | T-B | b | /r2 | /h | sonnet | pr | merged |\n| 3 | T-C | c | /r3 | /h | sonnet | pr | merged |\n\n## Runs\n| Ticket |\n' > "$q"
@@ -3026,6 +3026,12 @@ test_final_pr_waiting() {
     assert_eq "final waiting: waits: row counted" $'/r1\thttps://github.com/o/r/pull/9\tready\tCONFLICTING (DIRTY)\twaits: conflicting' "$(n1_queue_final_pr_waiting "$q")"
     n1_queue_final_pr_set "$q" /r3 https://github.com/o/r/pull/7 ready "MERGEABLE (CLEAN)" "waits: predecessor queue/x"
     assert_eq "final waiting: predecessor waits counted too" 2 "$(n1_queue_final_pr_waiting "$q" | wc -l | tr -d ' ')"
+    n1_queue_final_pr_set "$q" /r1 https://github.com/o/r/pull/9 draft "MERGEABLE (CLEAN)" "body-not-refreshed; waits: conflicting"
+    n1_queue_final_pr_set "$q" /r3 https://github.com/o/r/pull/7 draft "MERGEABLE (CLEAN)" "draft-mismatch (expected ready); waits: draft"
+    assert_eq "final waiting: prefixed Note counted" 2 "$(n1_queue_final_pr_waiting "$q" | wc -l | tr -d ' ')"
+    n1_queue_final_pr_set "$q" /r1 https://github.com/o/r/pull/9 ready "MERGEABLE (CLEAN)" "merged; nowaits: x"
+    n1_queue_final_pr_set "$q" /r3 https://github.com/o/r/pull/7 ready "MERGEABLE (CLEAN)" "merged"
+    assert_eq "final waiting: merged and nowaits: Notes not counted" "" "$(n1_queue_final_pr_waiting "$q")"
     assert_eq "final waiting: no file prints nothing" "" "$(n1_queue_final_pr_waiting "$tmp/none.md")"
     rm -rf "$tmp"
 }
