@@ -497,6 +497,8 @@ test_rerun_wiring() {
     rll=$(grep -n -m1 -F 'n1_queue_rerun_release "$QUEUE_DIR/queue.md"' "$r" | cut -d: -f1)
     assert_eq "rerun-wiring: reconcile precedes the release pass" "yes" "$([ -n "$rcl" ] && [ -n "$rll" ] && [ "$rcl" -lt "$rll" ] && echo yes || echo no)"
     assert_eq "rerun-wiring: LEFT counts resumable story pr rows" "yes" "$(_hasF 'n1_queue_pr_resume_rows "$QUEUE_DIR/queue.md"' "$r")"
+    assert_eq "rerun-wiring: LEFT counts waiting final PRs (N1-777)" "yes" "$(_hasF 'n1_queue_final_pr_waiting "$QUEUE_DIR/queue.md"' "$r")"
+    assert_eq "rerun-wiring: final-PR paragraph says --run relaunches a done queue (N1-777)" "yes" "$(_hasF 'a `--run` of a done queue relaunches the runner' "$r")"
     assert_eq "rerun-wiring: summary names recorded merges" "yes" "$(_hasF 'recorded as merged: <KEYs>' "$r")"
 }
 
