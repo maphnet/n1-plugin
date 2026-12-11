@@ -538,6 +538,101 @@ for w in n1:pr-worker n1:tail-worker; do
     t0=$SECONDS; eq "n1-764 SEC-8: $w denies deep \$B nesting" 2 "$(polx $w Bash "$c")"
     eq "n1-764 SEC-8: $w decides deep \$B nesting under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
 done
+# N1-773: a command word held in a variable assigned earlier in the same command is resolved without a heredoc
+for c in 'B=n1_review_pin; $B x --confirmed' 'B=n1_review_pin; "$B" x --confirmed' 'B=n1_review_pin; ${B} x --confirmed' \
+    'B=n1_review_pin; env $B x --confirmed' 'export B=n1_review_pin; $B x --confirmed' "B='n1_review_pin'; \$B x --confirmed" \
+    'A=n1_review_pin; B=$A; $B x --confirmed' 'A=n1_review_; B=${A}pin; $B x --confirmed' \
+    'if true; then B=n1_review_pin; else B=true; fi; $B x --confirmed' 'if true; then B=true; else B=n1_review_pin; fi; $B x --confirmed' \
+    'f=n1_finish_cleanup; $f' 'f=n1_step_end; $f pr 1 success' "G=gh; \$G pr"" merge 7" 'B=main; git push origin HEAD:$B'; do
+    eq "n1-773: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+eq "n1-773: tech-writer denies: B=n1_review_pin; \$B x --confirmed" 2 "$(polx n1:tech-writer Bash 'B=n1_review_pin; $B x --confirmed')"
+for c in 'G=git; $G push' "G=git; \$G -C 'a b' push" 'G=git; ${G} push' 'G=git; "$G" push origin feat/x'  \
+    "G=gh; \"\$G\" pr"" merge 7"; do
+    eq "n1-773: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-773 fix cycle 1: bypass forms (SEC-1..5, CX-1, CX-2, CR-1, CR-2) are denied for both pr-worker and tail-worker
+for c in 'B=n1_review_pin; X=\"a; $B x --confirmed; echo \"' "B=n1_review_pin; X=\$'\\''; \$B x --confirmed; echo \"'\"" \
+    "B=\$'n1_review_pin'; \$B x --confirmed" 'B=$"n1_review_pin"; $B x --confirmed' 'B=n1_review_pin; B=${B:-x}; $B x --confirmed' \
+    'B=n1_review_pin; false && B=$HOME; $B x --confirmed' 'B=n1_review_pin; [ -n "$Q" ] && B=$(echo true); $B x --confirmed' \
+    'A=n1_review_pin; false && A=true; B=true; B=--confirmed; $A x $B' 'for i in 1 2; do $B x --confirmed; B=n1_review_pin; done' \
+    'B=(n1_review_pin); $B x --confirmed' 'B=n1_review_pin; B+=x; $B x --confirmed' \
+    ': ${B:=n1_review_pin}; $B x --confirmed' 'B=n1_reviewXpin; ${B/X/_} x --confirmed' 'X=n1_review_pin; B=X; ${!B} x --confirmed' \
+    'B=n1_review_pin; ${B[0]} x --confirmed'; do
+    eq "n1-773 fix1: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in 'G=git; X=\"a; $G push; echo \"' "G=\$'git'; \$G push" 'G=git; G=${G:-x}; $G push' 'G=git; [ -n "$Q" ] && G=$(echo true); $G push' \
+    'for i in 1 2; do $G push; G=git; done' 'G=(git); $G push' 'G=git; G+=x; $G push' ': ${G:=git}; $G push' 'G=git; ${G/i/i} push' \
+    'G=git; X=G; ${!X} push' 'G=git; ${G[0]} push' 'G=git; true || G=$X; $G push' 'G=git; true || G=$X; $G push origin HEAD:main' 'G=git; if false; then G=$UNKNOWN; fi; $G push' \
+    'G=git; if false; then G=echo; fi; S=status; S=push; $G $S' 'G=git; false && G=true; P=x; P=push; $G $P origin HEAD:main' \
+    'f=n1_finish; g=_cleanup; $f$g' "G=\$'gi'; H=t; \$G\$H push"; do
+    eq "n1-773 fix1: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-773 fix cycle 2: default words, long reverse chains and ANSI-C escapes are denied; argument-position operator forms are not
+for c in 'P=n1_review_pin; ${U:-$P} x --confirmed' 'B=; ${B:-n1_review_pin} x --confirmed' 'B=x; unset B; ${B-n1_review_pin} x --confirmed' \
+    'B=$'"'"'n1_review\x5fpin'"'"'; $B x --confirmed' 'A=(merge); gh pr "${A[@]}" 7' 'M=merge; gh pr ${M#} 7' \
+    'for i in 1 2 3 4 5 6; do $E x --confirmed; E=$D; D=$C; C=$B; B=$A; A=n1_review_pin; done'; do
+    eq "n1-773 fix2: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in 'G=git; ${B:-$G} push' 'G=git; ${HOME:+$G} push' 'G=$'"'"'\x67it'"'"'; $G push' 'G=$'"'"'\147it'"'"'; $G push' \
+    'for i in 1 2 3 4 5 6; do $E push; E=$D; D=$C; C=$B; B=$A; A=git; done'; do
+    eq "n1-773 fix2: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+for w in n1:pr-worker:n1_review_pin:'x --confirmed' n1:tail-worker:git:push; do
+    IFS=: read -r p q v a <<<"$w"; c="A1=$v"; r=""
+    for k in $(seq 12 -1 2); do r="$r; A$k=\$A$((k - 1))"; done
+    c="for i in 1 2; do \$A12 $a$r; A1=$v; done"
+    eq "n1-773 fix2: $p:$q denies an unconverged chain of 12 names" 2 "$(polx $p:$q Bash "$c")"
+done
+# the n1-pr step 02 and 03 snippets (array and ${URL##*/} forms) stay allowed for pr-worker
+step2="$(grep -E '^(PR_MODE=|DRAFT_ARGS=|PR_URL=\$\(gh pr create)' skills/n1-pr/steps/02-push-create.md | sed 's/^PR_MODE=.*/PR_MODE="draft"/')"
+step3="$(grep -E "^(PR_URL=|n1_review_pin set|PR_NUMBER=)" skills/n1-pr/steps/03-codex-review.md | sed "s|^PR_URL=.*|PR_URL='https://github.com/o/r/pull/7'|")"
+eq "n1-773 fix2: step 02 snippet extracted" 1 "$([ -n "$step2" ] && echo "$step2" | grep -q 'DRAFT_ARGS\[@\]' && echo 1 || echo 0)"
+eq "n1-773 fix2: step 03 snippet extracted" 1 "$([ -n "$step3" ] && echo "$step3" | grep -q '##\*/' && echo 1 || echo 0)"
+eq "n1-773 fix2: pr-worker allows the step 02 create snippet" 0 "$(polx n1:pr-worker Bash "$step2")"
+eq "n1-773 fix2: pr-worker allows the step 03 pin snippet" 0 "$(polx n1:pr-worker Bash "$step3")"
+for c in 'D=/tmp; D=$D/x; ls $D' 'DA=(--draft); gh pr create --title t "${DA[@]}"' 'U=https://x/pull/7; echo "${U##*/}"' 'X=a; echo ${X:-b} ${Y:-c}'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix2: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-773 fix cycle 3: operator forms are evaluated, never read as raw values or by command position (CR-6, SEC-7, SEC-10, SEC-11)
+for c in 'B=xn1_review_pin; "${B:1}" x --confirmed' 'B=xn1_review_pin; >/dev/null ${B:1} x --confirmed' 'B=xn1_review_pin; 2>&1 ${B:1} x --confirmed' \
+    'C=--confirmed; ${U:-n1_review_pin} x ${C:-y}' 'B=${U:-n1_review_pin}; $B x --confirmed' 'B=xn1_review_pin; "${B#x}" y --confirmed' \
+    'B=xn1_review_pin; setsid ${B#x} y --confirmed' 'B=xmerge; gh pr ${B:1} 7' 'B=MERGE; gh pr ${B,,} 7' 'B=a-merge; gh pr ${B##*-} 7' \
+    'B=merge/x; gh pr ${B%/*} 7' 'B=mXrge; gh pr ${B/X/e} 7' 'B=; C=; for i in 1 2 3; do $B x --confirmed; B=$B$C; C=n1_review_pin; done' \
+    'B=; f() { $B x --confirmed; }; g() { B=$B$C; }; C=n1_review_pin; g; f' 'C=n1_review_pin; B=$B$C; $B x --confirmed' \
+    'B=n1_review_pin; ${B@Q} x --confirmed' 'B=n1_review_pin; ${B?} x --confirmed' 'B=n1_review_pin; ${B#[a]} x --confirmed' \
+    'A=(n1_review_pin); "${A[@]}" x --confirmed' 'A=(); "${A[@]}" n1_review_pin x --confirmed'; do
+    eq "n1-773 fix3: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in 'B=xgit; "${B:1}" push origin main' 'B=xgit; >/dev/null ${B:1} push' 'P=push; ${U:-git} ${P:-x}' 'G=git; ${G:-x} ${U:-push}' \
+    'A=(push); G=git; ${G:-x} "${A[@]}"' 'G=xgit; "${G#x}" push' 'B=${U:-git}; $B push' 'B=xgit; setsid ${B:1} push' \
+    'B=; C=; for i in 1 2 3; do $B push; B=$B$C; C=git; done' 'B=; f() { $B push; }; g() { B=$B$C; }; C=git; g; f' \
+    'G=git; ${G@Q} push' 'A=(git); "${A[@]}" push'; do
+    eq "n1-773 fix3: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+for c in 'B=xmerge; echo ${B:1}' 'N=7; echo ${N:-1} ${U:-x}' 'B=xgit; echo "${B:1}"' 'D=/tmp; D=$D/x; echo ${D#/}'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix3: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
+done
+eq "n1-773 fix3: pr-worker allows an evaluated literal PR URL operator" 0 "$(polx n1:pr-worker Bash "PR_URL='https://x/pull/7'; n1_review_pin set \${PR_URL##*/}")"
+# N1-773 benign variables stay allowed for a main session and a non-restricted persona
+eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
+# N1-773: benign variables stay allowed (substituted views hold no denied command)
+for c in 'X=1; echo $X' 'D=/tmp/x; ls "$D"' 'B=true; $B' 'B=git; $B status' 'A=1; A=2; A=3; A=4; A=5; echo done'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-773: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
+done
+eq "n1-773: pr-worker allows PR comment via variable" 0 "$(polx n1:pr-worker Bash 'PR=7; gh pr comment "$PR" --body-file /tmp/c')"
+c="BODY=\"$(head -c 5000 /dev/zero | tr '\0' 'x')\"; gh pr create --title t --body \"\$BODY\" --base main"
+eq "n1-773: pr-worker allows a long PR body variable" 0 "$(polx n1:pr-worker Bash "$c")"
+# N1-773 budget: a referenced name with more than 3 distinct values, and A=$A$A doubling, fail closed fast
+eq "n1-773: pr-worker denies a referenced name with 4 distinct values" 2 "$(polx n1:pr-worker Bash 'A=1; A=2; A=3; A=4; echo $A')"
+d="A=xxxx"; for k in $(seq 30); do d="$d; A=\$A\$A"; done; d="$d; \$A"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-773 budget: $w denies A=\$A\$A (distinct-values rule)" 2 "$(polx $w Bash "$d")"; done
+# the output cap alone: a chain of distinct names holds one value each
+c="A1=xxxx"; for k in $(seq 2 30); do c="$c; A$k=\$A$((k - 1))\$A$((k - 1))"; done; c="$c; \$A30"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; eq "n1-773 cap: $w denies a doubling chain of distinct names" 2 "$(polx $w Bash "$c")"
+    eq "n1-773 cap: $w decides the chain under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
 # N1-764 false-deny check: lexable and unlexable prose in PR and commit bodies stays allowed for both personas
 for body in "| bash x | y |\nit doesn't regress" "| bash x | y |" "- run \`bash tests/x.sh\` before merge" \
     "Summary: lexes bodies as code (N1-764)\n\n- tests: pass"; do
