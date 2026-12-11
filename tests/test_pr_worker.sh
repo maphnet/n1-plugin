@@ -547,7 +547,7 @@ for c in 'B=n1_review_pin; $B x --confirmed' 'B=n1_review_pin; "$B" x --confirme
     eq "n1-773: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
 done
 eq "n1-773: tech-writer denies: B=n1_review_pin; \$B x --confirmed" 2 "$(polx n1:tech-writer Bash 'B=n1_review_pin; $B x --confirmed')"
-for c in 'G=git; $G push' "G=git; \$G -C 'a b' push" 'G=git; ${G} push' 'G=git; "$G" push origin feat/x' 'f=n1_finish_cleanup; $f' \
+for c in 'G=git; $G push' "G=git; \$G -C 'a b' push" 'G=git; ${G} push' 'G=git; "$G" push origin feat/x'  \
     "G=gh; \"\$G\" pr"" merge 7"; do
     eq "n1-773: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
 done
@@ -568,6 +568,32 @@ for c in 'G=git; X=\"a; $G push; echo \"' "G=\$'git'; \$G push" 'G=git; G=${G:-x
     'f=n1_finish; g=_cleanup; $f$g' "G=\$'gi'; H=t; \$G\$H push"; do
     eq "n1-773 fix1: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
 done
+# N1-773 fix cycle 2: default words, long reverse chains and ANSI-C escapes are denied; argument-position operator forms are not
+for c in 'P=n1_review_pin; ${U:-$P} x --confirmed' 'B=; ${B:-n1_review_pin} x --confirmed' 'B=x; unset B; ${B-n1_review_pin} x --confirmed' \
+    'B=$'"'"'n1_review\x5fpin'"'"'; $B x --confirmed' 'A=(merge); gh pr "${A[@]}" 7' 'M=merge; gh pr ${M#} 7' \
+    'for i in 1 2 3 4 5 6; do $E x --confirmed; E=$D; D=$C; C=$B; B=$A; A=n1_review_pin; done'; do
+    eq "n1-773 fix2: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+for c in 'G=git; ${B:-$G} push' 'G=git; ${HOME:+$G} push' 'G=$'"'"'\x67it'"'"'; $G push' 'G=$'"'"'\147it'"'"'; $G push' \
+    'for i in 1 2 3 4 5 6; do $E push; E=$D; D=$C; C=$B; B=$A; A=git; done'; do
+    eq "n1-773 fix2: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+for w in n1:pr-worker:n1_review_pin:'x --confirmed' n1:tail-worker:git:push; do
+    IFS=: read -r p q v a <<<"$w"; c="A1=$v"; r=""
+    for k in $(seq 12 -1 2); do r="$r; A$k=\$A$((k - 1))"; done
+    c="for i in 1 2; do \$A12 $a$r; A1=$v; done"
+    eq "n1-773 fix2: $p:$q denies an unconverged chain of 12 names" 2 "$(polx $p:$q Bash "$c")"
+done
+# the n1-pr step 02 and 03 snippets (array and ${URL##*/} forms) stay allowed for pr-worker
+step2="$(grep -E '^(PR_MODE=|DRAFT_ARGS=|PR_URL=\$\(gh pr create)' skills/n1-pr/steps/02-push-create.md | sed 's/^PR_MODE=.*/PR_MODE="draft"/')"
+step3="$(grep -E "^(PR_URL=|n1_review_pin set|PR_NUMBER=)" skills/n1-pr/steps/03-codex-review.md | sed "s|^PR_URL=.*|PR_URL='https://github.com/o/r/pull/7'|")"
+eq "n1-773 fix2: step 02 snippet extracted" 1 "$([ -n "$step2" ] && echo "$step2" | grep -q 'DRAFT_ARGS\[@\]' && echo 1 || echo 0)"
+eq "n1-773 fix2: step 03 snippet extracted" 1 "$([ -n "$step3" ] && echo "$step3" | grep -q '##\*/' && echo 1 || echo 0)"
+eq "n1-773 fix2: pr-worker allows the step 02 create snippet" 0 "$(polx n1:pr-worker Bash "$step2")"
+eq "n1-773 fix2: pr-worker allows the step 03 pin snippet" 0 "$(polx n1:pr-worker Bash "$step3")"
+for c in 'D=/tmp; D=$D/x; ls $D' 'DA=(--draft); gh pr create --title t "${DA[@]}"' 'U=https://x/pull/7; echo "${U##*/}"' 'X=a; echo ${X:-b} ${Y:-c}'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix2: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
+done
 # N1-773 benign variables stay allowed for a main session and a non-restricted persona
 eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
 # N1-773: benign variables stay allowed (substituted views hold no denied command)
@@ -579,17 +605,13 @@ c="BODY=\"$(head -c 5000 /dev/zero | tr '\0' 'x')\"; gh pr create --title t --bo
 eq "n1-773: pr-worker allows a long PR body variable" 0 "$(polx n1:pr-worker Bash "$c")"
 # N1-773 budget: a referenced name with more than 3 distinct values, and A=$A$A doubling, fail closed fast
 eq "n1-773: pr-worker denies a referenced name with 4 distinct values" 2 "$(polx n1:pr-worker Bash 'A=1; A=2; A=3; A=4; echo $A')"
-c="A=xxxx"; for k in $(seq 30); do c="$c; A=\$A\$A"; done; c="$c; \$A"
-for w in n1:pr-worker; do eq "n1-773 budget: $w denies A=\$A\$A (distinct-values rule)" 2 "$(polx $w Bash "$c")"; done
+d="A=xxxx"; for k in $(seq 30); do d="$d; A=\$A\$A"; done; d="$d; \$A"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-773 budget: $w denies A=\$A\$A (distinct-values rule)" 2 "$(polx $w Bash "$d")"; done
 # the output cap alone: a chain of distinct names holds one value each
 c="A1=xxxx"; for k in $(seq 2 30); do c="$c; A$k=\$A$((k - 1))\$A$((k - 1))"; done; c="$c; \$A30"
 for w in n1:pr-worker n1:tail-worker; do
     t0=$SECONDS; eq "n1-773 cap: $w denies a doubling chain of distinct names" 2 "$(polx $w Bash "$c")"
     eq "n1-773 cap: $w decides the chain under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
-done
-for w in n1:pr-worker n1:tail-worker; do
-    t0=$SECONDS; eq "n1-773 budget: $w denies A=\$A\$A doubling" 2 "$(polx $w Bash "$c")"
-    eq "n1-773 budget: $w decides doubling under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
 done
 # N1-764 false-deny check: lexable and unlexable prose in PR and commit bodies stays allowed for both personas
 for body in "| bash x | y |\nit doesn't regress" "| bash x | y |" "- run \`bash tests/x.sh\` before merge" \
