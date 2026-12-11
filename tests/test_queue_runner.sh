@@ -3435,6 +3435,7 @@ test_sync_story
 test_sync_queue_branch
 test_done_cmd
 test_final_pr_table
+test_final_pr_waiting
 test_final_body
 test_final_cmd
 test_final_gh_readers
