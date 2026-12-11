@@ -62,4 +62,13 @@ check "guard caps the pending re-run loop" 'at most 5 re-runs.*more changes pend
 check "guard posts the headless comment without a shell command" 'tracker comment operation, never a shell command' "$G"
 check "guard states pending or dropped in the question" 'state `pending` or `dropped: N`' "$G"
 nocheck "finish Step 1 no longer forbids a re-run outright" 'Do not re-run the call \(the cursor' "$F1"
+# N1-740: the Escalations line is written after the answer (Stop, headless), never before the ask or on Continue
+ln() { grep -nE "$1" "$G" | head -1 | cut -d: -f1; }
+ASK=$(ln '^2\. \*\*Interactive\*\*'); APP=$(ln '^n1_append_escalation '); PJ=$(ln '^1\. \*\*Persist first')
+if [ -n "$ASK" ] && [ -n "$APP" ] && [ "$APP" -gt "$ASK" ]; then echo "PASS: guard appends the Escalations line after the ask"; else echo "FAIL: guard appends the Escalations line after the ask"; FAIL=1; fi
+if [ -n "$PJ" ] && [ -n "$ASK" ] && [ "$PJ" -lt "$ASK" ]; then echo "PASS: guard persists the paused file before the ask"; else echo "FAIL: guard persists the paused file before the ask"; FAIL=1; fi
+nocheck "guard step 1 does not append the line" '^1\. .*n1_append_escalation' "$G"
+check "guard Continue finish skips Record" 'Continue finish → return to Step 1 Prerequisites without running Record' "$G"
+check "guard Stop runs Record" 'Stop → run Record, then' "$G"
+check "guard headless runs Record" 'skip step 2 \(run Record instead\)' "$G"
 exit "$FAIL"
