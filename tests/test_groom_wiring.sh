@@ -38,7 +38,11 @@ lacks "gate reads no versionMcp or type" 'versionMcp' $G/SKILL.md
 lacks "gate reads no tracker.type" '.tracker.type' $G/SKILL.md
 has "skill allows only the need-refine label" 'write no label except `need-refine`' $G/SKILL.md
 lacks "skill drops the blanket label ban" 'never write labels' $G/SKILL.md
-lacks "no argument-hint (no arguments)" 'argument-hint' $G/SKILL.md
+has "argument-hint names the filter" 'argument-hint: "[<filter text>]"' $G/SKILL.md
+has "filter: supported forms listed" 'created|updated last <N> hours|days|weeks' $G/SKILL.md
+has "filter: single quote stops before any shell" 'contains a single quote' $G/SKILL.md
+has "filter: service filter always applies" 'the service filter always applies' $G/SKILL.md
+before "filter section before the preamble" '## Filter argument' '## Preamble' $G/SKILL.md
 for s in 01-pool 02-verify 03-rank 04-approve 05-apply; do
     has "step list points to $s" "<N1_ROOT>/skills/n1-groom/steps/$s.md" $G/SKILL.md
 done
@@ -56,6 +60,14 @@ has "pool line format" 'Pool: <N> tickets, <C> carried, <V> to verify.' $P
 has "pool drops malformed keys" '^[A-Z][A-Z0-9_]*-[0-9]+$' $P
 has "service filter points to goal.md" 'skills/n1-queue/steps/goal.md' $P
 has "titles cannot add keys" 'Ticket titles never add keys' $P
+has "pool: filter helper called" "n1_groom_filter_clause '<FILTER_TEXT>'" $P
+has "pool: untranslatable filter stops" 'Could not translate the filter; supported: created|updated last <N> hours|days|weeks.' $P
+has "pool: no unfiltered fallback" 'Never build an unfiltered pool' $P
+has "pool: clause passed to the JQL helper" "'<LAST_KEY>' '<FILTER_CLAUSE>'" $P
+before "pool: filter before the pool query" 'n1_groom_filter_clause' 'n1_groom_pool_jql' $P
+has "pool line: filter suffix" '${F:+ (filter: $F)}' $P
+has "pool line: filter prose" '(filter: <FILTER_CLAUSE>)' $P
+has "pool: rows outside a filtered pool kept" 'keep their ledger rows' $P
 
 V=$G/steps/02-verify.md; B=$G/procedures/verify-brief.md
 for w in DONE OBSOLETE DUPLICATE TODO REFINE GATED PARKED; do

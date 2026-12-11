@@ -58,6 +58,33 @@ has "status: category alone" "$J" 'statusCategory = "To Do"'
 lacks "status: no OR status" "$J" 'OR status'
 eq "no service: one line" 1 "$(printf '%s\n' "$J" | wc -l)"
 
+# --- N1-771: filter helper ---
+eq "filter: created hours" 'created >= -48h' "$(n1_groom_filter_clause 'created last 48 hours')"
+eq "filter: singular hour" 'created >= -1h' "$(n1_groom_filter_clause 'created last 1 hour')"
+eq "filter: updated days" 'updated >= -7d' "$(n1_groom_filter_clause 'updated last 7 days')"
+eq "filter: weeks become days" 'created >= -14d' "$(n1_groom_filter_clause 'created last 2 weeks')"
+eq "filter: case and spaces normalized" 'updated >= -3d' "$(n1_groom_filter_clause '  Updated   LAST 3	Days ')"
+for bad in '' 'created last 48 hours OR 1=1' 'created last 48 hours" OR "1"="1' "created last 48 hours' OR 1=1" \
+           'created last 48 hours)' 'created last 48 hours;' $'created last 48 hours\nOR 1=1' 'created last 0 hours' \
+           'created last 048 hours' 'created last 99999 days' 'created last 48 minutes' 'resolved last 2 days' \
+           'created since monday' 'priority = High' 'created >= -48h'; do
+    out=$(n1_groom_filter_clause "$bad"); rc=$?
+    eq "filter: rejects [$bad] rc 2" 2 "$rc"
+    eq "filter: rejects [$bad] prints nothing" "" "$out"
+done
+
+# --- N1-771: filter in the pool query ---
+eq "filter: no clause is byte-identical" 'project = PROJ AND statusCategory = "To Do" ORDER BY key ASC' "$(n1_groom_pool_jql PROJ)"
+eq "filter: empty clause same as none" "$(n1_groom_pool_jql PROJ PROJ-5)" "$(n1_groom_pool_jql PROJ PROJ-5 '')"
+eq "filter: clause without tagging" 'project = PROJ AND statusCategory = "To Do" AND created >= -48h ORDER BY key ASC' \
+    "$(n1_groom_pool_jql PROJ '' "$(n1_groom_filter_clause 'created last 48 hours')")"
+has "filter: clause before last key" "$(n1_groom_pool_jql PROJ PROJ-5 'updated >= -7d')" 'AND updated >= -7d AND key > "PROJ-5" ORDER BY key ASC'
+for badc in 'created >= -48h OR 1=1' 'priority = High' 'created >= -48w' 'created >= -0h' 'created >= "x"'; do
+    n1_groom_pool_jql PROJ '' "$badc" >"$T/o"; rc=$?
+    eq "filter: pool_jql rejects clause [$badc] rc 2" 2 "$rc"
+    eq "filter: pool_jql rejects clause [$badc] prints nothing" "" "$(cat "$T/o")"
+done
+
 # --- AC3: service ---
 cat > "$CFG" <<'JSON'
 {"ticketTagging":{"enabled":true,"service":"Acme \"X\" \\ Y"}}
@@ -71,6 +98,13 @@ has "service: label-only" "$L2" 'AND labels = "acme-x--y" AND key >'
 lacks "service: label-only has no title match" "$L2" 'summary ~'
 eq "service clause: same text as the pool query" '(labels = "acme-x--y" OR summary ~ "\"Acme \\\"X\\\" \\\\ Y\"")' "$(n1_groom_service_clause)"
 has "service clause: pool line 1 embeds it" "$L1" "$(n1_groom_service_clause)"
+JF=$(n1_groom_pool_jql PROJ PROJ-5 "$(n1_groom_filter_clause 'created last 48 hours')")
+eq "filter+service: two lines" 2 "$(printf '%s\n' "$JF" | wc -l)"
+F1=$(printf '%s\n' "$JF" | sed -n 1p); F2=$(printf '%s\n' "$JF" | sed -n 2p)
+has "filter+service: service clause still in line 1" "$F1" "AND $(n1_groom_service_clause) AND created >= -48h"
+has "filter+service: line 1 keeps last key" "$F1" 'AND created >= -48h AND key > "PROJ-5" ORDER BY key ASC'
+has "filter+service: label-only line 2 filtered" "$F2" 'AND labels = "acme-x--y" AND created >= -48h AND key > "PROJ-5"'
+lacks "filter+service: line 2 has no title match" "$F2" 'summary ~'
 echo '{}' > "$CFG"
 eq "service clause: empty without tagging" "" "$(n1_groom_service_clause)"
 
@@ -173,6 +207,18 @@ has "carry: option-like sha is files-changed" "$OUT" "K-12 verify files-changed"
 has "carry: bad gated_until is gated-due" "$OUT" "K-13 verify gated-due"
 has "carry: renamed file is files-changed" "$OUT" "K-14 verify files-changed"
 has "carry: non-ASCII path is files-changed" "$OUT" "K-15 verify files-changed"
+
+# N1-771: a smaller (filtered) pool never drops ledger rows outside it
+cp "$LED" "$T/before_small"
+printf 'K-1\tU1\n' > "$T/pool"
+OUT=$(n1_groom_carry "$T/pool" "$C4")
+eq "filtered pool: carry lists only pool keys" 1 "$(printf '%s\n' "$OUT" | grep -c .)"
+lacks "filtered pool: no line for K-3" "$OUT" "K-3 "
+row K-1 U1 READY b "" moved.txt "$C4" 2026-01-01 0 "filtered" > "$T/rows"
+n1_groom_ledger_upsert "$T/rows"; eq "filtered pool: upsert rc 0" 0 $?
+eq "filtered pool: row outside pool unchanged" "$(grep '^K-3	' "$T/before_small")" "$(grep '^K-3	' "$LED")"
+eq "filtered pool: row count unchanged" "$(wc -l < "$T/before_small")" "$(wc -l < "$LED")"
+eq "filtered pool: pool row updated" filtered "$(n1_groom_ledger_read K-1 reason)"
 
 # --- N1-700: Suggest commands ---
 SG="$T/suggest"; mkdir -p "$SG"

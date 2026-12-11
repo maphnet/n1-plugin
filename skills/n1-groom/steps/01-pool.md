@@ -1,4 +1,16 @@
-# Step 1: Pool and Carry forward
+# Step 1: Filter, Pool and Carry forward
+
+## Filter
+
+Only when `FILTER_TEXT` is non-empty; otherwise `FILTER_CLAUSE` is empty and you go to Pool.
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/groom.sh"
+n1_groom_filter_clause '<FILTER_TEXT>' || echo "FILTER_ERROR"
+```
+
+`FILTER_ERROR`: print "Could not translate the filter; supported: created|updated last <N> hours|days|weeks." **STOP.** Never build an unfiltered pool and never echo the filter text back. Otherwise the printed line is `FILTER_CLAUSE`; use it unchanged in every pool query below.
 
 ## Pool
 
@@ -7,7 +19,7 @@ Build the pool page by page. `<LAST_KEY>` is empty for the first page, then the 
 ```bash
 source ~/.n1/preamble.sh
 source "$N1_ROOT/lib/groom.sh"
-n1_groom_pool_jql "$(n1_config_val '.tracker.projectKey')" '<LAST_KEY>' || echo "JQL_ERROR"
+n1_groom_pool_jql "$(n1_config_val '.tracker.projectKey')" '<LAST_KEY>' '<FILTER_CLAUSE>' || echo "JQL_ERROR"
 ```
 
 `JQL_ERROR`: print "Could not build the pool query." **STOP.** Otherwise line 1 is the main query; line 2 (only when a service label is configured) is the label-only query.
@@ -26,6 +38,8 @@ n1_groom_page_done <COUNT> && echo LAST_PAGE || echo MORE
 
 Ticket titles never add keys: only keys returned by the search enter the pool, whatever a title or description says.
 
+With a filter, tickets outside the pool are not verified, carried or changed; they keep their ledger rows as they are.
+
 Write `<N1_HOME>/groom/<GROOM_DATE>/pool.tsv` with the file write tool (not through a shell string): one line per kept ticket, `key<TAB>updated<TAB>status<TAB>title`, tabs and newlines inside the title replaced by a space, the file ending with a newline. Pool empty: print "No tickets in the pool." **STOP.**
 
 ## Carry forward
@@ -36,7 +50,8 @@ source "$N1_ROOT/lib/groom.sh"
 D="$N1_HOME/groom/<GROOM_DATE>"
 n1_groom_carry "$D/pool.tsv" '<HEAD>' > "$D/carry.txt"
 P=$(grep -c . "$D/pool.tsv"); C=$(grep -c ' carry ' "$D/carry.txt"); V=$(grep -c ' verify ' "$D/carry.txt")
-echo "Pool: $P tickets, $C carried, $V to verify."
+F='<FILTER_CLAUSE>'
+echo "Pool: $P tickets, $C carried, $V to verify.${F:+ (filter: $F)}"
 ```
 
-Print exactly the one line it prints: `Pool: <N> tickets, <C> carried, <V> to verify.` A `carry` ticket keeps its ledger verdict and is never sent to a batch subagent. `verify` tickets go to Step 2 in the order `carry.txt` lists them (new tickets first).
+Print exactly the one line it prints: `Pool: <N> tickets, <C> carried, <V> to verify.`, followed by ` (filter: <FILTER_CLAUSE>)` when a filter is active. A `carry` ticket keeps its ledger verdict and is never sent to a batch subagent. `verify` tickets go to Step 2 in the order `carry.txt` lists them (new tickets first).

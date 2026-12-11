@@ -13,17 +13,20 @@ n1_groom_page_size() { printf '%s\n' "$N1_GROOM_PAGE_SIZE"; }
 # n1_groom_page_done <count> — rc 0 when the page was the last one (fewer rows than the page size).
 n1_groom_page_done() { [ "${1:-0}" -lt "$N1_GROOM_PAGE_SIZE" ] 2>/dev/null; }
 
-# n1_groom_pool_jql <project_key> [last_key] — line 1: main query; line 2 (service only): label-only query.
-# rc 2 and no output on an invalid project or last key.
+# n1_groom_pool_jql <project_key> [last_key] [filter_clause] — line 1: main query; line 2 (service only): label-only query.
+# N1-771: filter_clause (from n1_groom_filter_clause) is added to every line; the service clause is never replaced.
+# rc 2 and no output on an invalid project key, last key or filter clause.
 n1_groom_pool_jql() {
-    local proj="${1:-}" last="${2:-}" todo status label tail_ clause
+    local proj="${1:-}" last="${2:-}" filter="${3:-}" todo status label tail_ clause
+    local fre='^(created|updated) >= -[1-9][0-9]{0,4}[hd]$'
     [[ "$proj" =~ ^[A-Z][A-Z0-9_]*$ ]] || return 2
     [ -z "$last" ] || [[ "$last" =~ $_N1_GROOM_KEY_RE ]] || return 2
+    [ -z "$filter" ] || [[ "$filter" =~ $fre ]] || return 2
     todo=$(n1_config_val '.tracker.statuses.todo' | tr -d '\000-\037' | sed 's/[\\"]/\\&/g')
     if [ -n "$todo" ]; then status="(statusCategory = \"To Do\" OR status = \"$todo\")"
     else status='statusCategory = "To Do"'; fi
-    tail_=""
-    [ -z "$last" ] || tail_=" AND key > \"$last\""
+    tail_="${filter:+ AND $filter}"
+    [ -z "$last" ] || tail_="$tail_ AND key > \"$last\""
     tail_="$tail_ ORDER BY key ASC"
     label=$(n1_tag_label)
     if [ -z "$label" ]; then
@@ -33,6 +36,22 @@ n1_groom_pool_jql() {
     clause=$(n1_groom_service_clause)
     printf 'project = %s AND %s AND %s%s\n' "$proj" "$status" "$clause" "$tail_"
     printf 'project = %s AND %s AND labels = "%s"%s\n' "$proj" "$status" "$label" "$tail_"
+}
+
+# n1_groom_filter_clause <text> — N1-771: translate "created|updated last <N> hour(s)|day(s)|week(s)" (case-insensitive,
+# N 1-9999) into `created|updated >= -<N>h|d`; weeks become N*7 days. Output is built from constants and the validated
+# number only, never the input text. rc 2 and no output for anything else (operators, quotes, other words, N=0).
+n1_groom_filter_clause() {
+    local t n u re='^(created|updated) last ([1-9][0-9]{0,3}) (hour|hours|day|days|week|weeks)$'
+    t=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -s '[:blank:]' ' ' | sed 's/^ //; s/ $//')
+    [[ "$t" =~ $re ]] || return 2
+    n=${BASH_REMATCH[2]}
+    case "${BASH_REMATCH[3]}" in
+        hour|hours) u=h ;;
+        day|days) u=d ;;
+        *) u=d; n=$((n * 7)) ;;
+    esac
+    printf '%s >= -%s%s\n' "${BASH_REMATCH[1]}" "$n" "$u"
 }
 
 # n1_groom_service_clause — the service JQL clause `(labels = "<label>" OR summary ~ "\"<service>\"")`, or nothing when
