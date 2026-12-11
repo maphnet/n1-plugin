@@ -512,8 +512,9 @@ def sentinel_deny(payload: dict) -> int:
 # workers only, a read of text handed to another interpreter (every word a command). Best effort: a later line of a
 # multi-line commit message (heredoc body line) that starts with a denied name, and quoted `|`/`;`/`&` before one, still match
 # (fail toward deny).
-# Residual (text matching cannot close them): variable or script indirection (`f=n1_x; $f`, `bash script.sh`, a script
-# that merges or deletes), interpreter code built at runtime, other file-removal routes (`mv` of an ancestor under a
+# Same-command variable command words (`f=n1_x; $f`) are resolved by _var_views (N1-773). Residual (text matching cannot
+# close them): script indirection (`bash script.sh`, a script that merges or deletes), variables set by read, $(..) or an
+# earlier command, interpreter code built at runtime, other file-removal routes (`mv` of an ancestor under a
 # variable, `git clean`), and a nested `claude` session without -p/--print.
 # N1-435 SEC-1: pr-worker keeps feature push, gh pr create and gh pr comment; merges and default-branch pushes are denied
 # by the generic gate in merge_deny; --confirmed only as an n1_review_pin argument.
@@ -1055,6 +1056,63 @@ def _doc_views(cmd: str):
     return docs
 
 
+# N1-773 SEC: a command word held in a variable assigned earlier in the same command (`B=n1_review_pin; $B x --confirmed`,
+# `G=git; ${G} push`, `"$B"`, `env $B`, `export B=x`, chains `A=x; B=$A`, `B=${A}pin`) is read through substituted views.
+# Assignments match anywhere in the text (over-approximation toward deny; shell scoping, branches and unset are ignored).
+# One view per value index (0..2) covers names assigned in branches; a referenced name with more than 3 distinct values,
+# or substituted output over 4*len(cmd)+4096 chars (A=$A$A doubling), fails closed. Residual: values from read, $(..),
+# ${X:-y}, a value that still holds $ or a backtick after expansion, or one set in an earlier command or a file.
+_VAR_REF_RE = re.compile(r"\$([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*)\}")
+_VAR_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)=((?:\"[^\"]*\"|'[^']*'|[^\s;&|<>()\"'`])*)|" + _VAR_REF_RE.pattern)
+_VAR_VALUES = 3
+
+
+class _VarBudget(Exception):
+    pass
+
+
+def _var_views(cmd: str):
+    """N1-773: `cmd` with same-command assignments substituted into later references; None over budget (fail closed)."""
+    if "$" not in cmd or "=" not in cmd:
+        return []
+    cap = 4 * len(cmd) + 4096
+    views: list = []
+    for k in range(_VAR_VALUES):
+        table: dict = {}
+        used = [0]
+
+        def ref(name, whole):
+            vals = table.get(name)
+            if not vals:
+                return whole  # unknown name: left as written
+            if len(vals) > _VAR_VALUES:
+                raise _VarBudget
+            v = vals[min(k, len(vals) - 1)]
+            used[0] += len(v)
+            if used[0] > cap:
+                raise _VarBudget
+            return v
+
+        def step(m):
+            if m.group(1) is None:
+                return ref(m.group(3) or m.group(4), m.group(0))
+            val = _VAR_REF_RE.sub(lambda r: ref(r.group(1) or r.group(2), r.group(0)), m.group(2))
+            val = val.replace('"', "").replace("'", "")
+            if "$" in val or "`" in val:
+                table.pop(m.group(1), None)  # unresolved (e.g. ${X:-y}): later references stay as written (residual)
+            elif val not in table.setdefault(m.group(1), []):
+                table[m.group(1)].append(val)
+            return m.group(0)
+
+        try:
+            out = _VAR_RE.sub(step, cmd)
+        except _VarBudget:
+            return None
+        if out != cmd and out not in views:
+            views.append(out)
+    return views
+
+
 def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:
     """Fail closed: any error while evaluating is a deny (SEC-3)."""
     try:
@@ -1128,13 +1186,26 @@ def _tail_doc_hit(cmd: str) -> bool:
         return True
 
 
-def merge_deny(payload: dict, config: dict, config_file: str = "") -> int:
+def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bool = False) -> int:
     # N1-230 SEC-2: the tail-worker never merges, clears the run pointer or releases, even when merging is authorized
     agent_type = str(payload.get("agent_type") or "")
     tail_persona = persona_of(agent_type)
     tail = tail_persona in ("tail-worker", "post-deploy-verifier")  # the verifier is the tail-worker's delegate: same Bash denies
     gated_worker = tail_persona in ("pr-worker", "tail-worker", "post-deploy-verifier", "ci-worker", "local-testing-worker")
     sink_worker = gated_worker or tail_persona == "tech-writer"  # tech-writer outside a run returns below
+    if sink_worker and not _resolved:
+        # N1-773 SEC: every deny check below also reads the command with same-command variables substituted; views are
+        # checked once (_resolved), never re-resolved
+        try:
+            views = _var_views((_command(payload) or "").replace("\\\n", ""))
+        except Exception:
+            views = None  # SEC-3: fail closed like _worker_deny
+        if views is None:
+            sys.stderr.write(f"N1: {tail_persona} may not run a command whose variables exceed the resolution budget (N1-773)\n")
+            return 2
+        for view in views:
+            if merge_deny({**payload, "tool_input": {"command": view}}, config, config_file, True) == 2:
+                return 2
     if tail:
         cmd = _command(payload) or ""
         if TAIL_DENY_RE.search(cmd) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", cmd)) or TAIL_DENY_RE.search(_mask(cmd.replace("\\\n", ""))) or _tail_git_push(cmd) or _tail_doc_hit(cmd) or _worker_deny(cmd, False, str(payload.get("session_id") or "")):

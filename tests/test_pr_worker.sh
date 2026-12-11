@@ -538,6 +538,33 @@ for w in n1:pr-worker n1:tail-worker; do
     t0=$SECONDS; eq "n1-764 SEC-8: $w denies deep \$B nesting" 2 "$(polx $w Bash "$c")"
     eq "n1-764 SEC-8: $w decides deep \$B nesting under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
 done
+# N1-773: a command word held in a variable assigned earlier in the same command is resolved without a heredoc
+for c in 'B=n1_review_pin; $B x --confirmed' 'B=n1_review_pin; "$B" x --confirmed' 'B=n1_review_pin; ${B} x --confirmed' \
+    'B=n1_review_pin; env $B x --confirmed' 'export B=n1_review_pin; $B x --confirmed' "B='n1_review_pin'; \$B x --confirmed" \
+    'A=n1_review_pin; B=$A; $B x --confirmed' 'A=n1_review_; B=${A}pin; $B x --confirmed' \
+    'if true; then B=n1_review_pin; else B=true; fi; $B x --confirmed' 'if true; then B=true; else B=n1_review_pin; fi; $B x --confirmed' \
+    'f=n1_finish_cleanup; $f' 'f=n1_step_end; $f pr 1 success' "G=gh; \$G pr"" merge 7" 'B=main; git push origin HEAD:$B'; do
+    eq "n1-773: pr-worker denies: $c" 2 "$(polx n1:pr-worker Bash "$c")"
+done
+eq "n1-773: tech-writer denies: B=n1_review_pin; \$B x --confirmed" 2 "$(polx n1:tech-writer Bash 'B=n1_review_pin; $B x --confirmed')"
+for c in 'G=git; $G push' "G=git; \$G -C 'a b' push" 'G=git; ${G} push' 'G=git; "$G" push origin feat/x' 'f=n1_finish_cleanup; $f' \
+    "G=gh; \"\$G\" pr"" merge 7"; do
+    eq "n1-773: tail-worker denies: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-773: benign variables stay allowed (substituted views hold no denied command)
+for c in 'X=1; echo $X' 'D=/tmp/x; ls "$D"' 'B=true; $B' 'B=git; $B status' 'A=1; A=2; A=3; A=4; A=5; echo done'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-773: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
+done
+eq "n1-773: pr-worker allows PR comment via variable" 0 "$(polx n1:pr-worker Bash 'PR=7; gh pr comment "$PR" --body-file /tmp/c')"
+c="BODY=\"$(head -c 5000 /dev/zero | tr '\0' 'x')\"; gh pr create --title t --body \"\$BODY\" --base main"
+eq "n1-773: pr-worker allows a long PR body variable" 0 "$(polx n1:pr-worker Bash "$c")"
+# N1-773 budget: a referenced name with more than 3 distinct values, and A=$A$A doubling, fail closed fast
+eq "n1-773: pr-worker denies a referenced name with 4 distinct values" 2 "$(polx n1:pr-worker Bash 'A=1; A=2; A=3; A=4; echo $A')"
+c="A=xxxx"; for k in $(seq 30); do c="$c; A=\$A\$A"; done; c="$c; \$A"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; eq "n1-773 budget: $w denies A=\$A\$A doubling" 2 "$(polx $w Bash "$c")"
+    eq "n1-773 budget: $w decides doubling under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
 # N1-764 false-deny check: lexable and unlexable prose in PR and commit bodies stays allowed for both personas
 for body in "| bash x | y |\nit doesn't regress" "| bash x | y |" "- run \`bash tests/x.sh\` before merge" \
     "Summary: lexes bodies as code (N1-764)\n\n- tests: pass"; do
