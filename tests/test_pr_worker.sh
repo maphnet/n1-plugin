@@ -501,9 +501,14 @@ c="$(printf "echo 'n1_review_pin x \\\\\n--confirmed' | bash")"
 eq "n1-775: pr-worker denies continued command in echo '..' | bash" 2 "$(polx n1:pr-worker Bash "$c")"
 c="$(printf "bash -c 'git -C \"a b\" \\\\\npush'")"
 eq "n1-775: tail-worker denies continued push in bash -c single quotes" 2 "$(polx n1:tail-worker Bash "$c")"
-# N1-775: raw text that does not lex is a deny
-c="$(printf 'echo "a \\\nb')"
-eq "n1-775: pr-worker denies unterminated quote with backslash-newline" 2 "$(polx n1:pr-worker Bash "$c")"
+# N1-775: raw text that does not lex but whose joined text does (comment ends at the newline, next line has an open quote)
+c="$(printf 'echo a #\\\n%s' "'")"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w denies raw text that does not lex but joins to lexable text" 2 "$(polx $w Bash "$c")"; done
+# N1-775: merge check reads the quote-joined view an inner shell sees; plain quoted continuation stays allowed
+c="$(printf "bash -c 'gh pr mer\\\\\nge 7'")"
+eq "n1-775: pr-worker denies merge split by backslash-newline in bash -c quotes" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "echo 'gh pr mer\\\\\nge 7'")"
+eq "n1-775: pr-worker allows echo of a split merge text" 0 "$(polx n1:pr-worker Bash "$c")"
 # N1-775 controls: unquoted body and single quotes stay allowed
 c="$(printf 'git commit -F- <<EOF\nline one \\\nmore\nEOF')"
 for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows unquoted body line ending in backslash" 0 "$(polx $w Bash "$c")"; done
@@ -513,6 +518,9 @@ for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows single-quoted bac
 c="$(for k in $(seq 3000); do printf '# n \\\necho %s \\\n' "$k"; done; echo true)"
 t0=$SECONDS; polx n1:tail-worker Bash "$c" >/dev/null
 eq "n1-775: tail-worker decides 6000-line continuation command under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+c="$(for k in $(seq 3000); do printf "echo '%s \\\nx'\n" "$k"; done; echo true)"
+t0=$SECONDS; polx n1:tail-worker Bash "$c" >/dev/null
+eq "n1-775: tail-worker decides 3000 quoted continuations under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
 # N1-722 CR-4: prose in a PR or commit body (a `| bash x |` table row, one apostrophe) must not make the command an interpreter
 for c in "$(printf "gh pr create --title t --body-file - <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")" \
     "$(printf "git commit -F- <<'EOF'\n| bash tests/x.sh | pass |\nit doesn't regress\nEOF")"; do

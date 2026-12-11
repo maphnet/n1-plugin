@@ -1459,21 +1459,23 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
     command = _command(payload)
     if not command:
         return 0
-    command = _join_lines(command)[0]
-    spans: list = []
-    sink = sink_worker and _worker_sink(_mask(command), spans) == 1
-    code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
-    command = re.sub(r"[\"'\\]", "", command)
-    if code:
-        # restricted workers: text handed to another interpreter is code (SEC-2); neighbors keep command position
-        command += " ; " + _every_word(re.sub(r"[\"'\\]", "", code))
-    git_cfg = config.get("git")
-    default = str((git_cfg if isinstance(git_cfg, dict) else {}).get("defaultBranch") or "main")
-    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
-    api_re = re.compile(r"%s|git/refs/heads/%s(?![\w.-])" % (MERGE_API, re.escape(default)), re.I)
-    api_hit = api_re.search(command) is not None
-    push_ok = not agent_type and not unattended and _is_true(config, "git", "directPush")
-    if not any(_is_merge(c, api_hit, default, cwd, push_ok) for c in _commands(command)):
+    raw, hit = command, False
+    for command in dict.fromkeys((_join_lines(raw)[0], _join_lines(raw, True)[0])):  # N1-775: also the join an inner shell (`bash -c 'gh pr mer\<nl>ge'`) reads
+        spans: list = []
+        sink = sink_worker and _worker_sink(_mask(command), spans) == 1
+        code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
+        command = re.sub(r"[\"'\\]", "", command)
+        if code:
+            # restricted workers: text handed to another interpreter is code (SEC-2); neighbors keep command position
+            command += " ; " + _every_word(re.sub(r"[\"'\\]", "", code))
+        git_cfg = config.get("git")
+        default = str((git_cfg if isinstance(git_cfg, dict) else {}).get("defaultBranch") or "main")
+        cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+        api_re = re.compile(r"%s|git/refs/heads/%s(?![\w.-])" % (MERGE_API, re.escape(default)), re.I)
+        api_hit = api_re.search(command) is not None
+        push_ok = not agent_type and not unattended and _is_true(config, "git", "directPush")
+        hit = hit or any(_is_merge(c, api_hit, default, cwd, push_ok) for c in _commands(command))
+    if not hit:
         return 0
     sys.stderr.write("N1: merge/default-branch push denied in an N1 run -- merges need finishWork.mergeOnFinish true "
                      "(queue/headless runs also need autonomy.fullAuto true); default-branch pushes are also allowed by "
