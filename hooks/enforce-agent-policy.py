@@ -574,7 +574,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
     holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a bracket class (`[[:alpha:]]`, `[![:digit:]]`) or brace-glob (`{a,}ctive*`), a glob word
     matching a pointer name in a comment or unquoted-delimiter heredoc body (N1-723).
-    `nojoin` (optional list) collects the (start, end) spans where bash keeps a backslash-newline: a comment, `'..'`, `$'..'`
+    `nojoin` (optional list) collects the (start, end, is_quote) spans where bash keeps a backslash-newline: a comment, `'..'`, `$'..'`
     and a quoted-delimiter heredoc body (N1-775, read by _join_lines)."""
     n, out = len(cmd), list(cmd)
     st = {"bad": False, "arith": False, "doc": False, "esc": -1}
@@ -591,7 +591,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
             return n
         mask(i, j + 1)
         if nojoin is not None:
-            nojoin.append((i, j + 1))
+            nojoin.append((i, j + 1, True))
         return j + 1
 
     def ansi(i):
@@ -603,7 +603,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
             return n
         mask(i, k + 1)
         if nojoin is not None:
-            nojoin.append((i, k + 1))
+            nojoin.append((i, k + 1, True))
         return k + 1
 
     def skipped(a, b, comment=False, live=False):
@@ -727,7 +727,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 e = n if e < 0 else e
                 skipped(i, e, comment=True)
                 if nojoin is not None:
-                    nojoin.append((i, e))
+                    nojoin.append((i, e, False))
                 i = e
             elif sub and re.match(r"case\b", cmd[i:i + 5]) and (i == 0 or cmd[i - 1] in " \t\n;&|("):
                 st["bad"] = True  # a `case` pattern `)` would end the substitution early (SEC-6)
@@ -769,7 +769,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                     if bodies is not None:
                         bodies.append((body, i))
                     if nojoin is not None and not live:
-                        nojoin.append((body, i))
+                        nojoin.append((body, i, False))
                 pending = []
             else:
                 st["arith"] = st["arith"] or cmd.startswith("((", i)
@@ -792,18 +792,19 @@ def _mask(cmd: str) -> str:
 _CONT_RE = re.compile(r"\\[\s\S]")
 
 
-def _join_lines(cmd: str):
+def _join_lines(cmd: str, quotes: bool = False):
     """N1-775: (text, ok). Remove backslash-newline where bash joins lines: not inside a comment, `'..'`, `$'..'` or a
     quoted-delimiter heredoc body, and not after an escaped backslash (`\\\\` then newline; `\\x` is read as a pair). The
     spans come from one _lex pass over the raw text. ok is False when the raw text does not lex: text is then the old
-    unconditional join and _worker_deny_inner denies (every worker deny path reaches it)."""
+    unconditional join and _worker_deny_inner denies (every worker deny path reaches it). `quotes` also joins inside `'..'` and
+    `$'..'`: the extra deny view for text an inner shell reads (`bash -c '..'`, `eval '..'`, `echo '..' | bash`), which joins it."""
     if "\\\n" not in cmd:
         return cmd, True
     spans: list = []
     if not _lex(cmd, nojoin=spans)[1]:
         return cmd.replace("\\\n", ""), False
     out, last = [], 0
-    for a, b in sorted(spans) + [(len(cmd), len(cmd))]:  # sorted: a misordered span would duplicate text (SEC: never raise or mis-slice)
+    for a, b in sorted((a, b) for a, b, q in spans if not (quotes and q)) + [(len(cmd), len(cmd))]:  # sorted: a misordered span would duplicate text (SEC: never raise or mis-slice)
         out.append(_CONT_RE.sub(lambda m: "" if m.group() == "\\\n" else m.group(), cmd[last:a]))
         out.append(cmd[a:b])
         last = b
@@ -812,7 +813,8 @@ def _join_lines(cmd: str):
 
 def _unbalanced(cmd: str, names=_POINTER_NAMES) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
-    Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
+    Known false denies: a quoted or `$'..'` backslash-newline that an inner shell would join and that names a denied command
+    (`echo 'n1_review_pin x \\<newline>--confirmed'`, N1-775), a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
     arithmetic shift `<<` (read as a heredoc without a body), any `<<` or `<<<`, `\\\\` or `\\$` inside a top-level backtick substitution, a quote, comment or heredoc body crossing its closing backtick, a heredoc body starting inside one, or an escaped-backtick span whose unescaped text does not lex
     (N1-774), a comment holding a quote and `;`, `&` or `|`
     (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
@@ -1341,7 +1343,9 @@ def _var_views(cmd: str):
 def _worker_deny(cmd: str, pr: bool, sid: str = "") -> bool:
     """Fail closed: any error while evaluating is a deny (SEC-3)."""
     try:
-        return _worker_deny_inner(cmd, pr, sid)
+        # N1-775: an inner shell (`bash -c '..'`) joins backslash-newline inside quotes, so that view is checked too
+        return _worker_deny_inner(cmd, pr, sid) or (
+            _join_lines(cmd, True)[0] != _join_lines(cmd)[0] and _worker_deny_inner(_join_lines(cmd, True)[0], pr, sid))
     except Exception:
         return True
 
@@ -1434,15 +1438,15 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
                 return 2
     if tail:
         cmd = _command(payload) or ""
-        joined = _join_lines(cmd)[0]  # N1-775: raw text that does not lex is denied by _worker_deny below
-        if TAIL_DENY_RE.search(cmd) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", cmd)) or TAIL_DENY_RE.search(_mask(joined)) or _tail_git_push(joined) or _tail_doc_hit(joined) or _worker_deny(cmd, False, str(payload.get("session_id") or "")):
+        joined = {_join_lines(cmd)[0], _join_lines(cmd, True)[0]}  # N1-775: raw text that does not lex is denied by _worker_deny below
+        if TAIL_DENY_RE.search(cmd) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", cmd)) or any(TAIL_DENY_RE.search(j) or TAIL_DENY_RE.search(_mask(j)) or TAIL_DENY_RE.search(re.sub(r"[\"'\\]", "", j)) or _tail_git_push(j) or _tail_doc_hit(j) for j in joined) or _worker_deny(cmd, False, str(payload.get("session_id") or "")):
             sys.stderr.write(f"N1: {tail_persona} may not run merge/cleanup/run-pointer/release/push/PR-comment commands; the orchestrator owns them\n")
             return 2
     elif persona_of(agent_type) in ("pr-worker", "tech-writer", "ci-worker", "local-testing-worker"):
         # N1-645: ci/local-testing workers share the pr-worker denies; not tail-gated, since ci pushes the feature branch
         cmd = _command(payload) or ""
         if _worker_deny(cmd, True, str(payload.get("session_id") or "")) or (
-                persona_of(agent_type) == "local-testing-worker" and _LT_PUSH_RE.search(_mask(_join_lines(cmd)[0]))):
+                persona_of(agent_type) == "local-testing-worker" and any(_LT_PUSH_RE.search(_mask(_join_lines(cmd, q)[0])) for q in (False, True))):
             sys.stderr.write(f"N1: {persona_of(agent_type)} may not run cleanup/run-pointer/step-marker/review-pin --confirmed/workspace-removal/n1-clean|n1-release commands; the orchestrator owns them\n")
             return 2
     elif not agent_type and merge_authorized(config):

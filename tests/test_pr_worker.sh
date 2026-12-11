@@ -494,6 +494,16 @@ done
 # N1-775: a quoted body read by bash is joined by bash: the body views join it too
 c="$(printf 'bash <<%sE%s\nn1_review_pin x \\\n--confirmed\nE' "'" "'")"
 eq "n1-775: pr-worker denies continued command in a bash quoted body" 2 "$(polx n1:pr-worker Bash "$c")"
+# N1-775: an inner shell (bash -c, eval, | bash) joins backslash-newline inside quotes: the deny views check that join too
+c="$(printf "bash -c 'n1_review_pin x \\\\\n--confirmed'")"
+eq "n1-775: pr-worker denies continued command in bash -c single quotes" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "echo 'n1_review_pin x \\\\\n--confirmed' | bash")"
+eq "n1-775: pr-worker denies continued command in echo '..' | bash" 2 "$(polx n1:pr-worker Bash "$c")"
+c="$(printf "bash -c 'git -C \"a b\" \\\\\npush'")"
+eq "n1-775: tail-worker denies continued push in bash -c single quotes" 2 "$(polx n1:tail-worker Bash "$c")"
+# N1-775: raw text that does not lex is a deny
+c="$(printf 'echo "a \\\nb')"
+eq "n1-775: pr-worker denies unterminated quote with backslash-newline" 2 "$(polx n1:pr-worker Bash "$c")"
 # N1-775 controls: unquoted body and single quotes stay allowed
 c="$(printf 'git commit -F- <<EOF\nline one \\\nmore\nEOF')"
 for w in n1:pr-worker n1:tail-worker; do eq "n1-775: $w allows unquoted body line ending in backslash" 0 "$(polx $w Bash "$c")"; done
