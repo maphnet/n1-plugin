@@ -535,13 +535,14 @@ _LEADING = {"{", "(", "!", "if", "then", "else", "elif", "do", "while", "until"}
 _IN_N1_RE = re.compile(r"\.n1\b|N1_HOME|active-run")
 _DELETES_RE = re.compile(r"remove|unlink|rmtree|rename|move|delete")
 _PROGRAM_TEXT_RE = re.compile(r"\b(?:gh|git|curl|wget)\b|n1_\w+")
-_BRACKET_CLASS_RE = re.compile(r"\[[^\]]*\[[:=.]")  # a POSIX class `[[:alpha:]]`, `[[=a=]]`, `[[.x.]]` (fnmatch has none: N1-723, N1-766)
+_BRACKET_CLASS_RE = re.compile(r"\[(?:[!^]?\\?\])?[^\]\[]*\[[:=.]")  # a POSIX class `[[:alpha:]]`, `[[=a=]]`, `[[.x.]]`, `[][:alpha:]]` (fnmatch has none: N1-723, N1-766); the run stops at the next bracket, so the scan is linear
+_BRACE_GROUP_RE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 
 def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
     """fnmatch.translate is quadratic on `[[[[`: an over-long glob operand is a deny for restricted workers (CR-14). fnmatch has
     no POSIX bracket classes, so a pattern holding one (`[[:alpha:]]ctive*`, `[![:upper:]]*`, `[[=a=]]`) is a deny (N1-766)."""
-    return len(pat) > 256 or bool(_BRACKET_CLASS_RE.search(pat)) or any(fnmatch.fnmatch(f, pat) for f in names)
+    return len(pat) > 256 or bool(_BRACKET_CLASS_RE.search(pat)) or bool(_BRACE_GROUP_RE.search(pat)) or any(fnmatch.fnmatch(f, pat) for f in names)
 
 
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
@@ -596,7 +597,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
         if comment or live:  # words as bash resolves them: quotes and backslashes gone, split at separators, `{a,b}` parts (SEC-1)
             plain = re.sub(r"[\"']", "", text)  # backslashes kept so an escaped separator stays inside its word
             if _BRACKET_CLASS_RE.search(plain.replace("\\", "")) or any(  # a bracket class (fnmatch has none) or a brace group beside a glob char fails closed
-                    re.search(r"[*?\[]", w) and (re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", w) or _glob_hits(w.rsplit("/", 1)[-1], names))
+                    re.search(r"[*?\[]", w) and (_BRACE_GROUP_RE.search(w) or _glob_hits(w.rsplit("/", 1)[-1], names))
                     for w in (x.replace("\\", "") for x in re.findall(r"(?:\\.|[^\s;&|()<>=\\])+", plain))):
                 st["bad"] = True
         if comment and re.search(r"[\"']", text) and re.search(r"[;&|]", text):
@@ -960,7 +961,12 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
         for o in ops:
             if re.search(r"\.n1|N1_HOME", o) and (re.search(r"[*?\[]", o) or re.search(r"(?:\.n1|N1_HOME\}?)(?:/[^/]*)?/?$", o)):
                 return True
-            if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], names):
+            if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], (".n1",) + tuple(names)):
+                return True
+            if ".n1" in re.sub(r"[{},\[\]]", "", o):  # `~/.[n]1/x`, `~/.{n,}1` (N1-766 SEC-3)
+                return True
+            # a glob or brace in a directory segment can name the N1 home: `~/.[n]1/x`, `~/.{n,x}1/x`
+            if any(re.search(r"[*?\[{]", g) and g.strip("*?") and _glob_hits(g, (".n1",)) for g in o.split("/")[:-1]):
                 return True
         return False
     if c[0] == "sed":
