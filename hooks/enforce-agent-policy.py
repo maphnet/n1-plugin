@@ -682,7 +682,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
         return j
 
     def code(i, sub):
-        depth, pending = 0, []
+        depth, pending, close = 0, [], -1  # close: index of the closing backtick of the open top-level span (N1-774)
         while i < n and not st["bad"]:
             c = cmd[i]
             if c == "\\":
@@ -696,6 +696,15 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES):
                 i = ansi(i)
             elif sub and c == "`":
                 st["bad"] = True
+            elif c == "`":
+                if i != close:  # an opening top-level backtick: bash ends it at the first unescaped backtick (N1-774)
+                    k = i + 1
+                    while k < n and cmd[k] != "`":
+                        k += 2 if cmd[k] == "\\" else 1
+                    if k >= n or "<<" in cmd[i + 1:k]:
+                        st["bad"] = True  # unclosed, or a heredoc / here-string whose body span bash scopes differently
+                    close = k
+                i += 1
             elif c == "#" and i != st["esc"] and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
                 if sub:
                     st["bad"] = True
@@ -761,7 +770,8 @@ def _mask(cmd: str) -> str:
 def _unbalanced(cmd: str, names=_POINTER_NAMES) -> bool:
     """Restricted workers: the text the views were built from cannot be trusted (see _lex), so deny.
     Known false denies: a backtick, comment or `case` inside `"$(..)"`, a heredoc in a command that also uses `((`, an
-    arithmetic shift `<<` (read as a heredoc without a body), a comment holding a quote and `;`, `&` or `|`
+    arithmetic shift `<<` (read as a heredoc without a body), any `<<` or `<<<` inside a top-level backtick substitution
+    (N1-774), a comment holding a quote and `;`, `&` or `|`
     (`# it's done; next`), an unquoted-delimiter heredoc body holding `$(` or a backtick (even an escaped `\\$(`) (N1-722),
     a bracket class (`[[:alpha:]]`), a brace-glob (`{a,}ctive*`) or a glob word matching a pointer name (`*`, `act*`, `*.json`) in a comment or unquoted-delimiter heredoc body (N1-723).
     _doc_views adds (N1-781): an unlexable heredoc body read by anything but a literal receiver (`X=1 cat`, `/bin/cat`,

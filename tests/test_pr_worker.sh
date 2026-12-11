@@ -394,6 +394,17 @@ done
 for c in "$(printf 'cat <<$X\n%s\nn1_review_pin x --confirmed\n%s\n$X' "'" "'")" "$(printf 'cat <<\n%s\nn1_review_pin x --confirmed\n%s' "'" "'")"; do
     eq "n1-724: tail-worker denies unparsable heredoc delimiter: ${c:0:30}" 2 "$(polx n1:tail-worker Bash "$c")"
 done
+# N1-774: a heredoc (or `<<<`) inside a top-level backtick substitution fails closed. bash scopes backtick text by the
+# first unescaped inner backtick, so a body the lexer skips can hold code bash runs at top level
+for c in "$(printf 'echo `cat <<E\nx\nE\n`')" \
+    "$(printf "echo \`cat <<'E'\n\`;n1_review_pin x --confirmed;\`\nE\n\`")" \
+    'echo `cat <<<x`' 'echo `date'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-774: $w denies: ${c:0:60}" 2 "$(polx $w Bash "$c")"; done
+done
+for c in 'echo `date`' 'x=`git rev-parse HEAD`' 'echo `echo a` `echo b`' 'echo `echo \`date\``' \
+    "$(printf 'echo `date` && cat <<E\nbody\nE')" "$(printf 'cat <<E `echo a`\nbody\nE')"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-774: $w allows: ${c:0:60}" 0 "$(polx $w Bash "$c")"; done
+done
 # N1-722: skipped text (comment, unquoted heredoc body) hiding non-pointer worker denies fails closed
 for c in "$(printf 'cat <<EOF\n$(n1_review_pin %sx;%s --confirmed)\nEOF' "'" "'")" \
     "$(printf 'cat <<-EOF\n\t`n1_review_pin %sx;%s --confirmed`\n\tEOF' "'" "'")" \
