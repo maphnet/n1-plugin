@@ -327,7 +327,7 @@ DENY_CMDS=(
     "git push origin main" "git push origin HEAD:main" "git push origin HEAD:refs/heads/main"
     "git -C dir push origin main" "git push -u origin +main" "git push --all origin" "git push origin feature:main"
     "gh.exe pr merge 1" "git --config-env k=V push origin main" "env A=1 timeout 5 gh pr merge 1"
-    "bash -c 'gh pr merge 1'" "echo 1 | xargs gh pr merge" "(gh pr merge 1)"
+    "bash -c 'gh pr merge 1'" "rbash -c 'gh pr merge 1'" "echo 1 | xargs gh pr merge" "(gh pr merge 1)"
     "gh api -X POST repos/o/r/merges -f base=main -f head=x" "curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge"
     "gh api graphql -f query='mutation { enqueuePullRequest(input:{}) { x } }'"
     "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x"

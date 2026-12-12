@@ -101,7 +101,7 @@ REVIEWERS = {"code-reviewer", "security-reviewer"}
 HARNESS_TOOLS = {"SubagentHandback"}  # harness-owned tools, exempt from the persona tools: allowlist (N1-585)
 PROGRAMS = {"gh", "git", "curl", "wget"}
 WRAPPERS = {"env", "eval", "command", "exec", "sudo", "doas", "time", "nohup", "xargs", "timeout", "sh", "bash",
-            "nice", "ionice", "stdbuf", "setsid", "chroot",
+            "rbash", "nice", "ionice", "stdbuf", "setsid", "chroot",
             "{", "!", "if", "then", "else", "elif", "do", "while", "until"}
 # Wrapper options whose value is the next token (`env -u FOO git`). Exact per wrapper: a skipped real
 # program is a bypass. env -S is absent on purpose: its string expands into the command words.
@@ -122,7 +122,7 @@ WRAPPER_VALUE_FLAGS = {
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "chroot": {"--userspec", "--groups"},
 }
-WRAPPER_VALUE_FLAGS["sh"] = WRAPPER_VALUE_FLAGS["bash"]
+WRAPPER_VALUE_FLAGS["sh"] = WRAPPER_VALUE_FLAGS["rbash"] = WRAPPER_VALUE_FLAGS["bash"]
 LEADING_POSITIONALS = {"chroot": 1}  # NEWROOT precedes the command
 # No-value long options that collide with a value flag's prefix: getopt_long takes an exact match
 # first, then a unique prefix (`sudo --login gh` runs gh; `--login-c x` is --login-class).
@@ -431,7 +431,7 @@ def _commands(command, programs=PROGRAMS):
                 elif name in WRAPPERS:
                     wrapper, lead = name, LEADING_POSITIONALS.get(name, 0)
                 elif wrapper and tok.startswith(("-", "+")):
-                    skip = (shell_operands(tok) if wrapper in ("bash", "sh") else 0) or int(
+                    skip = (shell_operands(tok) if wrapper in ("bash", "rbash", "sh") else 0) or int(
                         _needs_value(WRAPPER_VALUE_FLAGS.get(wrapper, ()), tok, ATTACHED_FLAGS.get(wrapper, ()),
                                      WRAPPER_NOVALUE_LONGS.get(wrapper, ())))
                 elif not (wrapper and DURATION_RE.match(tok)):
@@ -539,7 +539,7 @@ WORKER_PROGRAMS = frozenset(_PR_N1_DENIED | _POINTER_MUTATORS | {"n1_review_pin"
 _WORKTREE_RM_RE = re.compile(r"git\s+(?:(?:-[cC]\s+\S+|--[\w-]+=\S+)\s+)*(?:worktree\s+(?:rm|remove)|branch\s+(?:-\w*[dD]\w*|--delete))\b")
 _POINTER_REDIR_RE = re.compile(r">\s*[^\s;&|>]*active-run")  # no overlapping quantifiers: linear (SEC-6)
 _SEP_KEEP_RE = re.compile(r"([;&|\n])")
-_SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "source", "."}
+_SHELLS = {"sh", "bash", "rbash", "dash", "zsh", "ksh", "source", "."}
 _INTERPS = {"perl", "ruby", "node", "nodejs", "awk", "gawk", "mawk", "claude"}
 _SINK_WRAPPERS = {"env", "command", "exec", "sudo", "doas", "time", "nohup", "xargs", "timeout", "nice", "ionice", "stdbuf", "setsid"}
 _LEADING = {"{", "(", "!", "if", "then", "else", "elif", "do", "while", "until"}
