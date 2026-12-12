@@ -117,6 +117,8 @@ echo b2 > b.txt; git commit -qam c2; C2=$(git rev-parse HEAD)
 git update-ref refs/remotes/origin/main "$C2"
 eq "head: origin/main sha" "$C2" "$(n1_groom_head)"
 TODAY=$(date -u +%F)
+RECENT=$(date -u -d '-1 day' +%F)
+ago() { date -u -d "-$1 days" +%F; }
 row() { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$@"; }
 
 # missing ledger: all new
@@ -169,15 +171,15 @@ eq "upsert: missing rows file rc 2" 2 "$(n1_groom_ledger_upsert "$T/none"; echo 
 
 # --- AC4/5/7/D7: carry ---
 : > "$LED"
-row K-1 U1 READY b "" a.txt "$C2" 2026-01-01 1 r > "$T/rows"
-row K-3 OLD READY b "" "" "$C2" 2026-01-01 1 r >> "$T/rows"
-row K-4 U4 READY b "" b.txt "$C1" 2026-01-01 1 r >> "$T/rows"
-row K-5 U5 GATED b "$TODAY" "" "$C2" 2026-01-01 1 r >> "$T/rows"
-row K-6 U6 GATED b 2000-01-01 "" "$C2" 2026-01-01 1 r >> "$T/rows"
-row K-7 U7 GATED b 2999-01-01 "" "$C2" 2026-01-01 1 r >> "$T/rows"
-row K-8 U8 READY b "" a.txt "$C1" 2026-01-01 1 r >> "$T/rows"
-row K-10 U10 READY b "" a.txt deadbeefdeadbeefdeadbeefdeadbeefdeadbeef 2026-01-01 1 r >> "$T/rows"
-row K-11 U11 SKIP b "" "" "$C2" 2026-01-01 0 r >> "$T/rows"
+row K-1 U1 READY b "" a.txt "$C2" "$RECENT" 1 r > "$T/rows"
+row K-3 OLD READY b "" "" "$C2" "$RECENT" 1 r >> "$T/rows"
+row K-4 U4 READY b "" b.txt "$C1" "$RECENT" 1 r >> "$T/rows"
+row K-5 U5 GATED b "$TODAY" "" "$C2" "$RECENT" 1 r >> "$T/rows"
+row K-6 U6 GATED b 2000-01-01 "" "$C2" "$RECENT" 1 r >> "$T/rows"
+row K-7 U7 GATED b 2999-01-01 "" "$C2" "$RECENT" 1 r >> "$T/rows"
+row K-8 U8 READY b "" a.txt "$C1" "$RECENT" 1 r >> "$T/rows"
+row K-10 U10 READY b "" a.txt deadbeefdeadbeefdeadbeefdeadbeefdeadbeef "$RECENT" 1 r >> "$T/rows"
+row K-11 U11 SKIP b "" "" "$C2" "$RECENT" 0 r >> "$T/rows"
 n1_groom_ledger_upsert "$T/rows"
 # injected sha written straight into the ledger (bypasses upsert)
 printf 'K-12\tU12\tREADY\tb\t\ta.txt\t--output=%s/clobber\t2026-01-01\t1\tr\n' "$T" >> "$LED"
@@ -219,6 +221,47 @@ n1_groom_ledger_upsert "$T/rows"; eq "filtered pool: upsert rc 0" 0 $?
 eq "filtered pool: row outside pool unchanged" "$(grep '^K-3	' "$T/before_small")" "$(grep '^K-3	' "$LED")"
 eq "filtered pool: row count unchanged" "$(wc -l < "$T/before_small")" "$(wc -l < "$LED")"
 eq "filtered pool: pool row updated" filtered "$(n1_groom_ledger_read K-1 reason)"
+
+# --- N1-782: reverify-due ---
+: > "$LED"
+row R-1 U1 READY b "" "" "$C4" "$(ago 31)" 1 r > "$T/rows"
+row R-2 U2 READY b "" "" "$C4" "$(ago 30)" 1 r >> "$T/rows"
+row R-3 U3 TODO b "" "" "$C4" "$(ago 29)" 1 r >> "$T/rows"
+row R-4 U4 GATED b 2000-01-01 "" "$C4" "$(ago 40)" 1 r >> "$T/rows"
+n1_groom_ledger_upsert "$T/rows"
+printf 'R-5\tU5\tREADY\tb\t\t\t%s\tsoon\t1\tr\n' "$C4" >> "$LED"
+printf 'R-1\tU1\nR-2\tU2\nR-3\tU3\nR-4\tU4\nR-5\tU5\n' > "$T/pool"
+OUT=$(n1_groom_carry "$T/pool" "$C4"); rc=$?
+eq "reverify: rc 0" 0 $rc
+has "reverify: 31 days is due" "$OUT" "R-1 verify reverify-due"
+has "reverify: 30 days is not due" "$OUT" "R-2 carry READY"
+has "reverify: 29 days is not due" "$OUT" "R-3 carry TODO"
+has "reverify: earlier cause wins" "$OUT" "R-4 verify gated-due"
+has "reverify: malformed date is not due" "$OUT" "R-5 carry READY"
+eq "reverify: pool order kept" "R-1 R-2 R-3 R-4 R-5" "$(printf '%s\n' "$OUT" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
+
+# cap 30, oldest ledger date first: Q-1 (32 days) and Q-2 (33 days) are the two newest of 32 candidates
+: > "$LED"; : > "$T/rows"; : > "$T/pool"
+for i in $(seq 1 32); do
+    row "Q-$i" "U$i" READY b "" "" "$C4" "$(ago $((31 + i)))" 1 r >> "$T/rows"
+    printf 'Q-%s\tU%s\n' "$i" "$i" >> "$T/pool"
+done
+n1_groom_ledger_upsert "$T/rows"
+OUT=$(n1_groom_carry "$T/pool" "$C4")
+eq "reverify cap: 30 due" 30 "$(printf '%s\n' "$OUT" | grep -c ' verify reverify-due$')"
+eq "reverify cap: 2 stay carried" 2 "$(printf '%s\n' "$OUT" | grep -c ' carry READY$')"
+has "reverify cap: newest stays carried" "$OUT" "Q-1 carry READY"
+has "reverify cap: second newest stays carried" "$OUT" "Q-2 carry READY"
+has "reverify cap: oldest is due" "$OUT" "Q-32 verify reverify-due"
+eq "reverify cap: output in pool order" "Q-1" "$(printf '%s\n' "$OUT" | sed -n 1p | cut -d' ' -f1)"
+
+# --- N1-782: ages from pool column 5 ---
+printf 'A-1\tu\tTo Do\tt\t%s\nA-2\tu\tTo Do\tt\t%sT10:00:00.000+0000\nA-3\tu\tTo Do\tt\nA-4\tu\tTo Do\tt\tsoon\nA-5\tu\tTo Do\tt\t2026-13-45\nbad\tu\tTo Do\tt\t%s\n' \
+    "$(ago 31)" "$(ago 5)" "$(ago 3)" > "$T/apool"
+eq "ages: valid dates only, days since created" "A-1${TAB}31
+A-2${TAB}5" "$(n1_groom_ages "$T/apool")"
+eq "ages: missing pool file rc 0" 0 "$(n1_groom_ages "$T/none"; echo $?)"
+eq "ages: old threshold constant" 30 "$N1_GROOM_OLD_DAYS"
 
 # --- N1-700: Suggest commands ---
 SG="$T/suggest"; mkdir -p "$SG"
