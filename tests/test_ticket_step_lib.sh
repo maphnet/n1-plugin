@@ -196,7 +196,7 @@ O=$(own SV-1 "$HOSTILE"); has "owner: service-tag form resolves other" "$O" "OWN
 [ ! -e "$T/pwned" ] && ok "owner: hostile title not executed" || no "owner: hostile title executed"
 O=$(own ZZ-1 'Plain'); has "owner: unknown prefix unresolved" "$O" "OWNER=unresolved"; has "owner: unresolved rc 0" "$O" "rc=0"
 O=$(own 'bad key' 'Plain'); has "owner: invalid key unresolved" "$O" "OWNER=unresolved"
-O=$(own '' 'Plain'); has "owner: empty key unresolved" "$O" "rc=0"
+O=$(own '' 'Plain'); has "owner: empty key unresolved" "$O" "OWNER=unresolved"
 
 # --- ticket.md Owner check wiring (N1-814) ---
 TM="$REPO_ROOT/skills/n1-start/steps/ticket.md"
