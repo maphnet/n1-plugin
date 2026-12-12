@@ -201,7 +201,7 @@ O=$(own '' 'Plain'); has "owner: empty key unresolved" "$O" "rc=0"
 # --- ticket.md Owner check wiring (N1-814) ---
 TM="$REPO_ROOT/skills/n1-start/steps/ticket.md"
 OC=$(grep -m1 '^\*\*Owner check\*\*' "$TM"); BL=$(grep -n '^\*\*Blocker check\*\*' "$TM" | cut -d: -f1); DC=$(grep -n '^\*\*Duplicate check:' "$TM" | cut -d: -f1); OL=$(grep -n '^\*\*Owner check\*\*' "$TM" | cut -d: -f1)
-OCB=$(sed -n "${OL},$((DC-1))p" "$TM")
+OCB=$(cat "$REPO_ROOT/skills/n1-start/procedures/owner-check.md")
 has "wiring: owner check gates on mode=ticket" "$OC" "mode=ticket only"
 [ "$OL" -lt "$DC" ] && [ "$DC" -lt "$BL" ] && ok "wiring: owner check precedes duplicate and blocker checks" || no "wiring: owner check order"
 eq "wiring: exactly one (Recommended)" "1" "$(grep -o '(Recommended)' <<<"$OCB" | wc -l | tr -d ' ')"
