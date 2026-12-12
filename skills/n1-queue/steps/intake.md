@@ -79,13 +79,13 @@ printf 'RC=%s\tHOME=%s\tREPO=%s\tSPANS=%s\n' "$RC" "$H" "$REPO" "$SPANS"
 
 - `RC=0`: Repo = `REPO`, N1 Home = `HOME`.
 - `RC=1`: exclude with reason `no N1 config` and skip its later steps. No N1 home owns the key for that service, the service's home owns another project key, or several homes share the key and none is the current one. Never offer a path and never fall back to the current repo.
-- `RC=2`: `HOME` is configured but its `repoPath` is empty or not a directory. Ask the user:
-  1. **Enter path** (Recommended): the home already holds this ticket's config, and a valid path is written back as its `repoPath`, so later queues resolve without asking.
+- `RC=2`: `HOME` is configured but its `repoPath` is empty or not a directory. Name the home (`basename "$HOME"`) and its service in the question, because the title chose it, then ask the user:
+  1. **Enter path** (Recommended): `n1_key_repo` (lib/queue.sh) returns rc 2 only for a home that already has a `config.json` owning the key, so `repoPath` is the one missing field; a valid path that belongs to that home is written back, so later queues resolve without asking.
   2. **Skip**: exclude with reason `no repo`.
   3. **Cancel**: stop planning.
 - `SPANS=yes`: the title's second `|` segment names another configured service. Append ` · spans repos: split before queueing` to the candidate's Reason. This only flags; it never excludes.
 
-**Enter path.** Validate the entered path and backfill it:
+**Enter path.** Validate the entered path, check that it belongs to `HOME` (the N1 Home `n1_home` derives from that repo must be `HOME`, SEC-1: the title picked the home, so a path of another repo must not be bound to it) and backfill it:
 ```bash
 source ~/.n1/preamble.sh
 H="<HOME>"
@@ -94,10 +94,11 @@ P=$(cat <<'N1_PATH_813'
 N1_PATH_813
 )
 if [ -d "$P" ] && TOP=$(git -C "$P" rev-parse --show-toplevel 2>/dev/null) && [ "$(cd "$TOP" && pwd -P)" = "$(cd "$P" && pwd -P)" ]; then
-  jq --arg p "$TOP" '.repoPath = $p' "$H/config.json" > "$H/config.json.tmp" && mv "$H/config.json.tmp" "$H/config.json" && echo "REPO=$TOP"
+  if [ "$(unset N1_HOME; cd "$TOP" && cd "$(n1_home)" 2>/dev/null && pwd -P)" != "$(cd "$H" && pwd -P)" ]; then echo HOME_MISMATCH; else
+  jq --arg p "$TOP" '.repoPath = $p' "$H/config.json" > "$H/config.json.tmp" && mv "$H/config.json.tmp" "$H/config.json" && echo "REPO=$TOP"; fi
 else echo NOT_TOPLEVEL; fi
 ```
-`REPO=<path>`: Repo = that path, N1 Home = `HOME`. `NOT_TOPLEVEL`: say the path is not a git repository root and ask again.
+`REPO=<path>`: Repo = that path, N1 Home = `HOME`. `NOT_TOPLEVEL`: say the path is not a git repository root and ask again. `HOME_MISMATCH`: say the repository does not belong to that N1 Home, write nothing and ask again.
 
 ## Story check (tag and list mode)
 

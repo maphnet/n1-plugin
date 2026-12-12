@@ -74,11 +74,13 @@ enter() { # <home> <path>
 eq "S1 (AC7): service ticket resolves to its repo, no spans flag" "RC=0${TAB}HOME=$T/h/.n1/inf${TAB}REPO=$T/repos/inf${TAB}SPANS=no" "$(resolve VEL-1 'inference | Add batching')"
 eq "S2 (AC7): title naming a second configured service sets SPANS=yes" "RC=0${TAB}HOME=$T/h/.n1/inf${TAB}REPO=$T/repos/inf${TAB}SPANS=yes" "$(resolve VEL-1 'inference | plugin | Add batching')"
 eq "S3 (AC5): home without repoPath maps to RC=2 with its home" "RC=2${TAB}HOME=$T/h/.n1/bf${TAB}REPO=${TAB}SPANS=no" "$(resolve BF-8 'Plain title')"
-mkdir -p "$T/repos/bfgit/sub" && git -C "$T/repos/bfgit" init -q
-eq "S4 (AC5): path below the git toplevel is rejected, repoPath unchanged" "NOT_TOPLEVEL|null" "$(enter "$ROOT/bf" "$T/repos/bfgit/sub")|$(jq -r '.repoPath' "$ROOT/bf/config.json")"
+mkdir -p "$T/repos/bf/sub" && git -C "$T/repos/bf" init -q
+eq "S4 (AC5): path below the git toplevel is rejected, repoPath unchanged" "NOT_TOPLEVEL|null" "$(enter "$ROOT/bf" "$T/repos/bf/sub")|$(jq -r '.repoPath' "$ROOT/bf/config.json")"
 eq "S5 (AC5): non-directory path is rejected" "NOT_TOPLEVEL" "$(enter "$ROOT/bf" "$T/repos/nope")"
-eq "S6 (AC5): git toplevel is accepted and backfilled as repoPath" "REPO=$T/repos/bfgit|$T/repos/bfgit" "$(enter "$ROOT/bf" "$T/repos/bfgit")|$(jq -r '.repoPath' "$ROOT/bf/config.json")"
-eq "S7 (AC5): after the backfill the home resolves without asking" "RC=0${TAB}HOME=$T/h/.n1/bf${TAB}REPO=$T/repos/bfgit${TAB}SPANS=no" "$(resolve BF-8 'Plain title')"
+eq "S6 (AC5): git toplevel is accepted and backfilled as repoPath" "REPO=$T/repos/bf|$T/repos/bf" "$(enter "$ROOT/bf" "$T/repos/bf")|$(jq -r '.repoPath' "$ROOT/bf/config.json")"
+eq "S7 (AC5): after the backfill the home resolves without asking" "RC=0${TAB}HOME=$T/h/.n1/bf${TAB}REPO=$T/repos/bf${TAB}SPANS=no" "$(resolve BF-8 'Plain title')"
+git init -q "$T/repos/other"; cfg oth '{"tracker":{"projectKey":"OT"}}'
+eq "S6b (SEC-1): a repo that maps to another home is refused, repoPath unchanged" "HOME_MISMATCH|null" "$(enter "$ROOT/oth" "$T/repos/bf")|$(jq -r '.repoPath' "$ROOT/oth/config.json")"
 
 # ---- n1_spawn_gate (D4) ----
 mkdir -p "$T/ga" "$T/gb"
