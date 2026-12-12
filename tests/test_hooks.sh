@@ -333,6 +333,8 @@ DENY_CMDS=(
     "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x"
     "gh api graphql --input - <<< '{\"query\":\"mutation { \\u006d\\u0065rgePullRequest(input:{}) { x } }\"}'"
     $'gh api graphql --input - <<\'EOF\'\n{"query":"mutation { \\u006d\\u0065rgePullRequest(input:{}) { x } }"}\nEOF'
+    "gh api graphql --input - <<< '{\"query\":\"mutation { \\u00'6d'ergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< '{\"query\":\"mutation { '\\'u006d'ergePullRequest(input:{}) { x } }\"}'"
     "git push --mir origin" "git push --al origin" "git push --branches origin" "git push origin 'refs/heads/*:refs/heads/*'"
     "git push origin :" "git push origin \$(git rev-parse HEAD):main" "git push origin HEAD@{0}:main" "gh -R {owner}/{repo} pr merge 1"
     "git push --repo=origin HEAD:main" "git push --repo origin HEAD:main" "git push --repo=origin main"

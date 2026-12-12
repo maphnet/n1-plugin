@@ -1485,11 +1485,13 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         sink = sink_worker and _worker_sink(_mask(command), spans) == 1
         code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
         decoded = re.sub(r"[\"'\\]", "", _unescape_u(command))  # N1-787: decode before the backslash strip
+        decoded += " ; " + re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", command)))  # also after the quote strip (`\u00'6d'`)
         command = re.sub(r"[\"'\\]", "", command)
         if code:
             # restricted workers: text handed to another interpreter is code (SEC-2); neighbors keep command position
             command += " ; " + _every_word(re.sub(r"[\"'\\]", "", code))
             decoded += " ; " + _every_word(re.sub(r"[\"'\\]", "", _unescape_u(code)))
+            decoded += " ; " + _every_word(re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", code))))
         git_cfg = config.get("git")
         default = str((git_cfg if isinstance(git_cfg, dict) else {}).get("defaultBranch") or "main")
         cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
