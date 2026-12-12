@@ -114,6 +114,14 @@ has "brief: reason cap 300" 'at most 300 characters' $B
 has "brief: Refine reason names what it waits on" 'decision or missing information' $B
 has "verify prefix stores sum= and fitwhy=" 'sum=%s; fitwhy=%s; %s' $V
 has "verify documents 10-column compatibility" 'A 10-column row' $V
+has "brief: deep pass for old batches" '## Deep pass (batch `old-<n>`)' $B
+has "brief: deep pass git log since created" 'git log origin/<DEFAULT_BRANCH> --oneline --since=<created> -- <path>' $B
+has "brief: deep pass lists checked paths" '<KEY> paths checked: <path>, <path>' $B
+has "brief: no paths cited entry" '<KEY> no paths cited' $B
+has "brief: description outdated prefix" 'starts the reason with `description outdated: <what changed>`' $B
+line_has "brief: comment prefix comes first" 'description outdated:' 'comment <date>: <gist>' $B
+has "brief: outdated ask gone uses the close rule" 'OBSOLETE only under the Close rule' $B
+has "brief: age never changes a verdict" 'Age alone never changes a verdict' $B
 
 # behavior: the validate fence applies the close rule and the row checks
 VT=$(mktemp -d)
