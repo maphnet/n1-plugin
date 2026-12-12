@@ -53,6 +53,12 @@ n1_key_repo() {
     cur=$(cd "$(n1_home)" 2>/dev/null && pwd -P)
     svc=$(n1_story_parse_service "$title")
     pfx=$(printf '%s' "${key%-*}" | tr '[:upper:]' '[:lower:]')
+    # CR-1: the current home may lie outside the scanned root (N1_HOME override, in-repo .n1/); it wins when it owns the key.
+    if [ -n "$cur" ] && [ -f "$cur/config.json" ] \
+        && [ "$(jq -r '.tracker.projectKey // empty' "$cur/config.json" 2>/dev/null | tr '[:upper:]' '[:lower:]')" = "$pfx" ] \
+        && { [ -z "$svc" ] || [ "$(jq -r '.ticketTagging.service // empty' "$cur/config.json" 2>/dev/null | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$svc" | tr '[:upper:]' '[:lower:]')" ]; }; then
+        printf '%s\t' "$(n1_home)"; return 0
+    fi
     if [ -n "$svc" ]; then
         hit=$(n1_story_find_repo "$svc" "$root") || return 1
         cfg="${hit%%$'\t'*}"; repo="${hit#*$'\t'}"; h="${cfg%/config.json}"

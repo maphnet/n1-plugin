@@ -54,6 +54,11 @@ eq "R11: lowercase key prefix matches" "$ROOT/jc${TAB}$T/repos/jc" "$(kr jc-7 'P
 eq "R14 (N1-813): service whose repoPath dir is missing -> rc 2" "rc2:$ROOT/gone${TAB}" "$(kr GN-14 'gone | x')"
 eq "R15 (N1-813): unique key whose repoPath dir is missing -> rc 2" "rc2:$ROOT/gone${TAB}" "$(kr GN-15 'Plain title')"
 
+mkdir -p "$T/outside"; printf '%s\n' '{"tracker":{"projectKey":"OQ"},"ticketTagging":{"service":"outsvc"}}' > "$T/outside/config.json"
+eq "R16 (CR-1): current home outside the scanned root resolves without a service" "$T/outside${TAB}" "$(N1_HOME="$T/outside" kr OQ-1 'Plain title')"
+eq "R17 (CR-1): current home outside the scanned root resolves by its service" "$T/outside${TAB}" "$(N1_HOME="$T/outside" kr OQ-1 'outsvc | x')"
+eq "R18 (CR-1): outside current home does not own another key" "rc1" "$(N1_HOME="$T/outside" kr OQ-1 'inference | x')"
+
 # ---- intake.md § Repo resolution snippets, executed (N1-813 AC5, AC7) ----
 cfg bf '{"tracker":{"projectKey":"BF"}}'
 mkdir -p "$T/h" && ln -s "$ROOT" "$T/h/.n1"
