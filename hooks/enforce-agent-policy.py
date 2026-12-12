@@ -569,7 +569,7 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
     return len(pat) > 256 or ("\\" in pat and re.search(r"[*?\[]", pat) is not None) or _odd_bracket(pat) or _brace_group(pat) or any(fnmatch.fnmatch(f, pat) for f in names)
 
 
-_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
+_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|<>()'\"\\$`#][^\s;&|<>()'\"\\$`]*))")
 
 
 def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=None):
@@ -753,8 +753,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
             elif cmd.startswith("<<", i):
                 m = _HEREDOC_RE.match(cmd, i)
                 if m and not sub:
-                    if m.end() < n and cmd[m.end()] not in " \t\n;&|<>()":
-                        st["bad"] = True  # `<<E"O"F`: bash ends the body at another word than the one waited for
+                    if m.end() < n and cmd[m.end()] not in " \t\n;&|<>)":
+                        st["bad"] = True  # `<<E"O"F`, `<<+(a)` (extglob): bash ends the body at another word than the one waited for
                     quoted = m.group(2) is not None or m.group(3) is not None or "\\" in m.group(0)
                     pending.append((m.group(1) == "-", next(g for g in m.groups()[1:] if g is not None), not quoted))
                     st["doc"] = True

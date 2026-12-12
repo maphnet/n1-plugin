@@ -394,6 +394,21 @@ done
 for c in "$(printf 'cat <<$X\n%s\nn1_review_pin x --confirmed\n%s\n$X' "'" "'")" "$(printf 'cat <<\n%s\nn1_review_pin x --confirmed\n%s' "'" "'")"; do
     eq "n1-724: tail-worker denies unparsable heredoc delimiter: ${c:0:30}" 2 "$(polx n1:tail-worker Bash "$c")"
 done
+# N1-737: a delimiter starting with a non-word char is a heredoc: the body is skipped, text after the terminator is code
+for h in '<<+|+' '<<.EOF|.EOF' '<<@@|@@' '<< --|--' '<<--|-' "<<-+|$(printf '\t+')"; do
+    o=${h%%|*} t=${h#*|}
+    eq "n1-737: pr-worker allows body: $o" 0 "$(polx n1:pr-worker Bash "$(printf 'cat %s\nit%ss n1_review_pin x --confirmed\n%s\necho ok' "$o" "'" "$t")")"
+    eq "n1-737: pr-worker denies after terminator: $o" 2 "$(polx n1:pr-worker Bash "$(printf "cat %s\nbody\n%s\nn1_review_pin 'x;' --confirmed" "$o" "$t")")"
+done
+for c in "$(printf 'cat <<$X\nbody\n$X\necho ok')" "$(printf 'cat <<E"O"F\nbody\nEOF\necho ok')"; do
+    eq "n1-737: tail-worker denies unparsable delimiter: ${c:0:16}" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+# N1-737 SEC-1: `(` after an unquoted delimiter is an extglob word in bash (body ends at `+(a)`), so the lexer fails closed
+for d in '+(a)' 'a@(b)' 'x*(y)' '?(z)' '!(z)' 'EOF('; do
+    c="$(printf "shopt -s extglob\ncat <<%s\nit%ss\n%s\nn1_review_pin 'x;' --confirmed\n: <<'+'\n'\n+" "$d" "'" "$d")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-737: $w denies extglob delimiter: <<$d" 2 "$(polx $w Bash "$c")"; done
+done
+eq "n1-737: pr-worker allows <<EOF)" 0 "$(polx n1:pr-worker Bash "$(printf '(cat <<EOF)\nbody\nEOF\n')")"
 # N1-774: a heredoc (or `<<<`) inside a top-level backtick substitution fails closed. bash scopes backtick text by the
 # first unescaped inner backtick, so a body the lexer skips can hold code bash runs at top level. D hides behind quotes with
 # spaces, so only the masked view sees it (each worker denies one half: tail git push, pr worktree remove)
