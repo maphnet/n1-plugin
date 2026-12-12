@@ -42,11 +42,12 @@ n1_story_find_repo() {
 }
 
 n1_key_repo() {
-    # Usage: n1_key_repo <KEY> <title> [n1_root] — N1-784 D8: prints "<home>\t<repoPath>" of the repo that owns
-    # <KEY> (repoPath printed empty for the current home); rc 1 (nothing printed) when unresolved, and the caller
-    # prints /n1:n1-start <KEY> instead of spawning. 1. "<service> | title": n1_story_find_repo's hit (current home,
-    # or a repoPath dir) whose tracker.projectKey equals the key prefix (SEC-1). 2. No service: configs whose tracker.projectKey equals the key prefix; the current home
-    # wins, else exactly one match that has a repoPath dir.
+    # Usage: n1_key_repo <KEY> <title> [n1_root] — N1-784 D8, N1-813: prints "<home>\t<repoPath>" of the repo that owns
+    # <KEY> (repoPath printed empty for the current home), rc 0. rc 2 prints "<home>\t" when that home is configured but
+    # its repoPath is empty or not a directory (caller asks for a path). rc 1 (nothing printed): no config, projectKey
+    # mismatch or ambiguous shared key. 1. "<service> | title": n1_story_find_repo's hit whose tracker.projectKey equals
+    # the key prefix (SEC-1). 2. No service: configs whose tracker.projectKey equals the key prefix; the current home
+    # wins, else exactly one match.
     local key="${1:-}" title="${2:-}" root="${3:-$HOME/.n1}" svc hit cfg h repo pfx cur n=0 one=""
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || return 1
     cur=$(cd "$(n1_home)" 2>/dev/null && pwd -P)
@@ -58,7 +59,7 @@ n1_key_repo() {
         # SEC-1: the title is untrusted; the service's home must also own the key prefix.
         [ "$(jq -r '.tracker.projectKey // empty' "$cfg" 2>/dev/null | tr '[:upper:]' '[:lower:]')" = "$pfx" ] || return 1
         if [ "$(cd "$h" && pwd -P)" = "$cur" ]; then printf '%s\t' "$h"; return 0; fi
-        [ -n "$repo" ] && [ -d "$repo" ] || return 1
+        [ -n "$repo" ] && [ -d "$repo" ] || { printf '%s\t' "$h"; return 2; }
         printf '%s\t%s' "$h" "$repo"; return 0
     fi
     for cfg in "$root"/*/config.json; do
@@ -68,7 +69,9 @@ n1_key_repo() {
         if [ "$(cd "$h" && pwd -P)" = "$cur" ]; then printf '%s\t' "$h"; return 0; fi
         n=$((n + 1)); repo=$(jq -r '.repoPath // empty' "$cfg" 2>/dev/null); one="$h"$'\t'"$repo"
     done
-    [ "$n" = 1 ] && repo="${one#*$'\t'}" && [ -n "$repo" ] && [ -d "$repo" ] || return 1
+    [ "$n" = 1 ] || return 1
+    repo="${one#*$'\t'}"
+    [ -n "$repo" ] && [ -d "$repo" ] || { printf '%s\t' "${one%%$'\t'*}"; return 2; }
     printf '%s' "$one"
 }
 

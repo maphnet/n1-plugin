@@ -32,7 +32,8 @@ cfg jc    '{"tracker":{"projectKey":"JC"},"repoPath":"'"$T/repos/jc"'"}'
 cfg tp    '{"tracker":{"projectKey":"TP"}}'
 cfg v1    '{"tracker":{"projectKey":"LC"},"repoPath":"'"$T/repos/v1"'"}'
 cfg v2    '{"tracker":{"projectKey":"LC"},"repoPath":"'"$T/repos/v2"'"}'
-kr() { n1_key_repo "$1" "$2" "$ROOT" || echo "rc1"; }
+cfg gone  '{"tracker":{"projectKey":"GN"},"ticketTagging":{"service":"gone"},"repoPath":"'"$T/repos/missing"'"}'
+kr() { local o rc=0; o=$(n1_key_repo "$1" "$2" "$ROOT") || rc=$?; case "$rc" in 0) printf '%s' "$o" ;; 1) echo rc1 ;; *) printf 'rc%s:%s' "$rc" "$o" ;; esac; }
 TAB=$'\t'
 
 # ---- n1_key_repo (D8) ----
@@ -40,16 +41,21 @@ eq "R1: service prefix resolves to its repo" "$ROOT/inf${TAB}$T/repos/inf" "$(kr
 eq "R1b (CR-1): the § 3 sanitized title (extra pipes removed, service prefix kept) resolves" "$ROOT/inf${TAB}$T/repos/inf" "$(kr VEL-1 'inference | Add batching v2 x')"
 eq "R1c (SEC-1): service whose home owns another projectKey -> unresolved" "rc1" "$(kr N1-4 'inference | Add batching')"
 eq "R1d (SEC-1): service tag of another repo cannot move the key into it" "rc1" "$(kr JC-4 'plugin | x')"
-eq "R2: service without repoPath -> unresolved" "rc1" "$(kr VEL-2 'tailnet-acl | Grant SSH')"
+eq "R2 (N1-813): service without repoPath -> rc 2 with its home" "rc2:$ROOT/acl${TAB}" "$(kr VEL-2 'tailnet-acl | Grant SSH')"
 eq "R3: unknown service -> unresolved" "rc1" "$(kr VEL-3 'nope | x')"
 eq "R4: service of the current repo resolves to the current home" "$ROOT/cur${TAB}" "$(kr N1-5 'plugin | x')"
 eq "R5: shared key, current repo among matches -> current home" "$ROOT/cur${TAB}" "$(kr N1-6 'Plain title')"
 eq "R6: unique key with repoPath" "$ROOT/jc${TAB}$T/repos/jc" "$(kr JC-7 'Plain title')"
-eq "R7: unique key without repoPath -> unresolved" "rc1" "$(kr TP-8 'Plain title')"
+eq "R7 (N1-813): unique key without repoPath -> rc 2 with its home" "rc2:$ROOT/tp${TAB}" "$(kr TP-8 'Plain title')"
 eq "R8: shared key, current repo not among matches -> unresolved" "rc1" "$(kr LC-9 'Plain title')"
 eq "R9: no config for the key -> unresolved" "rc1" "$(kr ZZ-1 'Plain title')"
 eq "R10: invalid key -> unresolved" "rc1" "$(kr 'X-1;rm' 'Plain title')"
 eq "R11: lowercase key prefix matches" "$ROOT/jc${TAB}$T/repos/jc" "$(kr jc-7 'Plain title')"
+eq "R12 (N1-813): list ticket of another service in a repo-A queue routes to that repo" "$ROOT/inf${TAB}$T/repos/inf" "$(kr VEL-12 'inference | Fix batching')"
+eq "R13 (N1-813): story subtask whose service home owns another projectKey -> rc 1, never routed" "rc1" "$(kr JC-13 'inference | Subtask')"
+eq "R14 (N1-813): service whose repoPath dir is missing -> rc 2" "rc2:$ROOT/gone${TAB}" "$(kr GN-14 'gone | x')"
+eq "R15 (N1-813): unique key whose repoPath dir is missing -> rc 2" "rc2:$ROOT/gone${TAB}" "$(kr GN-15 'Plain title')"
+eq "R16 (N1-813): shared key, current repo not among matches stays rc 1" "rc1" "$(kr LC-16 'Plain title')"
 
 # ---- n1_spawn_gate (D4) ----
 mkdir -p "$T/ga" "$T/gb"
