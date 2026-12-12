@@ -212,6 +212,9 @@ has "brief: stop-list class alone is never a reason for no" 'never a reason for'
 has "approval table header" '| # | Ticket | Title | Action |' $A
 lacks "approval table has no Why or Evidence column" '| Why | Evidence |' $A
 has "approval table has a Why column after Action" '| # | Ticket | Title | Action | Why |' $A
+has "approval table: Age is the last column" '| # | Ticket | Title | Action | Why | Age |' $A
+has "approval table: age from the helper" 'n1_groom_ages' $A
+has "approval table: unknown age" 'Age `-`' $A
 has "approval table printed verbatim in reply text" 'print the whole file content verbatim in reply text' $A
 has "file write or summary does not replace the print" 'does not replace the print' $A
 has "Move to Backlog rule line names MAX_NOW" 'To Do keeps only the Now tickets (at most `MAX_NOW`)' $A
@@ -334,7 +337,7 @@ LT=$(mktemp -d)
     DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
     for k in R-1 R-2 R-3 R-4; do printf '%s\tu\tREFINE\t\t\t\tabcdef1\t%s\t0\tclass=none; r\n' "$k" "$DT"; done > "$D/rows.tsv"
     printf 'T-1\tu\tTODO\tNow\t\t\tabcdef1\t%s\t0\tclass=none; r\n' "$DT" >> "$D/rows.tsv"
-    printf '| # | Ticket | Title | Action | Why |\n**Close**\n| 1 | R-2 | Old thing | Close (obsolete) | Close it later |\n| 2 | T-1 | New | Move to To Do | a b |\n**Move to Backlog**\nTo Do keeps only the Now tickets.\n' > "$D/table.md"
+    printf '| # | Ticket | Title | Action | Why | Age |\n**Close**\n| 1 | R-2 | Old thing | Close (obsolete) | Close it later | 40 |\n| 2 | T-1 | New | Move to To Do | a b | - |\n**Move to Backlog**\nTo Do keeps only the Now tickets.\n' > "$D/table.md"
     printf 'R-3\n' > "$D/label-drop.txt"; : > "$D/has-label.txt"
     { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
       fence "$REPO_ROOT/$A" 'groom:label' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
