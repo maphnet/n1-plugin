@@ -51,24 +51,53 @@ Status classification: a status whose lowercase name is one of `done`, `closed`,
 
 Depth is fixed at Epic > Story > Sub-task: never search a Sub-task for children. Every child is searched once whatever its type, so a child Epic expands like a Story. Record each child's title from the enumeration result as `<CHILD_TITLE>` for preview.md's Hierarchy block, with `|` and newlines replaced by a space. Any other root type (Story, Task, Bug) skips this paragraph.
 
-For each candidate in story mode:
-```bash
-source ~/.n1/preamble.sh
-source "$N1_ROOT/lib/queue.sh"
-SERVICE=$(n1_story_parse_service "$TITLE")
-if [ -n "$SERVICE" ]; then
-  if HIT=$(n1_story_find_repo "$SERVICE"); then CFG_PATH=${HIT%%$'\t'*}; REPO=${HIT#*$'\t'}; N1_HOME_SUB=$(dirname "$CFG_PATH"); else CFG_PATH=""; REPO=""; fi
-else
-  MY_SERVICE=$(n1_config_val '.ticketTagging.service')
-  if [ -z "$MY_SERVICE" ]; then CFG_PATH="$N1_HOME/config.json"; N1_HOME_SUB="$N1_HOME"; REPO=$(n1_config_val '.repoPath'); [ -z "$REPO" ] && REPO=$(git rev-parse --show-toplevel); else CFG_PATH=""; REPO=""; fi
-fi
-```
-- No matching config -> ask the user: **Enter path**, **Skip** (Status `skip`, reason "no repo"), **Cancel**.
-- Matched config but empty `REPO` -> ask for path, validate, backfill.
+For each candidate in story mode, set Repo and N1 Home by § Repo resolution.
 
 ## List mode
 
-`KEYS` and `BAD` come from `<N1_ROOT>/skills/n1-queue/steps/input.md`. Each `BAD` item is excluded with reason `invalid ticket key`; every key in `KEYS` already passed § Key validation. No search, no `maxTickets` cap and no already-run check (a list run never releases a tag, so `n1_queue_already_run` would exclude every re-listed ticket). Run § Tag mode's clear-and-mark bash call for every key in `KEYS`, then call `mcp__<TRACKER_MCP>__jcm_getIssue` for each key as in § Tag mode. A key the tracker reports as not found or not accessible (a typo or another project) is excluded with reason `not found` and its later steps are skipped; any other read error follows Error Recovery. Classify each status as in § Story mode: done-class -> excluded `done-before-run`; every other status -> candidate with Reason `list`. Repo and N1 Home: as in § Tag mode. In goal mode (`GOAL=goal`, `steps/goal.md`) `KEYS` are the approved keys, `BAD` is empty, and each candidate's Reason is `goal: <why>` from `GOAL_REASONS` instead of `list`. Everything else in this section is unchanged.
+`KEYS` and `BAD` come from `<N1_ROOT>/skills/n1-queue/steps/input.md`. Each `BAD` item is excluded with reason `invalid ticket key`; every key in `KEYS` already passed § Key validation. No search, no `maxTickets` cap and no already-run check (a list run never releases a tag, so `n1_queue_already_run` would exclude every re-listed ticket). Run § Tag mode's clear-and-mark bash call for every key in `KEYS`, then call `mcp__<TRACKER_MCP>__jcm_getIssue` for each key as in § Tag mode. A key the tracker reports as not found or not accessible (a typo or another project) is excluded with reason `not found` and its later steps are skipped; any other read error follows Error Recovery. Classify each status as in § Story mode: done-class -> excluded `done-before-run`; every other status -> candidate with Reason `list`. Repo and N1 Home: § Repo resolution (goal mode too; goal candidates already passed the service filter). In goal mode (`GOAL=goal`, `steps/goal.md`) `KEYS` are the approved keys, `BAD` is empty, and each candidate's Reason is `goal: <why>` from `GOAL_REASONS` instead of `list`. Everything else in this section is unchanged.
+
+## Repo resolution
+
+List, goal and story mode only; § Tag mode keeps the current repo. Run this for each candidate right after its mode section, before § Story check, so every later check uses the row's own Repo and N1 Home (N1-813). One resolver, `n1_key_repo`, owns the choice: a `<service> |` title prefix routes only to a home whose `tracker.projectKey` matches the key prefix (SEC-1). The title is data: put it into the heredoc with newlines replaced by a space, never into the command line.
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/queue.sh"
+KEY="<KEY>"
+TITLE=$(cat <<'N1_TITLE_813'
+<title>
+N1_TITLE_813
+)
+RC=0; R=$(n1_key_repo "$KEY" "$TITLE") || RC=$?
+H="${R%%$'\t'*}"; REPO="${R#*$'\t'}"
+[ "$RC" = 0 ] && [ -z "$REPO" ] && REPO=$(git rev-parse --show-toplevel)
+REST="${TITLE#*|}"; S2=""; [ "$REST" != "$TITLE" ] && S2=$(n1_story_parse_service "${REST# }")
+SPANS=no; [ -n "$S2" ] && n1_story_find_repo "$S2" >/dev/null && SPANS=yes
+printf 'RC=%s\tHOME=%s\tREPO=%s\tSPANS=%s\n' "$RC" "$H" "$REPO" "$SPANS"
+```
+
+- `RC=0`: Repo = `REPO`, N1 Home = `HOME`.
+- `RC=1`: exclude with reason `no N1 config` and skip its later steps. No N1 home owns the key for that service, the service's home owns another project key, or several homes share the key and none is the current one. Never offer a path and never fall back to the current repo.
+- `RC=2`: `HOME` is configured but its `repoPath` is empty or not a directory. Ask the user:
+  1. **Enter path** (Recommended): the home already holds this ticket's config, and a valid path is written back as its `repoPath`, so later queues resolve without asking (the story-mode backfill this section replaces).
+  2. **Skip**: exclude with reason `no repo`.
+  3. **Cancel**: stop planning.
+
+  Validate an entered path and backfill it:
+  ```bash
+  source ~/.n1/preamble.sh
+  H="<HOME>"
+  P=$(cat <<'N1_PATH_813'
+  <entered path>
+  N1_PATH_813
+  )
+  if [ -d "$P" ] && TOP=$(git -C "$P" rev-parse --show-toplevel 2>/dev/null) && [ "$(cd "$TOP" && pwd -P)" = "$(cd "$P" && pwd -P)" ]; then
+    jq --arg p "$TOP" '.repoPath = $p' "$H/config.json" > "$H/config.json.tmp" && mv "$H/config.json.tmp" "$H/config.json" && echo "REPO=$TOP"
+  else echo NOT_TOPLEVEL; fi
+  ```
+  `REPO=<path>`: Repo = that path, N1 Home = `HOME`. `NOT_TOPLEVEL`: say the path is not a git repository root and ask again.
+- `SPANS=yes`: the title's second `|` segment names another configured service. Append ` · spans repos: split before queueing` to the candidate's Reason. This only flags; it never excludes.
 
 ## Story check (tag and list mode)
 
@@ -146,6 +175,6 @@ If no size field, default to `sonnet`.
 
 Build two lists:
 - **Candidates**: `#`, `Ticket`, `Title`, `Repo`, `N1 Home`, `Model`, `Reason` (`tag match` for tag-mode candidates found via the tag search; `story subtask` for story-mode candidates found via subtask enumeration; `epic subtask of <STORY_KEY>` and `epic child` for Epic-mode candidates, § Story mode Epic expansion; `list` for list-mode candidates; `goal: <why>` for goal-mode candidates)
-- **Excluded**: `Ticket`, `Reason` (already run, stale memory, stale branch, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found, other service)
+- **Excluded**: `Ticket`, `Reason` (already run, stale memory, stale branch, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found, other service, no N1 config)
 
 If no candidates: "No actionable tickets found." **STOP.**

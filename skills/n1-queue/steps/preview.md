@@ -16,6 +16,8 @@ Excluded:
 | ... | blocked by X-123 |
 ```
 
+**Repo column (N1-813).** A row whose Repo differs from this session's `git rev-parse --show-toplevel` prints `<basename of Repo> (other repo)` in the Repo column; other rows print as before. A Reason carrying `spans repos: split before queueing` is printed as is: split that ticket per repo before Start. Excluded rows include intake's `no N1 config` tickets.
+
 **Selector header (N1-440).** `Mode` is input.md's `MODE`, `Source` its `SRC` (the ticket keys, the tag or the story ID), `Candidates` the number of plan rows. Print the header and the table before the `--dry-run` stop and before § Plan-Resolve writes anything to the tracker. This is not a new gate: the explicit input, or the reply to input.md item 3, is the user's selection. In goal mode `Mode` is `list` and the selection is the list the user approved in `steps/goal.md`. Then advance the planning state:
 
 ```bash

@@ -256,7 +256,7 @@ test_list_input_wiring() {
     assert_eq "tag-service: per-result order is mark, read, filter (N1-679)" "yes" "$(hasF 'Order per result: key validation, already-run check, mark, `jcm_getIssue`, service filter' "$im")"
     assert_eq "tag-service: with a service the mark runs per result (N1-679)" "yes" "$(hasF 'with a service, run it per result immediately before that result'"'"'s `jcm_getIssue`' "$im")"
     assert_eq "tag-service: dropped ticket desc files removed (N1-679, N1-746)" "yes" "$(hasF 'run `rm -f "<QUEUE_DIR>/desc/<KEY>.title" "<QUEUE_DIR>/desc/<KEY>.txt" "<QUEUE_DIR>/desc/<KEY>.comments"` for it' "$im")"
-    assert_eq "tag-service: Excluded list names other service (N1-679)" "yes" "$(hasF 'not found, other service)' "$im")"
+    assert_eq "tag-service: Excluded list names other service (N1-679)" "yes" "$(hasF 'not found, other service, no N1 config)' "$im")"
     assert_eq "tag-service: item 3a hands tag mode the service values (N1-679)" "yes" "$(hasF 'Tag mode passes the three service values to intake.md Tag mode instead of 3b' "$in")"
     assert_eq "tag-service: stale Jira check searches by key and category or TODO_STATUS (N1-688)" "yes" "$(hasF 'JQL `key = <KEY> AND (statusCategory = "To Do" OR status = "<TODO_STATUS>")`' "$rm_")"
     assert_eq "tag-service: stale Jira check empty TODO_STATUS fallback (N1-688)" "yes" "$(hasF 'when `TODO_STATUS` is empty, `statusCategory = "To Do"` alone' "$rm_")"
@@ -864,6 +864,30 @@ test_expire_waiting_wiring() {
             END { print (r && e && h && r < e && e < h) ? "yes" : "no" }' <<< "$body")"
 }
 
+# N1-813: list, goal and story rows take Repo and N1 Home from n1_key_repo; no-config tickets are excluded.
+test_repo_resolution_wiring() {
+    local s="$REPO_ROOT/skills/n1-queue" im sec
+    im="$s/steps/intake.md"
+    hasF() { grep -qF -- "$1" "$2" && echo yes || echo no; }
+    sec=$(sed -n '/^## Repo resolution/,/^## /p' "$im")
+    assert_eq "N1-813: intake has the Repo resolution section" "yes" "$(grep -q '^## Repo resolution' "$im" && echo yes || echo no)"
+    assert_eq "N1-813: section calls n1_key_repo" "yes" "$(grep -qF 'n1_key_repo "$KEY" "$TITLE"' <<< "$sec" && echo yes || echo no)"
+    assert_eq "N1-813: story block no longer calls n1_story_find_repo for the row" "no" "$(hasF 'n1_story_find_repo "$SERVICE"' "$im")"
+    assert_eq "N1-813: no Enter path for a ticket without config" "no" "$(hasF 'No matching config -> ask the user' "$im")"
+    assert_eq "N1-813: rc 1 excludes no N1 config" "yes" "$(hasF '`RC=1`: exclude with reason `no N1 config`' "$im")"
+    assert_eq "N1-813: rc 2 path must be a git toplevel" "yes" "$(grep -qF 'rev-parse --show-toplevel' <<< "$sec" && echo yes || echo no)"
+    assert_eq "N1-813: rc 2 backfills repoPath" "yes" "$(grep -qF ".repoPath = \$p" <<< "$sec" && echo yes || echo no)"
+    assert_eq "N1-813: Excluded list names no N1 config" "yes" "$(hasF 'other service, no N1 config)' "$im")"
+    assert_eq "N1-813: list and goal mode use the resolver" "yes" "$(hasF 'Repo and N1 Home: § Repo resolution' "$im")"
+    assert_eq "N1-813: story mode uses the resolver" "yes" "$(hasF 'For each candidate in story mode, set Repo and N1 Home by § Repo resolution' "$im")"
+    assert_eq "N1-813: tag mode keeps the current repo" "yes" "$(hasF 'Repo and N1 Home for all candidates: current repo root' "$im")"
+    assert_eq "N1-813: spans-repos flag" "yes" "$(hasF 'spans repos: split before queueing' "$im")"
+    assert_eq "N1-813: preview marks other-repo rows" "yes" "$(hasF '(other repo)' "$s/steps/preview.md")"
+    assert_eq "N1-813: --add uses the same resolver" "yes" "$(hasF '§ Repo resolution' "$s/steps/add.md")"
+    assert_eq "N1-813: run.md names no-n1-config" "yes" "$(hasF 'no-n1-config' "$s/steps/run.md")"
+    assert_eq "N1-813: both launch paths check config.json" "2" "$(grep -c '\[ ! -f "\$N1H/config.json" \]' "$REPO_ROOT/scripts/n1-queue-run.sh" || true)"
+}
+
 n1_only_filter
 test_plan_wiring
 test_list_input_wiring
@@ -889,6 +913,7 @@ test_queue_chain_wiring
 test_queue_integration_wiring
 test_stale_memory_wiring
 test_expire_waiting_wiring
+test_repo_resolution_wiring
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
