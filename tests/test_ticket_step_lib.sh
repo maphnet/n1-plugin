@@ -179,4 +179,32 @@ printf -- '---\nvariant: spike\n---\n' > "$MEM/overview.md"; ret "$BUG"
 n1_ticket_persist '' >/dev/null 2>&1
 eq "persist: stale spike variant is cleared" "" "$(n1_read_frontmatter "$MEM/overview.md" variant)"
 
+# --- n1_ticket_owner_check (N1-814) ---
+OR="$T/own"; mkdir -p "$OR/cur" "$OR/other" "$OR/repos/other-repo" "$OR/repos/svc"; HOME_SAVE="$HOME"
+printf '%s\n' '{"tracker":{"projectKey":"CU"}}' > "$OR/cur/config.json"
+printf '%s\n' '{"tracker":{"projectKey":"OT"},"repoPath":"'"$OR/repos/other-repo"'"}' > "$OR/other/config.json"
+printf '%s\n' '{"tracker":{"projectKey":"SV"},"ticketTagging":{"service":"svc"},"repoPath":"'"$OR/repos/svc"'"}' > "$OR/svc.config.tmp"
+mkdir -p "$OR/svc"; mv "$OR/svc.config.tmp" "$OR/svc/config.json"
+own() { # <ID> <title line>
+    local d="$T/own/home/memory/$1"; mkdir -p "$d"; printf 'title: %s\n' "$2" > "$d/ticket-return.md"
+    ( export HOME="$OR/h" N1_HOME="$OR/cur" ID="$1"; mkdir -p "$OR/h"; rm -rf "$OR/h/.n1"; ln -s "$OR" "$OR/h/.n1"
+      mkdir -p "$OR/cur/memory/$1"; cp "$d/ticket-return.md" "$OR/cur/memory/$1/"; n1_ticket_owner_check; echo "rc=$?" ); }
+O=$(own CU-1 'Plain'); has "owner: current repo" "$O" "OWNER=current"; has "owner: rc 0" "$O" "rc=0"
+O=$(own OT-1 'Plain'); has "owner: other repo" "$O" "OWNER=other"; has "owner: other basename" "$O" "OWNER_REPO=other-repo"; has "owner: other path" "$O" "OWNER_PATH=$OR/repos/other-repo"
+HOSTILE='svc | $(touch '"$T"'/pwned) "q" '"'"'s'"'"
+O=$(own SV-1 "$HOSTILE"); has "owner: service-tag form resolves other" "$O" "OWNER_REPO=svc"
+[ ! -e "$T/pwned" ] && ok "owner: hostile title not executed" || no "owner: hostile title executed"
+O=$(own ZZ-1 'Plain'); has "owner: unknown prefix unresolved" "$O" "OWNER=unresolved"; has "owner: unresolved rc 0" "$O" "rc=0"
+O=$(own 'bad key' 'Plain'); has "owner: invalid key unresolved" "$O" "OWNER=unresolved"
+O=$(own '' 'Plain'); has "owner: empty key unresolved" "$O" "OWNER=unresolved"
+
+# --- ticket.md Owner check wiring (N1-814) ---
+TM="$REPO_ROOT/skills/n1-start/steps/ticket.md"
+OC=$(grep -m1 '^\*\*Owner check\*\*' "$TM"); BL=$(grep -n '^\*\*Blocker check\*\*' "$TM" | cut -d: -f1); DC=$(grep -n '^\*\*Duplicate check:' "$TM" | cut -d: -f1); OL=$(grep -n '^\*\*Owner check\*\*' "$TM" | cut -d: -f1)
+OCB=$(cat "$REPO_ROOT/skills/n1-start/procedures/owner-check.md")
+has "wiring: owner check gates on mode=ticket" "$OC" "mode=ticket only"
+[ "$OL" -lt "$DC" ] && [ "$DC" -lt "$BL" ] && ok "wiring: owner check precedes duplicate and blocker checks" || no "wiring: owner check order"
+eq "wiring: exactly one (Recommended)" "1" "$(grep -o '(Recommended)' <<<"$OCB" | wc -l | tr -d ' ')"
+has "wiring: headless category wrong-repo" "$OCB" 'category=`wrong-repo`'
+
 exit $FAIL
