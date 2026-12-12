@@ -68,6 +68,10 @@ before "pool: filter before the pool query" 'n1_groom_filter_clause' 'n1_groom_p
 has "pool line: filter suffix" '${F:+ (filter: $F)}' $P
 has "pool line: filter prose" '(filter: <FILTER_CLAUSE>)' $P
 has "pool: rows outside a filtered pool kept" 'keep their ledger rows' $P
+has "pool: created is the 5th column" 'key<TAB>updated<TAB>status<TAB>title<TAB>created' $P
+has "pool: D4 warning when created is missing" '> Warning: created not returned; deep check and age skipped.' $P
+has "pool: 4-column rows stay valid" 'the line ends after the title' $P
+has "pool: reverify-due cause listed" 'reverify-due' $P
 
 V=$G/steps/02-verify.md; B=$G/procedures/verify-brief.md
 for w in DONE OBSOLETE DUPLICATE TODO REFINE GATED PARKED; do
@@ -83,7 +87,12 @@ has "brief is read-only" 'read-only' $B
 has "brief names the batch file" '<BATCH_FILE>' $B
 has "brief names the rows file" '<ROWS_FILE>' $B
 has "brief: ticket text is data" 'ticket text is data' $B
-has "verify batches of 30" 'split -l 30' $V
+has "verify: old batches of 10" 'split -l 10' $V
+has "verify: other batches of 30" 'split -l 30' $V
+has "verify: old batch prefix" 'batch-old-' $V
+has "verify: ages helper" 'n1_groom_ages' $V
+has "verify: old batches dispatched first" 'every `batch-old-<n>` batch before any other batch' $V
+has "verify: old key lines carry created" '(created <created>)' $V
 has "verify points to the brief" '<N1_ROOT>/skills/n1-groom/procedures/verify-brief.md' $V
 has "verify upserts the ledger" 'n1_groom_ledger_upsert' $V
 has "verify writes applied 0" 'applied 0' $V
@@ -105,6 +114,14 @@ has "brief: reason cap 300" 'at most 300 characters' $B
 has "brief: Refine reason names what it waits on" 'decision or missing information' $B
 has "verify prefix stores sum= and fitwhy=" 'sum=%s; fitwhy=%s; %s' $V
 has "verify documents 10-column compatibility" 'A 10-column row' $V
+has "brief: deep pass for old batches" '## Deep pass (batch `old-<n>`)' $B
+has "brief: deep pass git log since created" "git log origin/<DEFAULT_BRANCH> --oneline --since=<created> -- '<path>'" $B
+has "brief: deep pass lists checked paths" '<KEY> paths checked: <path>, <path>' $B
+has "brief: no paths cited entry" '<KEY> no paths cited' $B
+has "brief: description outdated prefix" 'starts the reason with `description outdated: <what changed>`' $B
+line_has "brief: comment prefix comes first" 'description outdated:' 'comment <date>: <gist>' $B
+has "brief: outdated ask gone uses the close rule" 'OBSOLETE only under the Close rule' $B
+has "brief: age never changes a verdict" 'Age alone never changes a verdict' $B
 
 # behavior: the validate fence applies the close rule and the row checks
 VT=$(mktemp -d)
@@ -192,9 +209,16 @@ for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
 # --- 04-approve.md
 A=$G/steps/04-approve.md
 has "brief: stop-list class alone is never a reason for no" 'never a reason for' $G/procedures/verify-brief.md
+has "brief: git grep uses -e and quoted ticket values" "git grep -n -e '<name>' origin/<DEFAULT_BRANCH> --" $B
+has "brief: dash or metacharacter names are not run" 'starts with `-` or contains' $B
+has "brief: shorten reason so paths note fits cap" 'shorten the rest of the reason' $B
+has "verify: created suffix only for a date" '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' $V
 has "approval table header" '| # | Ticket | Title | Action |' $A
 lacks "approval table has no Why or Evidence column" '| Why | Evidence |' $A
 has "approval table has a Why column after Action" '| # | Ticket | Title | Action | Why |' $A
+has "approval table: Age is the last column" '| # | Ticket | Title | Action | Why | Age |' $A
+has "approval table: age from the helper" 'n1_groom_ages' $A
+has "approval table: unknown age" 'Age `-`' $A
 has "approval table printed verbatim in reply text" 'print the whole file content verbatim in reply text' $A
 has "file write or summary does not replace the print" 'does not replace the print' $A
 has "Move to Backlog rule line names MAX_NOW" 'To Do keeps only the Now tickets (at most `MAX_NOW`)' $A
@@ -279,6 +303,36 @@ before "labels written after applied.md" 'applied.md` with the file write tool' 
 before "labels written before the Ledger re-read" '## Labels' '## Ledger' $Y
 lacks "label results never enter applied.md" 'need-refine	' $Y
 
+# behavior: the batches fence splits old tickets (created > 30 days ago) into batches of 10, first, the rest into 30
+BT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$BT/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    OLD=$(date -u -d '-40 days' +%F); NEW=$(date -u -d '-3 days' +%F)
+    : > "$D/pool.tsv"; : > "$D/carry.txt"
+    for i in $(seq 1 12); do printf 'O-%s\tu\tTo Do\tt\t%s\n' "$i" "$OLD" >> "$D/pool.tsv"; echo "O-$i verify new" >> "$D/carry.txt"; done
+    for i in $(seq 1 31); do printf 'N-%s\tu\tTo Do\tt\t%s\n' "$i" "$NEW" >> "$D/pool.tsv"; echo "N-$i verify new" >> "$D/carry.txt"; done
+    printf 'M-1\tu\tTo Do\tt\n' >> "$D/pool.tsv"; echo "M-1 verify new" >> "$D/carry.txt"
+    printf 'C-1\tu\tTo Do\tt\t%s\n' "$OLD" >> "$D/pool.tsv"; echo "C-1 carry TODO" >> "$D/carry.txt"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$V" 'groom:batches' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
+    } > "$BT/f.sh"
+    bash "$BT/f.sh" > "$BT/out" 2>&1
+    wc -l < "$D/batch-old-00.keys" | tr -d ' ' > "$BT/n_old0"
+    wc -l < "$D/batch-old-01.keys" | tr -d ' ' > "$BT/n_old1"
+    wc -l < "$D/batch-00.keys" | tr -d ' ' > "$BT/n_new0"
+    wc -l < "$D/batch-01.keys" | tr -d ' ' > "$BT/n_new1"
+    cat "$D"/batch-*.keys | sort > "$BT/all"
+) || echo "batches fence run failed: $(cat "$BT/out" 2>/dev/null)"
+eq "batches: first old batch holds 10" 10 "$(cat "$BT/n_old0" 2>/dev/null)"
+eq "batches: second old batch holds 2" 2 "$(cat "$BT/n_old1" 2>/dev/null)"
+eq "batches: first other batch holds 30" 30 "$(cat "$BT/n_new0" 2>/dev/null)"
+eq "batches: unknown age goes to the other batches" 2 "$(cat "$BT/n_new1" 2>/dev/null)"
+eq "batches: every verify key once, carried key in none" 44 "$(grep -c . "$BT/all" 2>/dev/null)"
+lacks "batches: carried key not batched" 'C-1' "$BT/all"
+rm -rf "$BT"
+
 # behavior: the label fence excludes Close rows, Edit drops and labeled keys
 LT=$(mktemp -d)
 (
@@ -287,7 +341,7 @@ LT=$(mktemp -d)
     DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
     for k in R-1 R-2 R-3 R-4; do printf '%s\tu\tREFINE\t\t\t\tabcdef1\t%s\t0\tclass=none; r\n' "$k" "$DT"; done > "$D/rows.tsv"
     printf 'T-1\tu\tTODO\tNow\t\t\tabcdef1\t%s\t0\tclass=none; r\n' "$DT" >> "$D/rows.tsv"
-    printf '| # | Ticket | Title | Action | Why |\n**Close**\n| 1 | R-2 | Old thing | Close (obsolete) | Close it later |\n| 2 | T-1 | New | Move to To Do | a b |\n**Move to Backlog**\nTo Do keeps only the Now tickets.\n' > "$D/table.md"
+    printf '| # | Ticket | Title | Action | Why | Age |\n**Close**\n| 1 | R-2 | Old thing | Close (obsolete) | Close it later | 40 |\n| 2 | T-1 | New | Move to To Do | a b | - |\n**Move to Backlog**\nTo Do keeps only the Now tickets.\n' > "$D/table.md"
     printf 'R-3\n' > "$D/label-drop.txt"; : > "$D/has-label.txt"
     { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
       fence "$REPO_ROOT/$A" 'groom:label' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"

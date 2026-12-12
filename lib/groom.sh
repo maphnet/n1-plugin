@@ -5,6 +5,11 @@
 # Ledger: ${N1_HOME}/groom/ledger.tsv, columns: key updated verdict bucket gated_until files sha date applied reason.
 
 N1_GROOM_PAGE_SIZE=50
+# N1-782: deep check for tickets created more than N1_GROOM_OLD_DAYS ago; carried rows whose ledger date is more than
+# N1_GROOM_REVERIFY_DAYS old are verified again, at most N1_GROOM_REVERIFY_CAP per session.
+N1_GROOM_OLD_DAYS=30
+N1_GROOM_REVERIFY_DAYS=30
+N1_GROOM_REVERIFY_CAP=30
 _N1_GROOM_COLS="key updated verdict bucket gated_until files sha date applied reason"
 _N1_GROOM_KEY_RE='^[A-Z][A-Z0-9_]*-[0-9]+$'
 
@@ -138,17 +143,34 @@ n1_groom_head() {
     printf '%s\n' "${out#*$'\t'}"
 }
 
-# n1_groom_carry <pool_file> <head_sha> — pool_file: key<TAB>updated. Prints "<key> carry <verdict>" or
-# "<key> verify <cause>" (new, ticket-updated, files-changed, gated-due); verify-new lines first. Always rc 0.
+# n1_groom_ages <pool_file> — N1-782: "<key><TAB><days>" per pool row whose 5th column (created) starts with a valid
+# YYYY-MM-DD; days since that date (UTC). Rows without one (4-column rows, bad dates) print nothing. Always rc 0.
+n1_groom_ages() {
+    local pool="${1:-}" key c now t
+    [ -f "$pool" ] || return 0
+    now=$(date -u -d "$(date -u +%F)" +%s)
+    while IFS=$'\t' read -r key _ _ _ c _; do
+        [[ "$key" =~ $_N1_GROOM_KEY_RE && "$c" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2} ]] || continue
+        t=$(date -u -d "${c:0:10}" +%s 2>/dev/null) || continue
+        printf '%s\t%s\n' "$key" $(( (now - t) / 86400 ))
+    done < "$pool"
+    return 0
+}
+
+# n1_groom_carry <pool_file> <head_sha> — pool_file: key<TAB>updated[<TAB>...]. Prints "<key> carry <verdict>" or
+# "<key> verify <cause>" (new, ticket-updated, files-changed, gated-due, reverify-due); verify-new lines first.
+# reverify-due (N1-782): a row that would carry and whose ledger date is older than N1_GROOM_REVERIFY_DAYS; at most
+# N1_GROOM_REVERIFY_CAP per call, oldest date first (pool order on ties); the rest stay carry. Always rc 0.
 n1_groom_carry() {
-    local pool="${1:-}" head="${2:-}" ledger today key upd cause f
-    local -A L_UPD L_VER L_GATE L_FILES L_SHA DIFF DIFFOK
-    local -a first=() rest=() files
+    local pool="${1:-}" head="${2:-}" ledger today cutoff key upd cause f d i
+    local -A L_UPD L_VER L_GATE L_FILES L_SHA L_DATE DIFF DIFFOK
+    local -a first=() rest=() due=() files
     local SEP=$'\x1f'
     ledger=$(n1_groom_ledger_path); today=$(date -u +%F)
+    cutoff=$(date -u -d "-$N1_GROOM_REVERIFY_DAYS days" +%F)
     if [ -f "$ledger" ]; then
-        while IFS="$SEP" read -r key u v _b g fl s _d _a _r; do
-            L_UPD[$key]=$u; L_VER[$key]=$v; L_GATE[$key]=$g; L_FILES[$key]=$fl; L_SHA[$key]=$s
+        while IFS="$SEP" read -r key u v _b g fl s d _a _r; do
+            L_UPD[$key]=$u; L_VER[$key]=$v; L_GATE[$key]=$g; L_FILES[$key]=$fl; L_SHA[$key]=$s; L_DATE[$key]=$d
         done < <(awk -F'\t' -v OFS="$SEP" '{ for (i = NF + 1; i <= 10; i++) $i = ""; $1 = $1; print }' "$ledger")
     fi
     [ -f "$pool" ] || return 0
@@ -175,8 +197,15 @@ n1_groom_carry() {
             fi
         fi
         if [ -z "$cause" ] && [ -n "${L_GATE[$key]}" ] && { ! [[ "${L_GATE[$key]}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! [[ "${L_GATE[$key]}" > "$today" ]]; }; then cause=gated-due; fi
-        if [ -n "$cause" ]; then rest+=("$key verify $cause"); else rest+=("$key carry ${L_VER[$key]}"); fi
+        if [ -n "$cause" ]; then rest+=("$key verify $cause"); continue; fi
+        d=${L_DATE[$key]}
+        if [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$d" < "$cutoff" ]]; then due+=("$d$SEP${#rest[@]}$SEP$key"); fi
+        rest+=("$key carry ${L_VER[$key]}")
     done < "$pool"
+    if [ "${#due[@]}" -gt 0 ]; then
+        while IFS="$SEP" read -r d i key; do rest[$i]="$key verify reverify-due"
+        done < <(printf '%s\n' "${due[@]}" | sort -t "$SEP" -k1,1 -k2,2n | head -n "$N1_GROOM_REVERIFY_CAP")
+    fi
     [ "${#first[@]}" -eq 0 ] || printf '%s\n' "${first[@]}"
     [ "${#rest[@]}" -eq 0 ] || printf '%s\n' "${rest[@]}"
     return 0

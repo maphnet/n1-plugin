@@ -20,10 +20,20 @@ Every other pool ticket is unchanged.
 Write `<N1_HOME>/groom/<GROOM_DATE>/table.md` with the file write tool: a compact table, then one detail block per row. Then print the whole file content verbatim in reply text before the Approve question: the compact table, every detail block, `Unchanged: <n>` and the `Label need-refine` line. A file write, shell output, a summary or a file pointer does not replace the print. Response-length preferences do not apply.
 
 ```
-| # | Ticket | Title | Action | Why |
+| # | Ticket | Title | Action | Why | Age |
 ```
 
 Rows are numbered from 1 across groups, in group order, each group introduced by a `**<group>**` line. Under the `**Move to Backlog**` line, when the group has rows, print one line without `|`: "To Do keeps only the Now tickets (at most `MAX_NOW`); these tickets leave To Do." Escape `|` in every cell, Why included, as a space. Why is one line from the same source as `Why this action:` below, shortened at a word boundary to at most 100 characters; it is display-only and the detail blocks keep the full text. An empty Why reads `no reason given`.
+
+Age is the ticket's age in days, read once before writing the table:
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/groom.sh"
+n1_groom_ages "$N1_HOME/groom/<GROOM_DATE>/pool.tsv"
+```
+
+Each output line is `<KEY><TAB><days>`; a key with no line (no `created` in the pool) shows Age `-`. Age stays the last column, so the `groom:label` fence still reads Action as field 5. Age is display-only: it changes no group, action or verdict.
 
 After the table, one detail block per row, with the same number and in the same order:
 
