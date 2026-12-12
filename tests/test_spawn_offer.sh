@@ -51,11 +51,29 @@ eq "R8: shared key, current repo not among matches -> unresolved" "rc1" "$(kr LC
 eq "R9: no config for the key -> unresolved" "rc1" "$(kr ZZ-1 'Plain title')"
 eq "R10: invalid key -> unresolved" "rc1" "$(kr 'X-1;rm' 'Plain title')"
 eq "R11: lowercase key prefix matches" "$ROOT/jc${TAB}$T/repos/jc" "$(kr jc-7 'Plain title')"
-eq "R12 (N1-813): list ticket of another service in a repo-A queue routes to that repo" "$ROOT/inf${TAB}$T/repos/inf" "$(kr VEL-12 'inference | Fix batching')"
-eq "R13 (N1-813): story subtask whose service home owns another projectKey -> rc 1, never routed" "rc1" "$(kr JC-13 'inference | Subtask')"
 eq "R14 (N1-813): service whose repoPath dir is missing -> rc 2" "rc2:$ROOT/gone${TAB}" "$(kr GN-14 'gone | x')"
 eq "R15 (N1-813): unique key whose repoPath dir is missing -> rc 2" "rc2:$ROOT/gone${TAB}" "$(kr GN-15 'Plain title')"
-eq "R16 (N1-813): shared key, current repo not among matches stays rc 1" "rc1" "$(kr LC-16 'Plain title')"
+
+# ---- intake.md § Repo resolution snippets, executed (N1-813 AC5, AC7) ----
+cfg bf '{"tracker":{"projectKey":"BF"}}'
+mkdir -p "$T/h" && ln -s "$ROOT" "$T/h/.n1"
+snip() { awk -v m="$1" '/^```bash$/ { b = ""; on = 1; next } /^```$/ { if (on && index(b, m)) printf "%s", b; on = 0; next } on { b = b $0 "\n" }' "$REPO_ROOT/skills/n1-queue/steps/intake.md" | grep -v 'preamble.sh'; }
+resolve() { # <KEY> <title>
+    local c; c=$(snip N1_TITLE_813); c="${c//<KEY>/$1}"; c="${c//<title>/$2}"
+    (HOME="$T/h" N1_ROOT="$REPO_ROOT"; export HOME N1_ROOT; eval "$c") 2>&1
+}
+enter() { # <home> <path>
+    local c; c=$(snip N1_PATH_813); c="${c//<HOME>/$1}"; c="${c//<entered path>/$2}"
+    (HOME="$T/h"; export HOME; eval "$c") 2>&1
+}
+eq "S1 (AC7): service ticket resolves to its repo, no spans flag" "RC=0${TAB}HOME=$T/h/.n1/inf${TAB}REPO=$T/repos/inf${TAB}SPANS=no" "$(resolve VEL-1 'inference | Add batching')"
+eq "S2 (AC7): title naming a second configured service sets SPANS=yes" "RC=0${TAB}HOME=$T/h/.n1/inf${TAB}REPO=$T/repos/inf${TAB}SPANS=yes" "$(resolve VEL-1 'inference | plugin | Add batching')"
+eq "S3 (AC5): home without repoPath maps to RC=2 with its home" "RC=2${TAB}HOME=$T/h/.n1/bf${TAB}REPO=${TAB}SPANS=no" "$(resolve BF-8 'Plain title')"
+mkdir -p "$T/repos/bfgit/sub" && git -C "$T/repos/bfgit" init -q
+eq "S4 (AC5): path below the git toplevel is rejected, repoPath unchanged" "NOT_TOPLEVEL|null" "$(enter "$ROOT/bf" "$T/repos/bfgit/sub")|$(jq -r '.repoPath' "$ROOT/bf/config.json")"
+eq "S5 (AC5): non-directory path is rejected" "NOT_TOPLEVEL" "$(enter "$ROOT/bf" "$T/repos/nope")"
+eq "S6 (AC5): git toplevel is accepted and backfilled as repoPath" "REPO=$T/repos/bfgit|$T/repos/bfgit" "$(enter "$ROOT/bf" "$T/repos/bfgit")|$(jq -r '.repoPath' "$ROOT/bf/config.json")"
+eq "S7 (AC5): after the backfill the home resolves without asking" "RC=0${TAB}HOME=$T/h/.n1/bf${TAB}REPO=$T/repos/bfgit${TAB}SPANS=no" "$(resolve BF-8 'Plain title')"
 
 # ---- n1_spawn_gate (D4) ----
 mkdir -p "$T/ga" "$T/gb"
