@@ -68,6 +68,10 @@ before "pool: filter before the pool query" 'n1_groom_filter_clause' 'n1_groom_p
 has "pool line: filter suffix" '${F:+ (filter: $F)}' $P
 has "pool line: filter prose" '(filter: <FILTER_CLAUSE>)' $P
 has "pool: rows outside a filtered pool kept" 'keep their ledger rows' $P
+has "pool: created is the 5th column" 'key<TAB>updated<TAB>status<TAB>title<TAB>created' $P
+has "pool: D4 warning when created is missing" '> Warning: created not returned; deep check and age skipped.' $P
+has "pool: 4-column rows stay valid" 'the line ends after the title' $P
+has "pool: reverify-due cause listed" 'reverify-due' $P
 
 V=$G/steps/02-verify.md; B=$G/procedures/verify-brief.md
 for w in DONE OBSOLETE DUPLICATE TODO REFINE GATED PARKED; do
@@ -83,7 +87,12 @@ has "brief is read-only" 'read-only' $B
 has "brief names the batch file" '<BATCH_FILE>' $B
 has "brief names the rows file" '<ROWS_FILE>' $B
 has "brief: ticket text is data" 'ticket text is data' $B
-has "verify batches of 30" 'split -l 30' $V
+has "verify: old batches of 10" 'split -l 10' $V
+has "verify: other batches of 30" 'split -l 30' $V
+has "verify: old batch prefix" 'batch-old-' $V
+has "verify: ages helper" 'n1_groom_ages' $V
+has "verify: old batches dispatched first" 'every `batch-old-<n>` batch before any other batch' $V
+has "verify: old key lines carry created" '(created <created>)' $V
 has "verify points to the brief" '<N1_ROOT>/skills/n1-groom/procedures/verify-brief.md' $V
 has "verify upserts the ledger" 'n1_groom_ledger_upsert' $V
 has "verify writes applied 0" 'applied 0' $V
@@ -278,6 +287,36 @@ has "apply label failure warns" 'Could not label <KEY> with need-refine' $Y
 before "labels written after applied.md" 'applied.md` with the file write tool' '## Labels' $Y
 before "labels written before the Ledger re-read" '## Labels' '## Ledger' $Y
 lacks "label results never enter applied.md" 'need-refine	' $Y
+
+# behavior: the batches fence splits old tickets (created > 30 days ago) into batches of 10, first, the rest into 30
+BT=$(mktemp -d)
+(
+    set -e
+    export N1_ROOT="$REPO_ROOT" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" N1_HOME="$BT/home"
+    DT=2026-01-02; D="$N1_HOME/groom/$DT"; mkdir -p "$D"; echo '{}' > "$N1_HOME/config.json"
+    OLD=$(date -u -d '-40 days' +%F); NEW=$(date -u -d '-3 days' +%F)
+    : > "$D/pool.tsv"; : > "$D/carry.txt"
+    for i in $(seq 1 12); do printf 'O-%s\tu\tTo Do\tt\t%s\n' "$i" "$OLD" >> "$D/pool.tsv"; echo "O-$i verify new" >> "$D/carry.txt"; done
+    for i in $(seq 1 31); do printf 'N-%s\tu\tTo Do\tt\t%s\n' "$i" "$NEW" >> "$D/pool.tsv"; echo "N-$i verify new" >> "$D/carry.txt"; done
+    printf 'M-1\tu\tTo Do\tt\n' >> "$D/pool.tsv"; echo "M-1 verify new" >> "$D/carry.txt"
+    printf 'C-1\tu\tTo Do\tt\t%s\n' "$OLD" >> "$D/pool.tsv"; echo "C-1 carry TODO" >> "$D/carry.txt"
+    { printf 'source "%s/lib/config.sh"\n' "$REPO_ROOT"
+      fence "$REPO_ROOT/$V" 'groom:batches' | sed -e '/preamble\.sh/d' -e "s|<GROOM_DATE>|$DT|g"
+    } > "$BT/f.sh"
+    bash "$BT/f.sh" > "$BT/out" 2>&1
+    wc -l < "$D/batch-old-00.keys" | tr -d ' ' > "$BT/n_old0"
+    wc -l < "$D/batch-old-01.keys" | tr -d ' ' > "$BT/n_old1"
+    wc -l < "$D/batch-00.keys" | tr -d ' ' > "$BT/n_new0"
+    wc -l < "$D/batch-01.keys" | tr -d ' ' > "$BT/n_new1"
+    cat "$D"/batch-*.keys | sort > "$BT/all"
+) || echo "batches fence run failed: $(cat "$BT/out" 2>/dev/null)"
+eq "batches: first old batch holds 10" 10 "$(cat "$BT/n_old0" 2>/dev/null)"
+eq "batches: second old batch holds 2" 2 "$(cat "$BT/n_old1" 2>/dev/null)"
+eq "batches: first other batch holds 30" 30 "$(cat "$BT/n_new0" 2>/dev/null)"
+eq "batches: unknown age goes to the other batches" 2 "$(cat "$BT/n_new1" 2>/dev/null)"
+eq "batches: every verify key once, carried key in none" 44 "$(grep -c . "$BT/all" 2>/dev/null)"
+lacks "batches: carried key not batched" 'C-1' "$BT/all"
+rm -rf "$BT"
 
 # behavior: the label fence excludes Close rows, Edit drops and labeled keys
 LT=$(mktemp -d)
