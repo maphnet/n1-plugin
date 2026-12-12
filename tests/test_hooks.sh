@@ -331,6 +331,8 @@ DENY_CMDS=(
     "gh api -X POST repos/o/r/merges -f base=main -f head=x" "curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge"
     "gh api graphql -f query='mutation { enqueuePullRequest(input:{}) { x } }'"
     "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x"
+    "gh api graphql --input - <<< '{\"query\":\"mutation { \\u006d\\u0065rgePullRequest(input:{}) { x } }\"}'"
+    $'gh api graphql --input - <<\'EOF\'\n{"query":"mutation { \\u006d\\u0065rgePullRequest(input:{}) { x } }"}\nEOF'
     "git push --mir origin" "git push --al origin" "git push --branches origin" "git push origin 'refs/heads/*:refs/heads/*'"
     "git push origin :" "git push origin \$(git rev-parse HEAD):main" "git push origin HEAD@{0}:main" "gh -R {owner}/{repo} pr merge 1"
     "git push --repo=origin HEAD:main" "git push --repo origin HEAD:main" "git push --repo=origin main"
@@ -378,7 +380,8 @@ for c in "git merge-base HEAD origin/main" "git merge origin/main" "git push ori
          "xargs -I X echo gh pr merge X" "sudo -u x echo gh pr merge 1" "env -u FOO" "env -S 'git status'" \
          "bash -o pipefail -c 'git status'" "chroot --userspec x:y /r git status" \
          "sudo --login git status" "sudo -u git git push origin feature" "doas -au git status" \
-         "chroot +r git status" "chroot -- -r gh pr view 1" "sudo -Zu git status"; do
+         "chroot +r git status" "chroot -- -r gh pr view 1" "sudo -Zu git status" \
+         "gh api graphql --input - <<< '{\"query\":\"query { \\u0076iewer { login } }\"}'"; do
     assert_eq "queue headless: allowed: $c" 0 "$(policy_rc "${Q[@]}" -- "$c")"
     assert_eq "interactive: allowed: $c" 0 "$(policy_rc -- "$c")"
 done
