@@ -1636,6 +1636,18 @@ test_orca_sigkill_runner_gone() {
 }
 
 
+test_no_n1_config_orca() {   # N1-813: a row whose N1 Home has no config.json fails no-n1-config, no worker starts
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" oq "T-A:done"; mk_orca "$tmp"
+    mkdir -p "$tmp/nocfg"
+    sed -i "s#| $tmp | $tmp/n1home |#| $tmp | $tmp/nocfg |#" "$tmp/queue.md"
+    assert_eq "N1-813 orca: exit 0" "0" "$(run_orca_queue "$tmp")"
+    assert_eq "N1-813 orca: nothing started" "0" "$(grep -cE 'task-create|worker-start' "$tmp/fake/orca-calls" 2>/dev/null || true)"
+    assert_eq "N1-813 orca: row failed no-n1-config" "failed|no-n1-config" "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
+    assert_eq "N1-813 orca: nothing written under the home" "no" "$([ -e "$tmp/nocfg/memory" ] && echo yes || echo no)"
+    rm -rf "$tmp"
+}
+
 n1_only_filter
 test_orca_parallel_workers
 test_orca_story_base
@@ -1723,6 +1735,7 @@ test_orca_exit_trace_signals
 test_orca_exit_trace_rc
 test_orca_term_interrupts_sleep
 test_orca_sigkill_runner_gone
+test_no_n1_config_orca
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
