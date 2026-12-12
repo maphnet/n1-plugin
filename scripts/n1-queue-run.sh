@@ -2231,6 +2231,8 @@ if [ -n "$RUN_MODE" ]; then
     [ -n "$STORY_ID" ] || halt "HALTED: story queue $QUEUE_ID has no story_id; re-plan it with /n1:n1-queue --story <ID>"
     SB_SEEN=$'\n'
     while IFS=$'\t' read -r _ _ SB_REPO SB_N1H _ _; do
+        # N1-813: a row without config.json at its N1 Home fails no-n1-config at launch; it must not cut or push a branch.
+        [ -f "$SB_N1H/config.json" ] || continue
         case "$SB_SEEN" in *$'\n'"$SB_REPO"$'\n'*) continue ;; esac
         SB_SEEN="$SB_SEEN$SB_REPO"$'\n'
         # First row's N1 Home wins for the repo's default branch (one default per repo).
