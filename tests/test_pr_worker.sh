@@ -131,7 +131,7 @@ eq "fc2: main session in run | bash merge text is not read as a command (as befo
 # restricted workers: forms that hand text to another interpreter or delete the pointer indirectly (SEC-2/SEC-3/CR-4)
 for w in n1:pr-worker n1:tail-worker n1:tech-writer; do
     for c in "echo '$MRG' | sudo bash" "echo '$MRG' | env bash" "echo '$MRG' | bash -" "echo '$MRG' | bash /dev/stdin" "bash < <(echo $MRG)" \
-        "echo '$MRG' | ksh" "claude -p 'do it'" "python3 -c 'import os; os.system(\"$MRG\")'" "perl -e 'system \"$MRG\"'" \
+        "echo '$MRG' | ksh" "echo '$MRG' | rbash" "claude -p 'do it'" "python3 -c 'import os; os.system(\"$MRG\")'" "perl -e 'system \"$MRG\"'" \
         "awk 'BEGIN{system(\"$MRG\")}'" "find . -maxdepth 0 -exec $MRG \\;" "git -c alias.m='!$MRG' m" "case x in a) $MRG;; esac" \
         "echo 'git push origin HEAD:main' | bash" \
         "echo '$MRG' |& bash" "echo '$MRG' | (bash)" "echo '$MRG' | ( bash )" "echo '$MRG' | \"bash\"" "echo '$MRG' > >(bash)" \
