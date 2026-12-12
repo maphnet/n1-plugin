@@ -51,7 +51,7 @@ Status classification: a status whose lowercase name is one of `done`, `closed`,
 
 Depth is fixed at Epic > Story > Sub-task: never search a Sub-task for children. Every child is searched once whatever its type, so a child Epic expands like a Story. Record each child's title from the enumeration result as `<CHILD_TITLE>` for preview.md's Hierarchy block, with `|` and newlines replaced by a space. Any other root type (Story, Task, Bug) skips this paragraph.
 
-For each candidate in story mode, set Repo and N1 Home by § Repo resolution.
+For each candidate in story mode, set Repo and N1 Home by § Repo resolution. Its `<title>` is the candidate's title from the enumeration result that listed it (the subtask search above, or the Sub-task or child search of § Epic expansion).
 
 ## List mode
 
@@ -80,24 +80,24 @@ printf 'RC=%s\tHOME=%s\tREPO=%s\tSPANS=%s\n' "$RC" "$H" "$REPO" "$SPANS"
 - `RC=0`: Repo = `REPO`, N1 Home = `HOME`.
 - `RC=1`: exclude with reason `no N1 config` and skip its later steps. No N1 home owns the key for that service, the service's home owns another project key, or several homes share the key and none is the current one. Never offer a path and never fall back to the current repo.
 - `RC=2`: `HOME` is configured but its `repoPath` is empty or not a directory. Ask the user:
-  1. **Enter path** (Recommended): the home already holds this ticket's config, and a valid path is written back as its `repoPath`, so later queues resolve without asking (the story-mode backfill this section replaces).
+  1. **Enter path** (Recommended): the home already holds this ticket's config, and a valid path is written back as its `repoPath`, so later queues resolve without asking.
   2. **Skip**: exclude with reason `no repo`.
   3. **Cancel**: stop planning.
-
-  Validate an entered path and backfill it:
-  ```bash
-  source ~/.n1/preamble.sh
-  H="<HOME>"
-  P=$(cat <<'N1_PATH_813'
-  <entered path>
-  N1_PATH_813
-  )
-  if [ -d "$P" ] && TOP=$(git -C "$P" rev-parse --show-toplevel 2>/dev/null) && [ "$(cd "$TOP" && pwd -P)" = "$(cd "$P" && pwd -P)" ]; then
-    jq --arg p "$TOP" '.repoPath = $p' "$H/config.json" > "$H/config.json.tmp" && mv "$H/config.json.tmp" "$H/config.json" && echo "REPO=$TOP"
-  else echo NOT_TOPLEVEL; fi
-  ```
-  `REPO=<path>`: Repo = that path, N1 Home = `HOME`. `NOT_TOPLEVEL`: say the path is not a git repository root and ask again.
 - `SPANS=yes`: the title's second `|` segment names another configured service. Append ` · spans repos: split before queueing` to the candidate's Reason. This only flags; it never excludes.
+
+**Enter path.** Validate the entered path and backfill it:
+```bash
+source ~/.n1/preamble.sh
+H="<HOME>"
+P=$(cat <<'N1_PATH_813'
+<entered path>
+N1_PATH_813
+)
+if [ -d "$P" ] && TOP=$(git -C "$P" rev-parse --show-toplevel 2>/dev/null) && [ "$(cd "$TOP" && pwd -P)" = "$(cd "$P" && pwd -P)" ]; then
+  jq --arg p "$TOP" '.repoPath = $p' "$H/config.json" > "$H/config.json.tmp" && mv "$H/config.json.tmp" "$H/config.json" && echo "REPO=$TOP"
+else echo NOT_TOPLEVEL; fi
+```
+`REPO=<path>`: Repo = that path, N1 Home = `HOME`. `NOT_TOPLEVEL`: say the path is not a git repository root and ask again.
 
 ## Story check (tag and list mode)
 
@@ -175,6 +175,6 @@ If no size field, default to `sonnet`.
 
 Build two lists:
 - **Candidates**: `#`, `Ticket`, `Title`, `Repo`, `N1 Home`, `Model`, `Reason` (`tag match` for tag-mode candidates found via the tag search; `story subtask` for story-mode candidates found via subtask enumeration; `epic subtask of <STORY_KEY>` and `epic child` for Epic-mode candidates, § Story mode Epic expansion; `list` for list-mode candidates; `goal: <why>` for goal-mode candidates)
-- **Excluded**: `Ticket`, `Reason` (already run, stale memory, stale branch, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found, other service, no N1 config)
+- **Excluded**: `Ticket`, `Reason` (already run, stale memory, stale branch, blocked, story, no usable content, skip, done-before-run, invalid ticket key, not found, other service, no N1 config, no repo)
 
 If no candidates: "No actionable tickets found." **STOP.**
