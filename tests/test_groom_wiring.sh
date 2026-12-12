@@ -115,7 +115,7 @@ has "brief: Refine reason names what it waits on" 'decision or missing informati
 has "verify prefix stores sum= and fitwhy=" 'sum=%s; fitwhy=%s; %s' $V
 has "verify documents 10-column compatibility" 'A 10-column row' $V
 has "brief: deep pass for old batches" '## Deep pass (batch `old-<n>`)' $B
-has "brief: deep pass git log since created" 'git log origin/<DEFAULT_BRANCH> --oneline --since=<created> -- <path>' $B
+has "brief: deep pass git log since created" "git log origin/<DEFAULT_BRANCH> --oneline --since=<created> -- '<path>'" $B
 has "brief: deep pass lists checked paths" '<KEY> paths checked: <path>, <path>' $B
 has "brief: no paths cited entry" '<KEY> no paths cited' $B
 has "brief: description outdated prefix" 'starts the reason with `description outdated: <what changed>`' $B
@@ -209,6 +209,10 @@ for b in Now Next Later; do has "rank bucket $b" "$b" $R; done
 # --- 04-approve.md
 A=$G/steps/04-approve.md
 has "brief: stop-list class alone is never a reason for no" 'never a reason for' $G/procedures/verify-brief.md
+has "brief: git grep uses -e and quoted ticket values" "git grep -n -e '<name>' origin/<DEFAULT_BRANCH> --" $B
+has "brief: dash or metacharacter names are not run" 'starts with `-` or contains' $B
+has "brief: shorten reason so paths note fits cap" 'shorten the rest of the reason' $B
+has "verify: created suffix only for a date" '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' $V
 has "approval table header" '| # | Ticket | Title | Action |' $A
 lacks "approval table has no Why or Evidence column" '| Why | Evidence |' $A
 has "approval table has a Why column after Action" '| # | Ticket | Title | Action | Why |' $A
