@@ -569,7 +569,7 @@ def _glob_hits(pat: str, names=_POINTER_NAMES) -> bool:
     return len(pat) > 256 or ("\\" in pat and re.search(r"[*?\[]", pat) is not None) or _odd_bracket(pat) or _brace_group(pat) or any(fnmatch.fnmatch(f, pat) for f in names)
 
 
-_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?(\w+))")
+_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|<>()'\"\\$`#][^\s;&|<>()'\"\\$`]*))")
 
 
 def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=None):
