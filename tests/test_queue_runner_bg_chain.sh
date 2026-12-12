@@ -1067,6 +1067,29 @@ EOF
 }
 
 
+test_no_n1_config_bg() {   # N1-813: a row whose N1 Home has no config.json fails no-n1-config, nothing launched
+    local tmp; tmp=$(mktemp -d)
+    mk_bg "$tmp" bgq "T-A:done"
+    mkdir -p "$tmp/nocfg"
+    sed -i "s#| $tmp | $tmp/n1home |#| $tmp | $tmp/nocfg |#" "$tmp/queue.md"
+    run_bg_queue "$tmp" > /dev/null
+    assert_eq "N1-813 bg: row failed no-n1-config" "failed|no-n1-config" "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
+    assert_eq "N1-813 bg: no child launched" "0" "$(cat "$tmp/fake/events" 2>/dev/null | grep -c '^launch ')"
+    assert_eq "N1-813 bg: nothing written under the home" "no" "$([ -e "$tmp/nocfg/memory" ] && echo yes || echo no)"
+    rm -rf "$tmp"
+}
+
+test_no_n1_config_story_branch() {   # N1-813 CR-2: no integration branch is cut or pushed for a repo whose row has no config
+    local tmp; tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:done"
+    git -C "$tmp/origin" branch -q -D story/S-1
+    mkdir -p "$tmp/nocfg"
+    sed -i "s#| $tmp/repo | $tmp/n1home |#| $tmp/repo | $tmp/nocfg |#" "$tmp/queue.md"
+    run_bg_queue "$tmp" > /dev/null
+    assert_eq "N1-813 story: row failed no-n1-config" "failed|no-n1-config" "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
+    assert_eq "N1-813 story: no branch pushed to origin" "0" "$(git -C "$tmp/origin" branch --list 'story/*' | wc -l)"
+    rm -rf "$tmp"
+}
+
 n1_only_filter
 test_bg_held_not_launched
 test_bg_held_blocker_failed
@@ -1117,6 +1140,8 @@ test_queue_chain_resume
 test_queue_chain_bound
 test_queue_chain_run_e2e
 test_launch_pid
+test_no_n1_config_bg
+test_no_n1_config_story_branch
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

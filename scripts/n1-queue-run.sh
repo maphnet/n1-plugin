@@ -433,6 +433,13 @@ launch_bg() {
     IFS=$'\t' read -r NUM TICKET REPO N1H MODEL _ <<< "$1"
     STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     STARTED_AT[NUM]=$(date +%s)
+    # N1-813: without config.json at the row's N1 Home the child would fall back to an in-repo .n1/ (n1_home); fail the
+    # row before any mark, memory write or launch. Covers saved plans, --add rows and re-validated rows.
+    if [ ! -f "$N1H/config.json" ]; then
+        echo "| $TICKET | $STARTED | | | | |" >> "$QUEUE"
+        finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "failed" "" "no-n1-config" "" nodefer
+        return
+    fi
     SID=$(live_row_sid "$NUM" "$TICKET" "${2:-}")
     if [ -n "$SID" ]; then
         n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
@@ -1478,6 +1485,13 @@ launch_orca() {
     IFS=$'\t' read -r NUM TICKET REPO N1H MODEL _ <<< "$1"
     STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     STARTED_AT[NUM]=$(date +%s)
+    # N1-813: without config.json at the row's N1 Home the child would fall back to an in-repo .n1/ (n1_home); fail the
+    # row before any mark, memory write or launch. Covers saved plans, --add rows and re-validated rows.
+    if [ ! -f "$N1H/config.json" ]; then
+        echo "| $TICKET | $STARTED | | | | |" >> "$QUEUE"
+        finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "failed" "" "no-n1-config" "" nodefer
+        return
+    fi
     n1_queue_row_status "$QUEUE" "$NUM" "in-progress"
     # Re-queued ticket: forget the previous run's tag release (NP-199).
     n1_write_frontmatter "$N1H/memory/$TICKET/overview.md" queue_tag_removed false || true
@@ -2217,6 +2231,8 @@ if [ -n "$RUN_MODE" ]; then
     [ -n "$STORY_ID" ] || halt "HALTED: story queue $QUEUE_ID has no story_id; re-plan it with /n1:n1-queue --story <ID>"
     SB_SEEN=$'\n'
     while IFS=$'\t' read -r _ _ SB_REPO SB_N1H _ _; do
+        # N1-813: a row without config.json at its N1 Home fails no-n1-config at launch; it must not cut or push a branch.
+        [ -f "$SB_N1H/config.json" ] || continue
         case "$SB_SEEN" in *$'\n'"$SB_REPO"$'\n'*) continue ;; esac
         SB_SEEN="$SB_SEEN$SB_REPO"$'\n'
         # First row's N1 Home wins for the repo's default branch (one default per repo).

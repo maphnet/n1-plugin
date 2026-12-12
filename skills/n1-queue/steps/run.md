@@ -217,6 +217,8 @@ Bare: continue to § Launch.
 
 ## Launch
 
+The runner fails a row whose N1 Home has no `config.json` with reason `no-n1-config` before it marks, writes or launches anything, so saved plans, `--add` rows and re-validated rows never start a child in an unconfigured repo (N1-813).
+
 Launch the runner. The run id is stamped here (the runner reuses it) so the watch knows it up front; `owner_session` records the launching session. `mail_handle` records this session's workspace-manager terminal (empty outside one; a resume re-records or clears it). `<RESUME>` is `1` only when § Saved plan found an interrupted run or § Re-read relaunches a done or halted queue (the run keeps its run id, so rows already finished in it are not re-run); every other entry uses `0`:
 
 ```bash
