@@ -1180,7 +1180,7 @@ def _doc_views(cmd: str):
 # fails closed on overflow; an unset self-reference is empty. A table still changing after the last pass denies when a changed name is
 # referenced. Shell scoping, branches and unset are ignored (over-approximation toward deny). An assignment that cannot be resolved
 # adds no value and keeps the earlier ones; ANSI-C `$'\xNN'` values are decoded. One view per combination of the distinct
-# references (product over 9, more than 3 distinct values for a referenced name, or output over 4*len(cmd)+4096 chars such as
+# references (product over 16, more than 3 distinct values for a referenced name, or output over 4*len(cmd)+4096 chars such as
 # A=$A$A doubling) fails closed. Residual: a value from `read`, `$(..)`, `printf -v`, `for B in ...` loop variables, namerefs, an earlier command or a file, and a value that still holds `$` or a backtick after expansion (`${X:-y}` with a runtime-only X, `$'\x24'`).
 _VAR_TOK_RE = re.compile(r"\"\$\{([A-Za-z_]\w*)\[@\]\}\"|\$\{([!#]?)([A-Za-z_]\w*)([^{}]*)\}|\$([A-Za-z_]\w*)")  # "${A[@]}", ${B..}, $B
 _VAR_ASSIGN_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\s;&|]*\])?(\+?)=(\(?)((?:\\[\s\S]|\$?\"(?:[^\"\\]|\\[\s\S])*\"|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|[^\s;&|<>()\"'`\\])*)")
@@ -1190,7 +1190,7 @@ _VAR_DFLT_RE = re.compile(r":?[-+=]")
 _VAR_SLICE_RE = re.compile(r":\s*(-?\d+)(?::\s*(-?\d+))?")
 _VAR_QUOTE_RE = re.compile(r"\\([\s\S])|'([^']*)'|\$'((?:[^'\\]|\\[\s\S])*)'|\$?\"((?:[^\"\\]|\\[\s\S])*)\"")
 _VAR_VALUES = 3
-_VAR_VIEWS = 9
+_VAR_VIEWS = 16
 _VAR_PASSES = 8
 _VAR_OPLEN = 2000
 _VAR_PATLEN = 256
