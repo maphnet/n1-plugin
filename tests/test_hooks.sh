@@ -463,6 +463,15 @@ globredos="A=$(printf 'a%.0s' $(seq 1990)); echo \${A#a*a*a*a*b}"
 t0=$SECONDS
 assert_eq "tail-worker denied multi-star glob operator pattern" 2 "$(tw_rc "$globredos")"
 assert_eq "tail-worker multi-star glob operator pattern fast" 1 "$(( SECONDS - t0 <= 2 ))"
+# N1-804 SEC: a bare `{`, an escaped `\}` or a quoted `}` in a `${NAME..}` extent fails closed (the reference was skipped or read with the wrong extent)
+for c in 'B=n1_review_pin; ${B:-{x}} a' 'B=n1_review_pin; ${B/{/x} a' 'B=n1_review_pin; ${B:-\}} a' \
+    'B=n1_review_pin; ${B//\}/x} a' 'B=n1_review_pin; ${B/"}"/x} a' "B=n1_review_pin; \${B/'}'/x} a" \
+    'B=n1_review_pin; ${B:-{x}} --confirmed' 'G=git; ${G:-{x}} push' 'echo ${U:-{x}}' 'B=${A:-{x}}; $B push'; do
+    assert_eq "tail-worker denied brace in variable extent: $c" 2 "$(tw_rc "$c")"
+done
+for c in 'B=echo; ${B} hi' 'echo ${HOME}' 'B=x; echo ${B:-"a b"}' 'B=x; echo ${B} {a,b}' 'git status; echo "${B:-x}"'; do
+    assert_eq "tail-worker allowed variable extent: $c" 0 "$(tw_rc "$c")"
+done
 assert_eq "tail-worker denied push after bare --" 2 "$(tw_rc "git -- push")"
 for c in "git status; echo push" "git -c k=v status" "git --no-pager diff"; do
     assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
