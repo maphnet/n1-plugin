@@ -813,6 +813,18 @@ for w in n1:pr-worker n1:tail-worker; do
     eq "n1-781 CR-6: $w allows file named export.sh after an apostrophe body" 0 "$(polx $w Bash "$(printf "git add export.sh && git commit -F- <<'E'\nit's\nE")")"
     eq "n1-781 TQ-1: $w denies nested unlexable body" 2 "$(polx $w Bash "$e")"
 done
+# N1-793: an empty delimiter (<<'' / <<-'' / <<"") ends the heredoc at the empty line, so the head after it lexes and is masked
+# (a quoted separator there no longer splits stages: allow) and a denied command after it is still checked (deny)
+for op in "<<''" "<<-''" '<<""'; do
+    d="$(printf "cat %s > f\nit's done\n\necho \"a;b\" 'tee | ok'" "$op")"
+    for w in n1:pr-worker n1:tail-worker; do
+        for r in "git -C 'a b' push" ". f" "cat f | tee \">;\" | ba\${x}sh"; do
+            eq "n1-793: $w denies after empty-delimiter heredoc ($op): $r" 2 "$(polx $w Bash "$(printf "x=ba; cat %s > f\nit's\n\n%s" "$op" "$r")")"
+        done
+        eq "n1-793: $w allows quoted separators after empty-delimiter heredoc ($op)" 0 "$(polx $w Bash "$d")"
+        eq "n1-793: $w denies EOF-terminated empty-delimiter heredoc, unterminated fails closed ($op)" 2 "$(polx $w Bash "$(printf "cat %s > f\nit's done" "$op")")"
+    done
+done
 # N1-792 (N1-781 SEC-1 follow-up): an unlexable heredoc body written by a literal receiver and then run with source or `.`
 # at command position (same line, a later line, inside { } or ( ), after an assignment or `time`, quoted or escaped) is denied
 pl="git -C 'a b' push # it's; x"
