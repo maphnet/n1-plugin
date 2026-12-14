@@ -844,8 +844,23 @@ for pre in "cat() { bash; }; cat <<'E'" "function tee { sh; }; tee f <<'E'" "ali
     c="$(printf "%s\n%s\nE" "$pre" "$pl")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC1: $w denies rebound or chained shell: $pre" 2 "$(polx $w Bash "$c")"; done
 done
-# N1-792 accepted false deny: preamble source in the same command as an unlexable heredoc body (command-position source)
-for w in n1:pr-worker n1:tail-worker; do eq "n1-792: $w denies source at command position with an unlexable body" 2 "$(polx $w Bash "$(printf "source ~/.n1/preamble.sh; git commit -F- <<'E'\nit's\nE")")"; done
+# N1-792: the literal preamble source (`~` or `$HOME` form, exact operand) is exempt from the command-position source check
+for pre in "source ~/.n1/preamble.sh; git commit -F- <<'E'" "source \$HOME/.n1/preamble.sh; git commit -F- <<'E'" \
+    ". ~/.n1/preamble.sh && git commit -F- <<'E'" "source \"\$HOME/.n1/preamble.sh\"; git commit -F- <<'E'" \
+    "source ~/.n1/preamble.sh; cat <<'E' > f"; do
+    c="$(printf "%s\nit's\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792: $w allows literal preamble source with an unlexable body: $pre" 0 "$(polx $w Bash "$c")"; done
+done
+# ... but not when the preamble is written in the same command, nor for any other sourced file or operand shape
+for pre in "source ~/.n1/preamble.sh; cat > ~/.n1/preamble.sh <<'E'" "source ~/.n1/preamble.sh; tee ~/.n1/preamble.sh <<'E'" \
+    "cat <<'E' > \$HOME/.n1/preamble.sh; source ~/.n1/preamble.sh" "source ~/.n1/preamble.sh; cp f ~/.n1/preamble.sh; cat <<'E'" \
+    "source ~/.n1/preamble.sh; cd ~/.n1; cat > preamble.sh <<'E'" "cat <<'E' >> ~/.n1/pre*; source ~/.n1/preamble.sh" \
+    "source ./other.sh; git commit -F- <<'E'" ". /tmp/f; git commit -F- <<'E'" "source ~/.n1/preamble.sh extra; git commit -F- <<'E'" \
+    "source ~/.n1/preamble.sh.bak; git commit -F- <<'E'" "source ~/.n1/other.sh; git commit -F- <<'E'" \
+    "source ~/.n1/preamble.sh; source ./f; git commit -F- <<'E'" "source \$HOME/.n1/\$X/preamble.sh; git commit -F- <<'E'"; do
+    c="$(printf "%s\nit's\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792: $w denies preamble write or other source with an unlexable body: $pre" 2 "$(polx $w Bash "$c")"; done
+done
 # N1-792 AC3: `.` and source outside command position stay allowed with an unlexable body (arguments, quoted title, file name, prose)
 for pre in "git add . && git commit -F- <<'E'" "cat <<'E' > f; echo . source" "gh pr create --title \"see . here\" --body-file - <<'E'" \
     "cat <<'E' > source.md" "jq . <<'E'" "cat <<'E' > f; grep -r source ." ; do

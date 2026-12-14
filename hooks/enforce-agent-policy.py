@@ -977,6 +977,10 @@ def _base(w: str) -> str:
 _FILE_WRITE_CMDS = {"cat", "tee", "jq", "git", "gh", "echo", "printf", "true", ":", "grep", "cd", "mkdir", "ls"}
 
 
+# N1-792: the only source/dot operand exempt from the heredoc source check (unquoted `~` or `$HOME`, or "$HOME" where `$` is masked to \x01)
+_PREAMBLE_RE = re.compile(r'(?:~|\$HOME)/\.n1/preamble\.sh|"\x01HOME/\.n1/preamble\.sh"')
+
+
 def _heredoc_literal_sink(masked_head: str) -> bool:
     """N1-781 (D1): True only when every stage that reads a heredoc body (a `<<` stage and every stage piped to or from it,
     `|` and `|&`; `||` is not a pipe) is a _literal_receiver without `<(`, `>(` or `$(`. Anything else, or no heredoc
@@ -988,7 +992,7 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
     parts = _SEP_KEEP_RE.split(masked)
     chains, cur = [], []
     pend, prev_empty, prev_sep = False, True, ""
-    cmd_words, writes = [], False
+    cmd_words, writes, exempt = [], False, 0
     for i in range(0, len(parts), 2):
         if i:
             sep = parts[i - 1]
@@ -1007,6 +1011,11 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
             k = 0  # N1-792: command word as in _worker_sink; `time` is a keyword that runs a builtin (`time source f`)
             while k < len(words) and (ASSIGN_RE.match(words[k]) or words[k] in _LEADING or words[k] in ("time", "-p")):
                 k += 1
+            pre = (k < len(words) and _base(words[k].strip("()")).lower() in (".", "source") and len(words) == k + 2
+                   and _PREAMBLE_RE.fullmatch(words[k + 1]) is not None)
+            if pre:
+                exempt += 1  # N1-792: the literal preamble source; the write check below keeps the file itself unwritten
+                continue
             if k < len(words):
                 cmd_words.append(words[k].strip("()"))
                 if re.search(r"\d*>(?!&)|(?<![\d>])>&(?![\d-])", parts[i]) or (
@@ -1014,6 +1023,8 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
                     writes = True  # SEC-1..3/CR-1: a file written here may be run later in this command
             if k < len(words) and _base(words[k].strip("()")).lower() in (".", "source"):
                 return False
+    if exempt and (masked.count("preamble.sh") != exempt or (writes and masked.count(".n1") != exempt)):
+        return False  # N1-792: preamble.sh named anywhere but the exempt operands (`> ~/.n1/preamble.sh`, `cp x ~/.n1/preamble.sh`); with a file write any other `.n1` path too
     if writes and any(re.search(r"[$`\x01]", w) or _base(w).lower() not in _FILE_WRITE_CMDS for w in cmd_words):
         return False  # fail closed: after a file write only known data commands, no expansion in a command word
     chains.append(cur)
