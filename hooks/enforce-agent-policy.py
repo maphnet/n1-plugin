@@ -1173,7 +1173,7 @@ def _doc_views(cmd: str):
 # substituted views. Every reference form is EVALUATED over each value of its name and the result substituted in every position,
 # with no command-position test: `${B:off:len}`, `${B#p}` `##` `%` `%%` (simple globs), `${B/p/r}` `//`, `${B^^}` `,,`, `${#B}`,
 # `${B:-w}` `-` `:+` `+` `:=` `=` (the value and the default word w, itself resolved; a name not set here yields w). Any other operator
-# on an assigned name (`${!B}`, `${B@Q}`, `${B?..}`, a `[..]` glob class, a nested `${`) and an array (`B=(..)`, `B[0]=x`) or append
+# on an assigned name (`${!B}`, `${B@Q}`, `${B?..}`, a `[..]` glob class) and an array (`B=(..)`, `B[0]=x`) or append
 # (`B+=x`) name in any form but `"${NAME[@]}"` over literal elements deny. Assignments are collected over the whole text until the
 # table stops changing (up to 8 passes; a reference before its assignment resolves too); an assignment that references only its
 # own name, `D=$D/x`, is read once, one that also reads another assigned name (`B=$B$C`) is re-evaluated each pass and
@@ -1182,9 +1182,13 @@ def _doc_views(cmd: str):
 # adds no value and keeps the earlier ones; ANSI-C `$'\xNN'` values are decoded. One view per combination of the distinct
 # references (product over 16, more than 3 distinct values for a referenced name, or output over 4*len(cmd)+4096 chars such as
 # A=$A$A doubling) fails closed. Residual: a value from `read`, `$(..)`, `printf -v`, `for B in ...` loop variables, namerefs, an earlier command or a file, and a value that still holds `$` or a backtick after expansion (`${X:-y}` with a runtime-only X, `$'\x24'`).
+# N1-804: on any name, assigned or not, a `${NAME` whose extent up to the first `}` holds a `{` (a nested `${` or a bare brace), a backslash, a backtick, `$[`, `$((`, `<(`, `>(`, a newline, a `$(` unless the whole extent is one `$(..)` default word built only from `[A-Za-z0-9_./:=,@%+ |-]`, `2>/dev/null` and single-quoted literals without parens, braces, quotes, `\`, backtick, `#`, `$`, `;`, `&`, `|`, `<`, `>` or newline and no `case` word (an allowlist, not a parse: double quotes, `case` patterns and nested parens deny), both `"` and `'`, or an odd number of either quote (a `}` inside any quote, escape or substitution) denies; the extent is not parsed further. Any operator on a positional or special parameter (`${1:-w}`, `${$/*/pu}`, `${?:+pu}`) or after a subscript of an unset name (`${U[0]:-w}`) denies: the default word would be substituted by bash.
 _VAR_TOK_RE = re.compile(r"\"\$\{([A-Za-z_]\w*)\[@\]\}\"|\$\{([!#]?)([A-Za-z_]\w*)([^{}]*)\}|\$([A-Za-z_]\w*)")  # "${A[@]}", ${B..}, $B
 _VAR_ASSIGN_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\s;&|]*\])?(\+?)=(\(?)((?:\\[\s\S]|\$?\"(?:[^\"\\]|\\[\s\S])*\"|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|[^\s;&|<>()\"'`\\])*)")
-_VAR_NESTED_RE = re.compile(r"\$\{[!#]?[A-Za-z_]\w*[^}]*\$\{")
+_VAR_EXT_RE = re.compile(r"\$\{[!#]?[A-Za-z_]\w*([^}]*)")  # N1-804: a `${NAME` reference and its extent up to the first `}`
+_VAR_SUBST_DFLT_RE = re.compile(r":?[-=?+]\$\((?!.*\bcase\b)(?:2>/dev/null|[A-Za-z0-9_./:=,@%+ |-]|'[^'(){}\"\\`#$;&|<>\n]*')*\)")  # N1-804: the only `$(..)` extent allowed: one `$(..)` default word of plain words, pipes, `2>/dev/null` and simple single-quoted literals (linear, no nested parens)
+_VAR_POS_DFLT_RE = re.compile(r"\$\{(?:[0-9]+(?![0-9])|[-@*#?$!])[^}A-Za-z_]")  # N1-804: any operator on a positional/special parameter (`${$/*/pu}`, `${?:+pu}`, `${1:-w}`): the result is not evaluated
+_VAR_SUBDFLT_RE = re.compile(r"\[[^\]]*\]:?[-+=]")
 _VAR_OPASSIGN_RE = re.compile(r"\$\{([A-Za-z_]\w*):?=")
 _VAR_DFLT_RE = re.compile(r":?[-+=]")
 _VAR_SLICE_RE = re.compile(r":\s*(-?\d+)(?::\s*(-?\d+))?")
@@ -1329,11 +1333,22 @@ def _var_op(v: str, rest: str) -> str:
     raise _VarBudget
 
 
+def _var_ext_unsafe(cmd: str) -> bool:
+    """N1-804: True when a `${NAME` extent shows that its first `}` is not the real terminator: a `{` (nested `${` included), a backslash, a backtick, `$[`/`$((`/`<(`/`>(`, a `$(` outside the `_VAR_SUBST_DFLT_RE` allowlist, both quote types, or an odd count of `"` or `'` (a `}` inside a quote, escape or substitution)."""
+    for m in _VAR_EXT_RE.finditer(cmd):
+        ext = m.group(1)
+        if any(c in ext for c in ("{", "\\", "`", "$[", "$((", "<(", ">(", "\n")) or ext.count('"') % 2 or ext.count("'") % 2 or ('"' in ext and "'" in ext):
+            return True
+        if "$(" in ext and not _VAR_SUBST_DFLT_RE.fullmatch(ext):  # allowlist, not a parser: anything outside the tiny `$(..)` grammar denies
+            return True
+    return False
+
+
 def _var_views(cmd: str):
     """N1-773: views of `cmd` with same-command assignments evaluated into every reference (operators included); raises _VarBudget when it cannot be resolved exactly within budget (fail closed)."""
     if "$" not in cmd:
         return []
-    if _VAR_NESTED_RE.search(cmd):
+    if _var_ext_unsafe(cmd) or _VAR_POS_DFLT_RE.search(cmd):
         raise _VarBudget
     cap = 4 * len(cmd) + 4096
     table: dict = {}
@@ -1345,6 +1360,8 @@ def _var_views(cmd: str):
         pre, name, rest = k
         dflt = _VAR_DFLT_RE.match(rest)
         if name not in tbl and name not in arrays and name not in opaque:
+            if _VAR_SUBDFLT_RE.match(rest):
+                raise _VarBudget  # `${U[0]:-w}`: bash substitutes w for an unset element
             return alts(rest[len(dflt.group()):], tbl) if dflt and not pre else None  # a name not set here: only the default word is known
         if pre == "!":
             raise _VarBudget

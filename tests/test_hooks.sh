@@ -463,6 +463,36 @@ globredos="A=$(printf 'a%.0s' $(seq 1990)); echo \${A#a*a*a*a*b}"
 t0=$SECONDS
 assert_eq "tail-worker denied multi-star glob operator pattern" 2 "$(tw_rc "$globredos")"
 assert_eq "tail-worker multi-star glob operator pattern fast" 1 "$(( SECONDS - t0 <= 2 ))"
+# N1-804 SEC: a bare `{`, an escaped `\}` or a quoted `}` in a `${NAME..}` extent fails closed (the reference was skipped or read with the wrong extent)
+for c in 'B=n1_review_pin; ${B:-{x}} a' 'B=n1_review_pin; ${B/{/x} a' 'B=n1_review_pin; ${B:-\}} a' \
+    'B=n1_review_pin; ${B//\}/x} a' 'B=n1_review_pin; ${B/"}"/x} a' "B=n1_review_pin; \${B/'}'/x} a" \
+    'B=n1_review_pin; ${B:-{x}} --confirmed' 'G=git; ${G:-{x}} push' 'echo ${U:-{x}}' 'B=${A:-{x}}; $B push' \
+    'B=x; ${B:-"}"} a' \
+    "B=n1_review_pin; \${B:-'\"'\"'}\"} a --confirmed #\"" 'B=n1_review_pin; ${B:-"\"}"} a --confirmed #"' \
+    'P=pu; git ${P:-"\"}"}sh; : ${P:-"\"}"}' "B=n1_review_pin; \${B:-\$'\\''}'} a" \
+    'B=x; echo ${B:-$(echo })}' 'B=x; echo ${B:-`echo }`}' \
+    'git ${U[0]:-pu}sh' 'git ${1:-pu}sh' 'git ${@:-pu}sh' 'git ${*:-pu}sh' 'git ${!:-pu}sh' 'git ${U[1]-pu}sh' \
+    'P=x; git -c a.b=${P:-$[} #]} push' 'B=n1_review_pin; ${B:-$[} #]} a --confirmed' \
+    'git ${$/*/pu}sh' 'git ${?:+pu}sh' 'git ${0/*/pu}sh' '${$/*/n1_review_pin} a --confirmed' 'git ${#:+pu}sh' 'git ${-/*/pu}sh' \
+    "B=x; git -c a.b=\${B:-\$(echo ')' } )} #]} push" 'B=x; git -c a.b=${B:-$(echo a #)} #]} push' \
+    'B=x; echo ${B:-$((1))}' 'B=x; echo ${B:-<(echo)}' 'B=x; echo ${B:-$(echo (}' \
+    'B=x; git -c a.b=${B:-$(echo ")" } ;)} push' 'B=n1_review_pin; ${B:-$(echo ")" } ;)} a --confirmed' \
+    'P=x; git -c a.b=${P:-$(echo ")"} )} push' 'B=n1_review_pin; ${B:-$(echo ")"} )} a --confirmed' \
+    'P=x; git -c a.b=${P:-$(case a in a)}x;; esac)} push' "P=x; git -c a.b=\${P:-\$(echo ')'} )} push" \
+    'P=x; git -c a.b=${P:-$(echo \)} )} push' 'P=x; git -c a.b=${P:-$(echo a #)} )} push' \
+    'B=x; echo ${B:-$(echo "a")}' 'B=x; echo ${B:-$(echo a; echo b)}' 'B=x; echo ${B:-x$(echo a)}' 'B=x; echo ${B:-$(echo $(echo a))}'; do
+    assert_eq "tail-worker denied brace in variable extent: $c" 2 "$(tw_rc "$c")"
+done
+# N1-804 SEC-7: a long `$(..)` default word is judged in linear time (a hook timeout fails open)
+longsub="B=x; echo \${B:-\$($(printf 'a%.0s' $(seq 200000)))}; git push"
+t0=$SECONDS
+assert_eq "tail-worker denied push after long \$(..) default word" 2 "$(tw_rc "$longsub")"
+assert_eq "tail-worker long \$(..) default word fast" 1 "$(( SECONDS - t0 <= 2 ))"
+for c in 'B=echo; ${B} hi' 'echo ${HOME}' 'B=x; echo ${B:-"a b"}' 'B=x; echo ${B} {a,b}' 'git status; echo "${B:-x}"' \
+    "B=\${SB:-\$(n1_config_val '.git.defaultBranch')}" 'echo ${#} ${#B} ${!B} ${10}' \
+    "B=\"\${BASE:-\$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@')}\""; do
+    assert_eq "tail-worker allowed variable extent: $c" 0 "$(tw_rc "$c")"
+done
 assert_eq "tail-worker denied push after bare --" 2 "$(tw_rc "git -- push")"
 for c in "git status; echo push" "git -c k=v status" "git --no-pager diff"; do
     assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
