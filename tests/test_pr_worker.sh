@@ -698,6 +698,10 @@ eq "n1-773 fix2: step 02 snippet extracted" 1 "$([ -n "$step2" ] && echo "$step2
 eq "n1-773 fix2: step 03 snippet extracted" 1 "$([ -n "$step3" ] && echo "$step3" | grep -q '##\*/' && echo 1 || echo 0)"
 eq "n1-773 fix2: pr-worker allows the step 02 create snippet" 0 "$(polx n1:pr-worker Bash "$step2")"
 eq "n1-773 fix2: pr-worker allows the step 03 pin snippet" 0 "$(polx n1:pr-worker Bash "$step3")"
+# N1-802: the n1-pr step 01 "Rules for tech-writer" snippet (cross-token view product 12) stays allowed
+step1="$(awk '/^### Rules for tech-writer/{f=1;next} f&&/^```bash/{b=1;next} b&&/^```/{exit} b' skills/n1-pr/steps/01-prepare.md)"
+eq "n1-802: step 01 rules snippet extracted" 1 "$([ -n "$step1" ] && echo "$step1" | grep -q 'RULES_DIR=' && echo "$step1" | grep -q 'BASE=' && echo 1 || echo 0)"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-802: $w allows the step 01 rules snippet" 0 "$(polx $w Bash "$step1")"; done
 for c in 'D=/tmp; D=$D/x; ls $D' 'DA=(--draft); gh pr create --title t "${DA[@]}"' 'U=https://x/pull/7; echo "${U##*/}"' 'X=a; echo ${X:-b} ${Y:-c}'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix2: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
 done
