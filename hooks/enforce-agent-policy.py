@@ -973,16 +973,22 @@ def _base(w: str) -> str:
     return re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1]
 
 
+# N1-792: command words allowed next to a file-writing literal receiver (data commands, none runs a file's lines)
+_FILE_WRITE_CMDS = {"cat", "tee", "jq", "git", "gh", "echo", "printf", "true", ":", "grep", "cd", "mkdir", "ls"}
+
+
 def _heredoc_literal_sink(masked_head: str) -> bool:
     """N1-781 (D1): True only when every stage that reads a heredoc body (a `<<` stage and every stage piped to or from it,
     `|` and `|&`; `||` is not a pipe) is a _literal_receiver without `<(`, `>(` or `$(`. Anything else, or no heredoc
     stage at all, is False: the caller then denies an unlexable body. Same stage split as _worker_sink, linear.
     N1-792: also False when any stage runs `source` or `.` at command position (`cat <<E > f; . ./f`): the body may reach a
-    shell through the written file. Only the command word counts; `.` and `source` as arguments or prose stay allowed."""
+    shell through the written file. When a stage writes a file (`>`, `>>`, `tee f`), every stage command word must also be a
+    _FILE_WRITE_CMDS member without expansion (`./f`, `$'source' f`, `trap`, `sed e f`, `make -f f` deny). Only the command word counts; `.` and `source` as arguments or prose stay allowed."""
     masked = re.sub(r"(?<=[<>])&|&(?=>)", " ", masked_head)  # already joined by _join_lines (N1-775)
     parts = _SEP_KEEP_RE.split(masked)
     chains, cur = [], []
     pend, prev_empty, prev_sep = False, True, ""
+    cmd_words, writes = [], False
     for i in range(0, len(parts), 2):
         if i:
             sep = parts[i - 1]
@@ -1001,8 +1007,15 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
             k = 0  # N1-792: command word as in _worker_sink; `time` is a keyword that runs a builtin (`time source f`)
             while k < len(words) and (ASSIGN_RE.match(words[k]) or words[k] in _LEADING or words[k] in ("time", "-p")):
                 k += 1
+            if k < len(words):
+                cmd_words.append(words[k].strip("()"))
+                if re.search(r"\d*>(?!&)|(?<![\d>])>&(?![\d-])", parts[i]) or (
+                        _base(words[k]) == "tee" and any(not w.startswith("-") for w in words[k + 1:])):
+                    writes = True  # SEC-1..3/CR-1: a file written here may be run later in this command
             if k < len(words) and _base(words[k].strip("()")).lower() in (".", "source"):
                 return False
+    if writes and any(re.search(r"[$`\x01]", w) or _base(w).lower() not in _FILE_WRITE_CMDS for w in cmd_words):
+        return False  # fail closed: after a file write only known data commands, no expansion in a command word
     chains.append(cur)
     if _REBIND_RE.search(masked) or any(_base(w) in (_SHELLS - {".", "source"}) | _INTERPS or _base(w).startswith("python")
                                        for w in re.findall(r"[^\s;&|<>()]+", masked)):

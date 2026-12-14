@@ -827,6 +827,15 @@ for post in "source f" ". ./f" "{ source f; }"; do
     c="$(printf "cat <<'E' > f\n%s\nE\n%s" "$pl" "$post")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC2: $w denies body sourced on a later line: $post" 2 "$(polx $w Bash "$c")"; done
 done
+# N1-792 fix cycle 1 (SEC-1..3, CR-1): after a file-writing literal receiver only known data commands may follow; a path run,
+# an expansion-built command word, a code-string builtin and a program that runs file lines deny
+for pre in "cat <<'E' > f; chmod +x f; ./f" "cat <<'E' > f; /tmp/f" "cat <<'E' > f; \$'source' f" "cat <<'E' > f; \$'\\x2e' f" \
+    "cat <<'E' > f; \$\"source\" f" "cat <<'E' > f; \$(printf source) f" "cat <<'E' > f; \`echo .\` f" \
+    "cat <<'E' > f; \"\$(printf source)\" f" "cat <<'E' > f; trap '. ./f' EXIT" "cat <<'E' > f; PS4='\$(. ./f)'; set -x; :" \
+    "cat <<'E' > f; let 'y=a[\$(. ./f)]'" "cat <<'E' > f; sed e f" "cat <<'E' > f; make -f f" "tee f <<'E'; ./f"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 SEC: $w denies file written then run: $pre" 2 "$(polx $w Bash "$c")"; done
+done
 # N1-792 AC1 (pinned, denied since N1-781): a literal receiver word rebound to a shell named in plain text, and a body routed to
 # a shell through another chain
 for pre in "cat() { bash; }; cat <<'E'" "function tee { sh; }; tee f <<'E'" "alias cat=bash; cat <<'E'" \
