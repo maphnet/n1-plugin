@@ -1193,6 +1193,7 @@ _VAR_VALUES = 3
 _VAR_VIEWS = 9
 _VAR_PASSES = 8
 _VAR_OPLEN = 2000
+_VAR_PATLEN = 256
 
 
 class _VarBudget(Exception):
@@ -1230,8 +1231,10 @@ def _var_refs(text: str) -> set:
 
 
 def _var_glob(p: str):
-    """Regex for a simple glob (`*`, `?`, literals); a class, escape, quote or expansion in it is not evaluated (fail closed)."""
-    if re.search(r"[\[\]\\$`'\"()]", p):
+    """Regex for a simple glob (at most one `*`, `?`, literals; up to _VAR_PATLEN chars); a class, escape, quote or expansion
+    in it, a second `*` or a longer pattern is not evaluated (fail closed). N1-801: each extra `*` multiplies the backtracking
+    cost by the value length, and a hook timeout fails open."""
+    if len(p) > _VAR_PATLEN or p.count("*") > 1 or re.search(r"[\[\]\\$`'\"()]", p):
         raise _VarBudget
     return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p), re.S)
 

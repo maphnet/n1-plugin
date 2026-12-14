@@ -721,6 +721,16 @@ for c in 'B=xmerge; echo ${B:1}' 'N=7; echo ${N:-1} ${U:-x}' 'B=xgit; echo "${B:
     for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix3: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
 done
 eq "n1-773 fix3: pr-worker allows an evaluated literal PR URL operator" 0 "$(polx n1:pr-worker Bash "PR_URL='https://x/pull/7'; n1_review_pin set \${PR_URL##*/}")"
+# N1-801: a glob operator pattern with more than one `*` or over 256 chars fails closed fast (backtracking; a hook timeout fails open)
+A801="A=$(printf 'a%.0s' $(seq 1990))"
+for c in "$A801; echo \${A#a*a*a*a*b}" "$A801; echo \${A%%a*a*b}" "$A801; echo \${A//a*a*b/x}" "$A801; echo \${A#$(printf '?%.0s' $(seq 300))*}"; do
+    t0=$SECONDS; eq "n1-801: pr-worker denies over-limit glob pattern: ${c:1993:40}" 2 "$(polx n1:pr-worker Bash "$c")"
+    eq "n1-801: pr-worker decides over-limit glob pattern within 2s: ${c:1993:40}" 1 "$(( SECONDS - t0 <= 2 ))"
+done
+for c in "$A801; echo \${A#a*b}" "$A801; echo \${A//*b/x}" "$A801; echo \${A%%*b}"; do
+    t0=$SECONDS; eq "n1-801: pr-worker allows single-star glob on a long value: ${c:1993:40}" 0 "$(polx n1:pr-worker Bash "$c")"
+    eq "n1-801: pr-worker decides single-star glob on a long value within 2s: ${c:1993:40}" 1 "$(( SECONDS - t0 <= 2 ))"
+done
 # N1-773 benign variables stay allowed for a main session and a non-restricted persona
 eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
 # N1-773: benign variables stay allowed (substituted views hold no denied command)

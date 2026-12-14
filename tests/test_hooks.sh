@@ -458,6 +458,11 @@ pushchain="git $(printf -- '--no-pager%s ' $(seq 45))push"
 t0=$SECONDS
 assert_eq "tail-worker denied push after long --word option chain" 2 "$(tw_rc "$pushchain")"
 assert_eq "tail-worker push after long --word option chain fast" 1 "$(( SECONDS - t0 <= 2 ))"
+# N1-801: a multi-star glob operator pattern on a long same-command value fails closed fast (a hook timeout fails open)
+globredos="A=$(printf 'a%.0s' $(seq 1990)); echo \${A#a*a*a*a*b}"
+t0=$SECONDS
+assert_eq "tail-worker denied multi-star glob operator pattern" 2 "$(tw_rc "$globredos")"
+assert_eq "tail-worker multi-star glob operator pattern fast" 1 "$(( SECONDS - t0 <= 2 ))"
 assert_eq "tail-worker denied push after bare --" 2 "$(tw_rc "git -- push")"
 for c in "git status; echo push" "git -c k=v status" "git --no-pager diff"; do
     assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
