@@ -341,6 +341,18 @@ rm -rf "$T516"
 has "N1-516: single ID keeps the existing Steps" 'One ID: that ID is `<ID>`; follow the Steps below.' "$R/SKILL.md"
 line_has "N1-516: 2+ IDs read the list step" 'Two or more IDs' 'skills/n1-refine/steps/00-list.md' "$R/SKILL.md"
 
+# --- N1-820: a single quote in the argument stops before any shell snippet
+# Catches: the rule dropped, losing its STOP, moved below the Input fence, or the fence placeholder changed.
+line_has "N1-820: Input rejects a single quote and stops" 'If the argument contains a single quote' '**STOP** before running any shell snippet' "$R/SKILL.md"
+has "N1-820: argument enters the fence only as the placeholder" 'Never place the argument in a fence except as the single-quoted placeholder' "$R/SKILL.md"
+INPUT820=$(awk '/^## Input/{i=1} i' "$R/SKILL.md")
+Q820=$(printf '%s\n' "$INPUT820" | grep -nF -m1 'If the argument contains a single quote' | cut -d: -f1)
+F820=$(printf '%s\n' "$INPUT820" | grep -n -m1 '^```bash' | cut -d: -f1)
+[ -n "$Q820" ] && [ -n "$F820" ] && [ "$Q820" -lt "$F820" ] && echo "PASS: N1-820: quote rule precedes the Input fence" \
+    || { echo "FAIL: N1-820: quote rule not before the Input fence"; FAIL=1; }
+printf '%s\n' "$INPUT820" | awk '/^```bash/{b=1;next} b&&/^```/{exit} b' | grep -qF "'<argument without --investigate and --all>'" \
+    && echo "PASS: N1-820: Input fence keeps the exact placeholder" || { echo "FAIL: N1-820: Input fence placeholder changed"; FAIL=1; }
+
 # --- N1-516: ordering (00-list.md + n1_queue_waves)
 # Catches: the cycle line in 00-list.md drifting from what n1_queue_waves prints, so the cycle is never recognized.
 Q=skills/n1-refine/steps/00-list.md

@@ -27,7 +27,7 @@ If the output shows `N1_NOT_CONFIGURED` — N1 is not configured. Tell the user:
 
 ## Input
 
-`INVESTIGATE=true` when the argument contains `--investigate` (with several tickets it applies to each); strip the flag. `ALL=true` when it contains `--all` (a bare call lists in-progress need-refine tickets too; ignored when IDs are given); strip it too. Empty argument after both flags are stripped (a bare `/n1:n1-refine`): read `<N1_ROOT>/skills/n1-refine/steps/00-pick.md` and follow it instead of the rest of this section. Otherwise the argument holds one or more ticket IDs or tracker URLs, separated by spaces or commas; resolve each, drop duplicates (first kept):
+`INVESTIGATE=true` when the argument contains `--investigate` (with several tickets it applies to each); strip the flag. `ALL=true` when it contains `--all` (a bare call lists in-progress need-refine tickets too; ignored when IDs are given); strip it too. Empty argument after both flags are stripped (a bare `/n1:n1-refine`): read `<N1_ROOT>/skills/n1-refine/steps/00-pick.md` and follow it instead of the rest of this section. If the argument contains a single quote, say "n1-refine takes ticket IDs or tracker URLs, separated by spaces or commas." and **STOP** before running any shell snippet. Never place the argument in a fence except as the single-quoted placeholder in the snippet below. Otherwise the argument holds one or more ticket IDs or tracker URLs, separated by spaces or commas; resolve each, drop duplicates (first kept):
 
 ```bash
 source ~/.n1/preamble.sh
