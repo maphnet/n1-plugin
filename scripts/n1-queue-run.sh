@@ -1077,7 +1077,12 @@ final_pr() {
         IFS=$'\t' read -r ost obase _ <<< "$(n1_queue_pr_view "$old")"
         ohead=$(timeout -k 30 30 gh pr view --json headRefName -q .headRefName -- "$old" </dev/null 2>/dev/null)
         if [ "$ost" = MERGED ] && [ "$obase" = "$def" ] && [ "$ohead" = "$SB" ]; then
-            case "$onote" in merged*) ;; *) onote="merged (outside the runner)" ;; esac
+            # N1-429: keep a runner-written merge note (also after body-not-refreshed); a queued merge (:1001) is a runner merge
+            case "$onote" in
+                merged*|*"; merged"*) ;;
+                *"waits: merge-pending"*) onote="merged (merge queue)" ;;
+                *) onote="merged (outside the runner)" ;;
+            esac
             n1_queue_final_pr_set "$QUEUE" "$REPO" "$old" "$odc" "$omg" "$onote" || echo "final PR: $REPO not recorded in queue.md"
             ev final_pr_opened ticket="$SBID" pr="$old" reason="$odc mergeable=$omg"
             echo "final PR: $REPO -> $old ($onote)"
