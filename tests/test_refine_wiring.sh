@@ -121,7 +121,7 @@ line_has "n1-brainstorm never re-asks refined decisions" '**Refined decisions:**
 # --- Task 6: n1-refine dispatcher + fetch
 R=skills/n1-refine
 has "refine skill named" 'name: n1-refine' "$R/SKILL.md"
-has "refine argument-hint" 'argument-hint: "[<ticket-id>...] [--investigate]"' "$R/SKILL.md"
+has "refine argument-hint" 'argument-hint: "[<ticket-id>...] [--investigate] [--all]"' "$R/SKILL.md"
 has "refine requires a ticket ID" 'Run `/n1:n1-ticket` first' "$R/SKILL.md"
 has "refine documents queue-plan order" 'Run refine before `n1-queue --plan`' "$R/SKILL.md"
 has "fetch disables enrichment" 'enrichmentEnabled=false' "$R/steps/01-fetch.md"
@@ -328,13 +328,13 @@ ROOT=$(pwd)
 T516=$(mktemp -d)
 printf '{"tracker":{"prefix":"N1"}}\n' > "$T516/config.json"
 SNIP=$(awk '/^## Input/{i=1} i&&/^```bash/{b=1;next} b&&/^```/{exit} b' "$R/SKILL.md" | grep -v 'preamble.sh' \
-    | sed "s|'<argument without --investigate>'|'N1-3, https://x.atlassian.net/browse/N1-3 foo * N1-1'|")
+    | sed "s|'<argument without --investigate and --all>'|'N1-3, https://x.atlassian.net/browse/N1-3 foo * N1-1'|")
 OUT=$(cd "$T516" && N1_HOME="$T516" bash -c "source '$ROOT/lib/validation.sh'; $SNIP" 2>&1)
 case "$OUT" in *"IDS= N1-3 N1-1"*) echo "PASS: N1-516: list split, URL and key deduped, user order kept";; *) echo "FAIL: N1-516: list parse got: $OUT"; FAIL=1;; esac
 case "$OUT" in *"ignored:foo"*) echo "PASS: N1-516: non-ticket element ignored, list continues";; *) echo "FAIL: N1-516: non-ticket element"; FAIL=1;; esac
 case "$OUT" in *"ignored:*"*) echo "PASS: N1-516: no globbing of list elements";; *) echo "FAIL: N1-516: list element globbed"; FAIL=1;; esac
 SNIP1=$(awk '/^## Input/{i=1} i&&/^```bash/{b=1;next} b&&/^```/{exit} b' "$R/SKILL.md" | grep -v 'preamble.sh' \
-    | sed "s|'<argument without --investigate>'|'N1-7'|")
+    | sed "s|'<argument without --investigate and --all>'|'N1-7'|")
 OUT1=$(cd "$T516" && N1_HOME="$T516" bash -c "source '$ROOT/lib/validation.sh'; $SNIP1" 2>&1)
 [ "$OUT1" = "IDS= N1-7" ] && echo "PASS: N1-516: single ID resolves alone" || { echo "FAIL: N1-516: single ID got: $OUT1"; FAIL=1; }
 rm -rf "$T516"
@@ -619,7 +619,17 @@ has "N1-711: nothing before approval" 'Nothing is refined and nothing is written
 lacks "N1-758: pick gate reads no op config" '.tracker.operations' "$PK"
 lacks "N1-758: pick gate reads no versionMcp" 'versionMcp' "$PK"
 has "N1-758: pick search uses jcm_searchIssues" 'jcm_searchIssues' "$PK"
-has "N1-711: search is need-refine and open" 'labels = "need-refine" AND statusCategory != Done' "$PK"
+has "N1-819: default search is open (To Do category or todo status)" 'labels = "need-refine" AND (statusCategory = "To Do" OR status = "<todo_status>")' "$PK"
+has "N1-819: empty todo_status falls back to category alone" 'with an empty `todo_status`, use `statusCategory = "To Do"` alone' "$PK"
+has "N1-819: todo_status escaped" 'escape `\` and `"` in `todo_status`' "$PK"
+has "N1-819: step 1 echoes todo_status" 'todo_status=$(n1_config_val '"'"'.tracker.statuses.todo'"'"'' "$PK"
+has "N1-819: --all search is non-Done" 'labels = "need-refine" AND statusCategory != Done' "$PK"
+has "N1-819: default empty message names --all" 'Pass --all to include in-progress tickets' "$PK"
+has "N1-819: default count line" '<N> open tickets labeled need-refine.' "$PK"
+has "N1-819: --all count line" '<N> non-Done tickets labeled need-refine (--all).' "$PK"
+line_has "N1-819: argument-hint has --all" 'argument-hint:' '--all' skills/n1-refine/SKILL.md
+line_has "N1-819: description has --all" 'description:' '--all' skills/n1-refine/SKILL.md
+line_has "N1-819: Input strips --all" '`ALL=true`' 'strip it too' skills/n1-refine/SKILL.md
 has "N1-711: search capped at 50" 'maxResults 50' "$PK"
 has "N1-711: pick search pages before filtering" 'Fetch every page before any filtering' "$PK"
 has "N1-711: service clause helper" 'n1_groom_service_clause' "$PK"
