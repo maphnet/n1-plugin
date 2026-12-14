@@ -1446,8 +1446,8 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     return False
 
 
-# N1-645 SEC-3: local-testing-worker never pushes or opens/comments on a PR (ci-worker pushes, so not in TAIL_DENY_RE scope); N1-799: option tokens are -[\w-]+ and a -c/-C value never starts with -[\w-], so alternatives are disjoint (one parse each, see TAIL_DENY_RE)
-_LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?:[^\s-]\S*|-(?![\w-])\S*)|-[\w-]+(?:=\S+)?))*\s+push\b|\bgh(?:\s+(?:(?:-R|--repo)\s+\S+|-[\w-]+=\S+))*\s+pr\s+(?:create|comment)\b")
+# N1-645 SEC-3: local-testing-worker never pushes or opens/comments on a PR (ci-worker pushes, so not in TAIL_DENY_RE scope); N1-799: option tokens are -[\w-]+ and a -c/-C value is any token the generic option branch cannot consume whole, so alternatives are disjoint (one parse each, see TAIL_DENY_RE)
+_LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?!-[\w-]+(?:=\S+)?(?!\S))\S+|-[\w-]+(?:=\S+)?))*\s+push\b|\bgh(?:\s+(?:(?:-R|--repo)\s+\S+|-[\w-]+=\S+))*\s+pr\s+(?:create|comment)\b")
 
 
 def _tail_git_push(cmd: str) -> bool:
