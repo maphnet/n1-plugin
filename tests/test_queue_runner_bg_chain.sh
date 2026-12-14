@@ -360,6 +360,7 @@ test_bg_chain_reconcile() {
     tmp=$(mktemp -d); chain_restart_setup "$tmp" launched
     assert_eq "reconcile-launched: exit 0" 0 "$(run_bg_queue "$tmp")"
     assert_eq "reconcile-launched: no finish launch" 0 "$(count_x "$tmp/fake/events" 'launch n1-bgq-T-A-1-fin')"
+    assert_eq "reconcile-launched: wait-start line logged" 1 "$(grep -c 'T-A chain: waiting for fin session n1-bgq-T-A-1-fin (marker=launched' "$tmp/output.txt" || true)"
     rm -rf "$tmp"
     # Outcome already merged (runner died before the sync): the sync is retried and its failure recorded.
     tmp=$(mktemp -d); chain_restart_setup "$tmp" launched
@@ -379,6 +380,25 @@ test_bg_chain_reconcile() {
     assert_eq "reconcile-live: halts (exit 2)" 2 "$(run_bg_queue "$tmp")"
     assert_eq "reconcile-live: stop attempted" 1 "$(grep -c 0000000f "$tmp/fake/stopped" || true)"
     assert_eq "reconcile-live: next ticket not launched" 0 "$(count_x "$tmp/fake/events" 'launch n1-bgq-T-B-2')"
+    rm -rf "$tmp"
+    # N1-791: done-marker rows whose Outcome is already merged never wait for a (stale) live -fin session,
+    # so the pending row after them launches however many such rows precede it.
+    tmp=$(mktemp -d); local t i=0
+    mk_bg "$tmp" bgq "T-A:done" "T-B:done" "T-C:done" "T-D:working done"; chain_setup "$tmp" true true
+    n1_write_frontmatter "$tmp/queue.md" run_id R1
+    for t in T-A T-B T-C; do
+        i=$((i + 1)); n1_queue_row_status "$tmp/queue.md" "$i" pr
+        printf '| %s | 2026-01-01T00:00:00Z | | merged | https://github.com/o/r/pull/%s | 0000000%s |\n' "$t" "$i" "$i" >> "$tmp/queue.md"
+        mkdir -p "$tmp/n1home/memory/$t"; gh_overview "$tmp/n1home/memory/$t/overview.md" "$i"
+        n1_write_frontmatter "$tmp/n1home/memory/$t/overview.md" queue_run_id R1
+        printf 'R1\ndone\n' > "$tmp/.chained-$t"
+        printf '/n1:n1-finish %s chained\n' "$t" > "$tmp/fake/prompt.n1-bgq-$t-$i-fin"; echo "0000001$i" > "$tmp/fake/id.n1-bgq-$t-$i-fin"
+        echo working > "$tmp/fake/states.$t.fin"
+    done
+    assert_eq "reconcile-done-merged: exit 0" 0 "$(run_bg_queue "$tmp")"
+    assert_eq "reconcile-done-merged: pending row launched" 1 "$(count_x "$tmp/fake/events" 'launch n1-bgq-T-D-4')"
+    assert_eq "reconcile-done-merged: each merged row logged as evaluated" 3 "$(grep -c 'chain: already evaluated (marker=done)' "$tmp/output.txt" || true)"
+    assert_eq "reconcile-done-merged: no reconcile wait" 0 "$(grep -c 'chain: waiting for fin session' "$tmp/output.txt" || true)"
     rm -rf "$tmp"
 }
 
