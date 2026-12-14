@@ -238,7 +238,7 @@ n1_queue_child_open_pr() {
 }
 
 n1_queue_child_merged_pr() {
-    # Usage: n1_queue_child_merged_pr <ticket> <n1-home> <repo-path> <start-epoch> — N1-638: URL of a MERGED same-repo PR
+    # Usage: n1_queue_child_merged_pr <ticket> <n1-home> <repo-path> <start-epoch> [<queue.md>] — N1-419: <queue.md> goes to n1_queue_pr_in_repo; N1-638: URL of a MERGED same-repo PR
     # of the child's run, or nothing. Called where a worker stopped or timed out without a terminal overview step and
     # n1_queue_child_open_pr found nothing (its PR may have merged; a squash merge leaves no ancestry, so PR state decides).
     # Candidates: --head <newest envelope branch>, --head <ticket>, then a title search for "[<ticket>]" (a worker that
@@ -248,7 +248,7 @@ n1_queue_child_merged_pr() {
     # <start-epoch> (CX-1: a PR of an earlier run that merged during this run is not this run's; a retry that resumed an
     # older PR keeps its failed path).
     # Empty or non-numeric start: nothing (fail closed). gh errors: nothing (callers keep their failed path).
-    local t="$1" h="$2" repo="$3" start="${4:-}" b seen="" out="" url at cr title ep
+    local t="$1" h="$2" repo="$3" start="${4:-}" q="${5:-}" b seen="" out="" url at cr title ep
     local f='.[] | select((.isCrossRepository | not) and .state == "MERGED" and (.mergedAt // "") != "") | [.url, .mergedAt, (.createdAt // ""), .title] | @tsv'
     [ -d "$repo" ] && [[ "$start" =~ ^[0-9]+$ ]] && [[ "$t" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
     for b in "$(_n1_queue_envelope_branch "$(ls -t "$h/memory/$t/telemetry/raw/steps/"*.jsonl 2>/dev/null | head -1)")" "$t"; do
@@ -267,7 +267,7 @@ n1_queue_child_merged_pr() {
             ep=$(date -u -d "$ep" +%s 2>/dev/null || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$ep" +%s 2>/dev/null) || continue 2
             [[ "$ep" =~ ^[0-9]+$ ]] && [ "$ep" -ge "$start" ] || continue 2
         done
-        n1_queue_pr_in_repo "$url" "$repo" || continue
+        n1_queue_pr_in_repo "$url" "$repo" "$q" || continue
         printf '%s' "$url"; return 0
     done <<< "$out"
     return 0
@@ -506,25 +506,37 @@ n1_queue_pr_view() {
 }
 
 n1_queue_repo_nwo() {
-    # Usage: n1_queue_repo_nwo <repo-dir> — N1-609: "<owner>/<name>" of the checkout's GitHub repo. Retries like
+    # Usage: n1_queue_repo_nwo <repo-dir> [<queue.md>] — N1-609: "<owner>/<name>" of the checkout's GitHub repo. Retries like
     # n1_queue_pr_state (3 attempts, 2s/4s backoff), so one flaky read does not end story_merge as pr-state-unreadable.
     # Prints nothing for a missing dir (no gh call) or on a persistent gh error.
+    # N1-419: the checkout's remotes are child-editable. With <queue.md>, the owner/name the runner recorded for <repo-dir>
+    # in ## Story Branches before any child launched is compared with the fresh read: a difference (or an unreadable
+    # table) prints nothing on stdout, names both values on stderr and returns 2. No recorded value: the fresh read.
     [ -d "$1" ] || return 0
-    local attempt out
+    local attempt out="" rec=""
     for attempt in 1 2 3; do
         out=$(cd "$1" 2>/dev/null && timeout -k 30 30 gh repo view --json nameWithOwner -q .nameWithOwner </dev/null 2>/dev/null) || out=""
-        [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+        [ -n "$out" ] && break
         [ "$attempt" -lt 3 ] && sleep $((attempt * 2))
     done
-    return 0
+    [ -n "$out" ] || return 0
+    if [ -n "${2:-}" ]; then
+        rec=$(n1_queue_story_nwo_get "$2" "$1") \
+            || { echo "n1-queue: ## Story Branches unreadable in $2 (duplicate heading)" >&2; return 2; }
+    fi
+    if [ -n "$rec" ] && [ "$rec" != "$out" ]; then
+        echo "n1-queue: repo identity changed for $1: recorded $rec, fresh $out" >&2; return 2
+    fi
+    printf '%s\n' "$out"
 }
 
 n1_queue_pr_in_repo() {
-    # Usage: n1_queue_pr_in_repo <pr-url> <repo-dir> — N1-609: 0 only when the PR URL's owner/name equals the checkout's
+    # Usage: n1_queue_pr_in_repo <pr-url> <repo-dir> [<queue.md>] — N1-609: 0 only when the PR URL's owner/name equals the checkout's
     # GitHub repo (the story_merge pr-repo-mismatch check). An unreadable repo (empty nwo) fails closed. The URL is
-    # child-writable, so a recorded merge must not trust it without this.
+    # child-writable, so a recorded merge must not trust it without this. N1-419: <queue.md> goes to n1_queue_repo_nwo;
+    # a changed repo identity (status 2) fails closed.
     local nwo
-    nwo=$(n1_queue_repo_nwo "$2"); [ -n "$nwo" ] || return 1
+    nwo=$(n1_queue_repo_nwo "$2" "${3:-}") && [ -n "$nwo" ] || return 1
     [ "$(_n1_queue_pr_repo "$1")" = "$nwo" ]
 }
 
@@ -1045,46 +1057,67 @@ n1_queue_story_branch_ensure() {
 }
 
 n1_queue_story_branch_set() {
-    # Usage: n1_queue_story_branch_set <queue.md> <repo> <branch>
-    # N1-290: upserts <repo>'s row in the "## Story Branches" table ("| Repo | Branch |"; Repo is the Plan row's
+    # Usage: n1_queue_story_branch_set <queue.md> <repo> <branch> [<nwo>]
+    # N1-290: upserts <repo>'s row in the "## Story Branches" table ("| Repo | Branch | Repo nwo |"; Repo is the Plan row's
     # Repo cell, so N1-291/292 join on it). A file without the section gets it inserted before ## Runs, which stays
     # last. Repo cell sanitized; a branch the sanitizer would alter is refused. Fails closed (returns 1, file untouched) on more than one "## Story Branches" heading
     # or no "## Runs" line.
-    local file="$1" n repo branch tmp
+    # N1-419: <nwo> is the repo's GitHub owner/name, written once: a recorded value is kept and the passed one ignored, so a
+    # --run resume never replaces it with a read from a remote a child may have edited. A <nwo> the sanitizer would alter is
+    # refused. Without <nwo> and without a recorded value the row has no third cell (as before).
+    local file="$1" n repo branch nwo tmp
     [ -f "$file" ] || return 1
     n=$(grep -c '^## Story Branches$' "$file" || true)
     { [ "$n" -le 1 ] && grep -q '^## Runs$' "$file"; } || return 1
     repo=$(_n1_queue_sanitize_cell "$2"); branch=$(_n1_queue_sanitize_cell "$3")
     [ "$branch" = "$3" ] || return 1   # a cell that would differ from the pushed ref is never recorded
+    nwo=$(n1_queue_story_nwo_get "$file" "$2") || return 1
+    if [ -z "$nwo" ]; then nwo=$(_n1_queue_sanitize_cell "${4:-}"); [ "$nwo" = "${4:-}" ] || return 1; fi
     tmp=$(mktemp "${file}.XXXXXX")
-    has="$n" repo="$repo" branch="$branch" awk '
-        BEGIN { FS = "|"; r = ENVIRON["repo"]; row = "| " r " | " ENVIRON["branch"] " |" }
+    has="$n" repo="$repo" branch="$branch" nwo="$nwo" awk '
+        BEGIN { FS = "|"; r = ENVIRON["repo"]; row = "| " r " | " ENVIRON["branch"] " |"; if (ENVIRON["nwo"] != "") row = row " " ENVIRON["nwo"] " |" }
         ENVIRON["has"] == 0 && /^## Runs$/ {
-            print "## Story Branches"; print "| Repo | Branch |"; print "|------|--------|"; print row; print ""
+            print "## Story Branches"; print "| Repo | Branch | Repo nwo |"; print "|------|--------|----------|"; print row; print ""
         }
         /^## Story Branches$/ { f = 1; print; next }
         f && /^## / { f = 0 }
-        f && /^\|[[:space:]]*:?-/ { print; print row; next }
+        f && ENVIRON["nwo"] != "" && /^\|[[:space:]]*Repo[[:space:]]*\|[[:space:]]*Branch[[:space:]]*\|[[:space:]]*$/ { print "| Repo | Branch | Repo nwo |"; next }
+        f && /^\|[[:space:]]*:?-/ { if (ENVIRON["nwo"] != "" && NF == 4) print "|------|--------|----------|"; else print; print row; next }
         f && NF >= 4 { c = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); if (c == r) next }
         { print }' "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; false; }
+}
+
+_n1_queue_story_cell() {
+    # Usage: _n1_queue_story_cell <queue.md> <repo> <field> — the <field> (awk -F'|' index: 3 Branch, 4 Repo nwo) of
+    # <repo>'s "## Story Branches" row. No file, section or row prints nothing with status 0. More than one
+    # "## Story Branches" heading, or more than one row for <repo>, fails closed (nothing, status 1).
+    [ -f "$1" ] || return 0
+    local n; n=$(grep -c '^## Story Branches$' "$1" || true)
+    [ "$n" -le 1 ] || return 1
+    r="$(_n1_queue_sanitize_cell "$2")" awk -F'|' -v c="$3" '
+        BEGIN { r = ENVIRON["r"] }
+        /^## Story Branches$/ { f = 1; next }
+        /^## / { f = 0 }
+        f && NF >= 4 {
+            a = $2; b = $c
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", a); gsub(/^[[:space:]]+|[[:space:]]+$/, "", b)
+            if (a == r) { if (++k == 1) v = b }
+        }
+        END { if (k > 1) exit 1; if (k == 1) print v }' "$1"
 }
 
 n1_queue_story_branch_get() {
     # Usage: n1_queue_story_branch_get <queue.md> <repo>
     # N1-290: prints the "## Story Branches" branch for <repo>. No file, section or row (tag mode, plans made before
     # N1-290) prints nothing with status 0. More than one "## Story Branches" heading fails closed (nothing, status 1).
-    [ -f "$1" ] || return 0
-    local n; n=$(grep -c '^## Story Branches$' "$1" || true)
-    [ "$n" -le 1 ] || return 1
-    r="$(_n1_queue_sanitize_cell "$2")" awk -F'|' '
-        BEGIN { r = ENVIRON["r"] }
-        /^## Story Branches$/ { f = 1; next }
-        /^## / { f = 0 }
-        f && NF >= 4 {
-            a = $2; b = $3
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", a); gsub(/^[[:space:]]+|[[:space:]]+$/, "", b)
-            if (a == r) { print b; exit }
-        }' "$1"
+    _n1_queue_story_cell "$1" "$2" 3
+}
+
+n1_queue_story_nwo_get() {
+    # Usage: n1_queue_story_nwo_get <queue.md> <repo>
+    # N1-419: prints the GitHub owner/name the runner recorded for <repo> at story-branch setup (3rd cell, "Repo nwo").
+    # A row without the cell (queues set up before N1-419) prints nothing with status 0. Fails closed like the branch getter.
+    _n1_queue_story_cell "$1" "$2" 4
 }
 
 n1_queue_final_pr_set() {
@@ -1109,7 +1142,8 @@ n1_queue_final_pr_set() {
         }
         /^## Final PRs$/ { f = 1; print; next }
         f && /^## / { f = 0 }
-        f && /^\|[[:space:]]*:?-/ { print; print row; next }
+        f && ENVIRON["nwo"] != "" && /^\|[[:space:]]*Repo[[:space:]]*\|[[:space:]]*Branch[[:space:]]*\|[[:space:]]*$/ { print "| Repo | Branch | Repo nwo |"; next }
+        f && /^\|[[:space:]]*:?-/ { if (ENVIRON["nwo"] != "" && NF == 4) print "|------|--------|----------|"; else print; print row; next }
         f && NF >= 7 { c = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); if (c == r) next }
         { print }' "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; false; }
 }
@@ -1170,7 +1204,8 @@ n1_queue_pred_set() {
         }
         /^## Predecessor$/ { f = 1; print; next }
         f && /^## / { f = 0 }
-        f && /^\|[[:space:]]*:?-/ { print; print row; next }
+        f && ENVIRON["nwo"] != "" && /^\|[[:space:]]*Repo[[:space:]]*\|[[:space:]]*Branch[[:space:]]*\|[[:space:]]*$/ { print "| Repo | Branch | Repo nwo |"; next }
+        f && /^\|[[:space:]]*:?-/ { if (ENVIRON["nwo"] != "" && NF == 4) print "|------|--------|----------|"; else print; print row; next }
         f && NF >= 9 { c = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); if (c == r) next }
         { print }' "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; false; }
 }
@@ -3138,7 +3173,7 @@ n1_queue_reconcile() {
     if [ -n "$want" ]; then
         while IFS=$'\t' read -r -u 4 _ ticket repo n1h _ status; do
             u=$(n1_queue_attested_pr "$q" "$ticket" "$n1h")
-            case "$u:$status" in :failed|:stopped) u=$(n1_queue_child_merged_pr "$ticket" "$n1h" "$repo" "$(n1_queue_started_epoch "$q" "$ticket")") ;; esac
+            case "$u:$status" in :failed|:stopped) u=$(n1_queue_child_merged_pr "$ticket" "$n1h" "$repo" "$(n1_queue_started_epoch "$q" "$ticket")" "$q") ;; esac
             res[$ticket]=$u; all+="$u"$'\n'
         done 4< <(n1_queue_pending_rows "$q" '.*')
         dup=$(sort <<< "$all" | uniq -d)
@@ -3150,7 +3185,7 @@ n1_queue_reconcile() {
         url=$(n1_queue_attested_pr "$q" "$ticket" "$n1h")
         # N1-638: a worker that stopped without reporting recorded no URL; look its merged PR up (same repo, merged after Started).
         case "$url:$status" in
-            :failed|:stopped) if [ -n "${res[$ticket]+x}" ]; then url="${res[$ticket]}"; else url=$(n1_queue_child_merged_pr "$ticket" "$n1h" "$repo" "$(n1_queue_started_epoch "$q" "$ticket")"); fi ;;
+            :failed|:stopped) if [ -n "${res[$ticket]+x}" ]; then url="${res[$ticket]}"; else url=$(n1_queue_child_merged_pr "$ticket" "$n1h" "$repo" "$(n1_queue_started_epoch "$q" "$ticket")" "$q"); fi ;;
         esac
         [ -z "$want" ] || ! grep -qxF -- "$url" <<< "$dup" || continue
         if [ -n "$sb" ]; then
@@ -3163,7 +3198,7 @@ n1_queue_reconcile() {
             cm=$(timeout 30 gh pr view --json mergedAt -q .mergedAt -- "$url" </dev/null 2>/dev/null) || cm=""
             [ -n "$cm" ] && [[ ! "$cm" > "$fm" ]] || continue
         fi
-        n1_queue_pr_in_repo "$url" "$repo" || continue   # SEC-1: a merged PR of another repo never counts
+        n1_queue_pr_in_repo "$url" "$repo" "$q" || continue   # SEC-1: a merged PR of another repo never counts
         n1_queue_pr_owned "$q" "$ticket" "$url" || continue   # N1-624: nor another ticket's PR in this repo
         n1_queue_runs_outcome "$q" "$ticket" merged "$url" || continue
         [ "$status" = pr ] || n1_queue_row_status "$q" "$num" pr

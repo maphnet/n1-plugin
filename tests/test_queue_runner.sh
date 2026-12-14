@@ -2689,6 +2689,67 @@ test_gh_read_retries() {
     assert_eq "repo-nwo: missing dir prints nothing, no gh call" "|0" "$(rn "$tmp/nope")|$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
 }
 
+# N1-419: the owner/name recorded in ## Story Branches is write-once and is compared with every fresh gh repo view read
+# made with a queue path. Bugs caught: a resume overwriting the recorded value; a changed remote accepted; a gh outage
+# reported as a mismatch; a queue without a recorded value no longer answering.
+test_story_repo_identity() {
+    local tmp q out rc; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mk_bg "$tmp" pv "T-A:done"; q="$tmp/queue.md"
+    rn() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_repo_nwo "$@"; }
+    pir() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_pr_in_repo "$@"; }
+    echo o/r > "$tmp/fake/gh-repo"
+    # Write-once cell.
+    n1_queue_story_branch_set "$q" "$tmp" story/S-1 o/r
+    assert_eq "nwo: recorded" "o/r" "$(n1_queue_story_nwo_get "$q" "$tmp")"
+    n1_queue_story_branch_set "$q" "$tmp" story/S-1 x/y
+    assert_eq "nwo: write-once keeps the first value" "o/r|1" \
+        "$(n1_queue_story_nwo_get "$q" "$tmp")|$(count_x "$q" "| $tmp | story/S-1 | o/r |")"
+    n1_queue_story_branch_set "$q" "$tmp" story/S-2
+    assert_eq "nwo: 3-arg upsert keeps the cell" "story/S-2|o/r" \
+        "$(n1_queue_story_branch_get "$q" "$tmp")|$(n1_queue_story_nwo_get "$q" "$tmp")"
+    n1_queue_story_branch_set "$q" /r2 story/S-1
+    assert_eq "nwo: 3-arg new row has no cell" "|1" "$(n1_queue_story_nwo_get "$q" /r2)|$(count_x "$q" '| /r2 | story/S-1 |')"
+    assert_eq "nwo: a cell the sanitizer would alter -> set fails" "1" "$(n1_queue_story_branch_set "$q" /r3 story/S-1 'o/r|x'; echo $?)"
+    # Recorded matches the fresh read.
+    rc=0; out=$(rn "$tmp" "$q" 2>&1) || rc=$?
+    assert_eq "repo-nwo: recorded matches fresh" "o/r|0" "$out|$rc"
+    # Recorded differs from the fresh read: nothing on stdout, both values on stderr, status 2.
+    echo x/y > "$tmp/fake/gh-repo"
+    rc=0; out=$(rn "$tmp" "$q" 2>/dev/null) || rc=$?
+    assert_eq "repo-nwo: differ -> no stdout, status 2" "|2" "$out|$rc"
+    assert_eq "repo-nwo: differ -> stderr names both" yes \
+        "$({ rn "$tmp" "$q" 2>&1 >/dev/null || true; } | grep -q 'recorded o/r, fresh x/y' && echo yes || echo no)"
+    # No recorded value: the live read, as before.
+    assert_eq "repo-nwo: no queue arg -> live read" "x/y" "$(rn "$tmp")"
+    assert_eq "repo-nwo: missing queue file -> live read" "x/y" "$(rn "$tmp" "$tmp/none.md")"
+    # An unreadable fresh read stays a retry (empty, status 0), not a mismatch.
+    echo 3 > "$tmp/fake/gh-repo-fail"
+    rc=0; out=$(rn "$tmp" "$q" 2>&1) || rc=$?
+    assert_eq "repo-nwo: unreadable read with a recorded value -> empty, status 0" "|0" "$out|$rc"
+    rm -f "$tmp/fake/gh-repo-fail"
+    # n1_queue_pr_in_repo passes the queue through.
+    echo o/r > "$tmp/fake/gh-repo"
+    assert_eq "pr-in-repo: URL = recorded = fresh" "0" "$(pir https://github.com/o/r/pull/1 "$tmp" "$q"; echo $?)"
+    assert_eq "pr-in-repo: URL repo differs from recorded" "1" "$(pir https://github.com/x/y/pull/1 "$tmp" "$q"; echo $?)"
+    echo x/y > "$tmp/fake/gh-repo"
+    assert_eq "pr-in-repo: fresh differs from recorded -> fails closed (URL = fresh)" "1" \
+        "$(pir https://github.com/x/y/pull/1 "$tmp" "$q" 2>/dev/null; echo $?)"
+    assert_eq "pr-in-repo: no queue arg -> live read" "0" "$(pir https://github.com/x/y/pull/1 "$tmp"; echo $?)"
+    # A duplicate heading fails closed.
+    printf '\n## Story Branches\n' >> "$q"
+    assert_eq "repo-nwo: duplicate heading -> status 2" "|2" "$(rn "$tmp" "$q" 2>/dev/null; echo "|$?")"
+    # Bug caught: a duplicated repo row let the first row supply the recorded value; it must refuse.
+    printf '# Q\n\n## Story Branches\n| Repo | Branch | Repo nwo |\n|--|--|--|\n| %s | story/S-1 | o/r |\n| %s | story/S-1 | x/y |\n\n## Runs\n' "$tmp" "$tmp" > "$q"
+    echo x/y > "$tmp/fake/gh-repo"
+    assert_eq "nwo getter: duplicate repo row -> status 1" "|1" "$(n1_queue_story_nwo_get "$q" "$tmp"; echo "|$?")"
+    assert_eq "repo-nwo: duplicate repo row -> status 2" "|2" "$(rn "$tmp" "$q" 2>/dev/null; echo "|$?")"
+    assert_eq "set: duplicate repo row -> refused" "1" "$(n1_queue_story_branch_set "$q" "$tmp" story/S-1 o/r; echo $?)"
+    # Bug caught (CX-1): an old two-column table kept its header, hiding the recorded third cell.
+    printf '# Q\n\n## Story Branches\n| Repo | Branch |\n|------|--------|\n\n## Runs\n' > "$q"
+    n1_queue_story_branch_set "$q" "$tmp" story/S-1 o/r
+    assert_eq "set: old header gains Repo nwo" "1" "$(count_x "$q" '| Repo | Branch | Repo nwo |')"
+}
+
 # N1-609 AC1/AC2: --run lists the story pr rows it can still land (no .chained marker, Outcome not merged) and records
 # hand merges before the release pass. An integration row counts as merged only into its story branch. Bugs caught: a
 # tag row relaunched on every --run; a final-refusal row (marker done) relaunched; a PR merged into the wrong base
@@ -3394,6 +3455,7 @@ test_rerun_release
 test_rerun_release_pr_merged
 test_queue_reconcile_force
 test_gh_read_retries
+test_story_repo_identity
 test_story_pr_reconcile
 test_queue_close
 test_write_plan_cells

@@ -129,11 +129,11 @@ case "$1 $2" in
         printf '%s\t%s\t%s\n' "$st" "$b" "$h" > "$v"
         printf 'MERGED %s\n' "$b" > "$FAKE_DIR/gh-state"
         if [ -f "$FAKE_DIR/gh-view-gone-after" ]; then rm -f "$v"; fi ;;   # the post-merge base re-read then fails
-    "repo view") # gh-repo-fail-from2: the 2nd and later repo reads fail (the pin lookup follows the repo identity check)
+    "repo view") # gh-repo-fail-from2: reads after the first N succeed fail (N = file content, default 1; the pin lookup follows the repo identity check)
         # N1-609: gh-repo-fail holds a count of repo reads to fail before answering (like gh-fail for pr view)
         n=$(cat "$FAKE_DIR/gh-repo-n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DIR/gh-repo-n"
         if [ -s "$FAKE_DIR/gh-repo-fail" ]; then f=$(cat "$FAKE_DIR/gh-repo-fail"); if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$FAKE_DIR/gh-repo-fail"; exit 1; fi; fi
-        [ -f "$FAKE_DIR/gh-repo-fail-from2" ] && [ "$n" -ge 1 ] && exit 1
+        if [ -f "$FAKE_DIR/gh-repo-fail-from2" ]; then f2=$(cat "$FAKE_DIR/gh-repo-fail-from2"); [ "$n" -ge "${f2:-1}" ] && exit 1; fi
         cat "$FAKE_DIR/gh-repo" 2>/dev/null || echo o/r ;;   # N1-624: default o/r (the fake PR URLs); gh-repo-fail* still fail the read
     *) exit 1 ;;
 esac
