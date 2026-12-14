@@ -52,6 +52,7 @@ mk_bg() {
     # N1-185: pr view prints $FAKE_DIR/gh-state (OPEN/MERGED/CLOSED); absent -> exit 1 as before. N1-422: gh-state-seq overrides it per read.
     # N1-638: pr list --state all reads $FAKE_DIR/gh-pr-all (TSV url<TAB>mergedAt<TAB>createdAt<TAB>title, the post -q output).
     # N1-292: pr view --json ...headRefOid reads gh-view[.<pr#>] (TSV); pr checks / pr merge / repo view per the files named in the fake.
+    # N1-415: gh-view-after-checks[.<pr#>] overwrites gh-view[.<pr#>] on pr checks (base/head changed before the merge call).
     [ -e "$tmp/bin/gh" ] || { cat > "$tmp/bin/gh" <<'GHEOF'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE_DIR/gh-all"
@@ -109,6 +110,10 @@ case "$1 $2" in
         exit 0 ;;
     "pr checks") # N1-292: stdout gh-checks[.<pr#>] (N1-424: per PR, falls back to gh-checks), stderr gh-checks-err, exit gh-checks-rc (default 0)
         c="$FAKE_DIR/gh-checks.$pr"; [ -f "$c" ] || c="$FAKE_DIR/gh-checks"
+        # N1-415: gh-view-after-checks[.<pr#>] replaces the PR view here, so the pre-merge re-read (after this CI read) sees
+        # a base or head changed after the first view read. An empty file makes that re-read return nothing.
+        a="$FAKE_DIR/gh-view-after-checks.$pr"; [ -f "$a" ] || a="$FAKE_DIR/gh-view-after-checks"
+        if [ -f "$a" ]; then cp "$a" "$v"; fi
         cat "$FAKE_DIR/gh-checks-err" >&2 2>/dev/null
         cat "$c" 2>/dev/null
         exit "$(cat "$FAKE_DIR/gh-checks-rc" 2>/dev/null || echo 0)" ;;

@@ -461,11 +461,14 @@ test_story_merge_green() {
 }
 
 # N1-292 AC2: wrong base, moved head, gh view error, foreign repo, no pin or a non-OPEN PR merge nothing.
+# N1-415: the same holds when the base or head changes, or the view becomes unreadable, after the first read (the
+# pre-merge re-read directly before gh pr merge).
 test_story_merge_refusals() {
     local tmp spec c want mk
     for spec in wrong-base:wrong-base:done head-moved:head-moved:done view-error:pr-state-unreadable: \
                 repo-mismatch:pr-repo-mismatch:done no-pin:no-pin:done not-open:pr-not-open:done \
-                pin-unavailable:pin-unavailable:; do
+                pin-unavailable:pin-unavailable: \
+                base-after-checks:wrong-base:done head-after-checks:head-moved:done view-gone-after-checks:pr-state-unreadable:; do
         IFS=: read -r c want mk <<< "$spec"
         tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
         case "$c" in
@@ -476,6 +479,9 @@ test_story_merge_refusals() {
             no-pin) rm -f "$tmp/n1home/review-pins/o_r_1" ;;
             pin-unavailable) touch "$tmp/fake/gh-repo-fail-from2" ;;   # CR-3: a failed pin lookup is retryable, not no-pin
             not-open) printf 'CLOSED\tstory/S-1\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view.1" ;;
+            base-after-checks) printf 'OPEN\tmain\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view-after-checks.1" ;;   # N1-415 AC1/AC5
+            head-after-checks) printf 'OPEN\tstory/S-1\t%s\n' "$(printf '%040d' 0 | tr 0 2)" > "$tmp/fake/gh-view-after-checks.1" ;;
+            view-gone-after-checks) : > "$tmp/fake/gh-view-after-checks.1" ;;
         esac
         run_bg_queue "$tmp" >/dev/null
         assert_eq "story-refuse $c: nothing merged" 0 "$(nlines "$tmp/fake/gh-merge")"
