@@ -1294,6 +1294,8 @@ def _var_op(v: str, rest: str) -> str:
         if not pat:
             return v
         rx = _var_glob(pat)
+        if not v:
+            return rep if rx.fullmatch("") else v  # bash: an empty value matching the pattern becomes rep
         out, pos = [], 0
         while pos <= len(v):
             m = rx.search(v, pos)

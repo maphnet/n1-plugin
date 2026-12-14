@@ -741,6 +741,11 @@ M801="$A801;"; for i in $(seq 12); do M801="$M801 echo \${A#*$(printf '?%.0s' $(
 t0=$SECONDS; eq "n1-801 fc1: pr-worker denies many distinct worst-case references" 2 "$(polx n1:pr-worker Bash "$M801")"
 eq "n1-801 fc1: pr-worker decides many distinct references within 2s" 1 "$(( SECONDS - t0 <= 2 ))"
 eq "n1-801 fc1: glob operators keep their results" 0 "$(polx n1:pr-worker Bash "U=https://x/pull/7; n1_review_pin set \${U##*/}")"
+# N1-801 fix cycle 2 (SEC-3): an empty value matching the glob pattern is replaced by the replacement, as in bash
+for c in 'X=; ${X/*/git} push origin main' 'X=; ${X//*/git} push origin main' 'X=; ${X/#*/git} push origin main'; do
+    eq "n1-801 fc2: tail-worker denies empty-value replacement: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+eq "n1-801 fc2: tail-worker allows non-matching empty-value replacement" 0 "$(polx n1:tail-worker Bash 'X=; echo ${X/a*/git} ${X//?/git} ${X//?*/git}')"
 # N1-773 benign variables stay allowed for a main session and a non-restricted persona
 eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
 # N1-773: benign variables stay allowed (substituted views hold no denied command)
