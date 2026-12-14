@@ -220,6 +220,11 @@ for N1H in "" 1; do
         for c in 'git push' 'git push -u origin feat/x' 'gh pr create --fill' 'gh pr comment 7 -b x' 'git -c advice.pushUpdateRejected=false push origin feat/x' 'git --no-pager push' 'gh --repo o/r pr create --fill'; do
         eq "bash[local-testing-worker,$N1H]: '$c' denied" 2 "$(polx n1:local-testing-worker Bash "$c")"
     done
+    # N1-799: long --word option chains before a non-matching tail stay linear (a hook timeout fails open)
+    t0=$SECONDS
+    eq "bash[local-testing-worker,$N1H]: long git --word chain allowed" 0 "$(polx n1:local-testing-worker Bash "git $(printf -- '--no-pager%s ' $(seq 40))status")"
+    eq "bash[local-testing-worker,$N1H]: long gh --x=y chain allowed" 0 "$(polx n1:local-testing-worker Bash "gh $(printf -- '--x%s=y ' $(seq 40))pr view 7")"
+    eq "bash[local-testing-worker,$N1H]: long option chains fast" 1 "$(( SECONDS - t0 <= 2 ))"
     eq "bash[ci-worker,$N1H]: feature-branch push allowed" 0 "$(polx n1:ci-worker Bash 'git push')"
     eq "bash[ci-worker,$N1H]: explicit feature push allowed" 0 "$(polx n1:ci-worker Bash 'git push -u origin feat/x')"
     eq "bash[ci-worker,$N1H]: CI log read allowed" 0 "$(polx n1:ci-worker Bash 'gh run view 5 --log-failed')"
