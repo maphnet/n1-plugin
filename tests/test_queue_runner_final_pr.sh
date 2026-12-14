@@ -305,6 +305,19 @@ test_final_pr_head_moved() {
     rm -rf "$tmp"
 }
 
+# N1-415 AC2/AC5: the base changes after the first read (between the CI read and the merge call): the pre-merge re-read
+# sees it, nothing merges and the row waits with wrong-base.
+test_final_pr_base_changed_before_merge() {
+    local tmp; tmp=$(mktemp -d)
+    final_merge_fixture "$tmp" "T-A:working done"
+    printf 'OPEN\tdevelop\t%s\n' "$FM_HEAD" > "$tmp/fake/gh-view-after-checks.9"
+    assert_eq "final-rebased-before-merge: exit 0" 0 "$(run_fm "$tmp")"
+    assert_eq "final-rebased-before-merge: no merge" 0 "$(fm_merges "$tmp" 9)"
+    assert_eq "final-rebased-before-merge: note" "waits: wrong-base" "$(fin_note "$tmp")"
+    assert_eq "final-rebased-before-merge: event" "waits|waits: wrong-base" "$(fm_event "$tmp")"
+    rm -rf "$tmp"
+}
+
 # N1-424 AC3/AC4: fullAuto off, or fullAuto on with mergeOnFinish off: no merge, PR stays open, no Codex, no notice.
 test_final_pr_not_authorized() {
     local tmp f
@@ -525,6 +538,7 @@ test_final_pr_default_branch
 test_final_pr_merged_when_authorized
 test_queue_final_merge_launches_finish
 test_final_pr_head_moved
+test_final_pr_base_changed_before_merge
 test_final_pr_not_authorized
 test_final_pr_checks_gate
 test_final_pr_draft_not_merged

@@ -900,7 +900,9 @@ final_none() {
 # read records checks-unregistered and a --run resume re-reads), a re-read head still H.
 # Then a squash/merge/rebase merge with --match-head-commit H: no --admin, no retry, no wait. Sets FM_NOTE to
 # "merged[; codex: skipped <reason>]" or "waits: <reason>" and emits final_pr_merge. --match-head-commit pins the head,
-# not the base: the base is re-read after the merge and an unreadable or other base escalates (story_merge SEC-2).
+# not the base, and gh pr merge offers no base pin (N1-415): the last re-read before the merge is the pre-merge pin; a
+# retarget between it and the merge call cannot be excluded, so the base is re-read after the merge and an unreadable
+# or other base escalates (story_merge SEC-2).
 # A --run resume re-runs every gate on the then-current head.
 final_merge() {
     local NUM="$1" REPO="$2" N1H="$3" url="$4" draft="$5" isd="$6" mg="$7" def="$8" SB="$9" reused="${10}"
@@ -974,6 +976,7 @@ final_merge() {
             fi ;;
         *) fm_end waits "waits: checks-$ci"; return 0 ;;
     esac
+    # N1-415: pre-merge pin, directly before the merge call (state, base, head). The window up to the call remains.
     IFS=$'\t' read -r st base h2 <<< "$(n1_queue_pr_view "$url")"
     [ -n "$st" ] || { fm_end waits "waits: pr-state-unreadable"; return 0; }
     [ "$st" = OPEN ] || { fm_end waits "waits: pr-not-open"; return 0; }
