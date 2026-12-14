@@ -378,6 +378,7 @@ test_bg_chain_reconcile() {
     printf '/n1:n1-finish T-A chained\n' > "$tmp/fake/prompt.n1-bgq-T-A-1-fin"; echo 0000000f > "$tmp/fake/id.n1-bgq-T-A-1-fin"
     echo working > "$tmp/fake/states.T-A.fin"
     assert_eq "reconcile-live: halts (exit 2)" 2 "$(run_bg_queue "$tmp")"
+    assert_eq "reconcile-live: timeout end line logged" 1 "$(grep -c 'T-A chain: wait for fin session n1-bgq-T-A-1-fin ended by timeout' "$tmp/output.txt" || true)"
     assert_eq "reconcile-live: stop attempted" 1 "$(grep -c 0000000f "$tmp/fake/stopped" || true)"
     assert_eq "reconcile-live: next ticket not launched" 0 "$(count_x "$tmp/fake/events" 'launch n1-bgq-T-B-2')"
     rm -rf "$tmp"

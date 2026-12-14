@@ -699,6 +699,7 @@ chain_reconcile() {
             [ "$fails" -ge "$BG_POLL_GRACE" ] && halt_now "chained n1-finish session $6 state unknown for $2 (agents list unreadable)"
         fi
         if [ "$waited" -ge "$TIMEOUT_SECS" ]; then
+            echo "[$1] $2 chain: wait for fin session $6 ended by timeout after ${waited}s (${fid:+live, stopping}${fid:-not confirmed gone})"
             if [ -n "$fid" ]; then
                 bash -c "$(n1_bg_cmd stop "$fid")" >/dev/null 2>&1
                 if agents=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) && printf '%s' "$agents" | jq -e . >/dev/null 2>&1 \
