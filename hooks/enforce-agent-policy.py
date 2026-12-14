@@ -1182,10 +1182,12 @@ def _doc_views(cmd: str):
 # adds no value and keeps the earlier ones; ANSI-C `$'\xNN'` values are decoded. One view per combination of the distinct
 # references (product over 16, more than 3 distinct values for a referenced name, or output over 4*len(cmd)+4096 chars such as
 # A=$A$A doubling) fails closed. Residual: a value from `read`, `$(..)`, `printf -v`, `for B in ...` loop variables, namerefs, an earlier command or a file, and a value that still holds `$` or a backtick after expansion (`${X:-y}` with a runtime-only X, `$'\x24'`).
-# N1-804: on any name, assigned or not, a `${NAME` whose extent up to the first `}` holds a `{` (a nested `${` or a bare brace), ends in an escaped `\}`, or holds an odd number of `"` or `'` (a quoted `}`) denies; the extent is not parsed further.
+# N1-804: on any name, assigned or not, a `${NAME` whose extent up to the first `}` holds a `{` (a nested `${` or a bare brace), a backslash, a backtick or `$(`, both `"` and `'`, or an odd number of either quote (a `}` inside any quote, escape or substitution) denies; the extent is not parsed further. A default operator on a positional or special parameter (`${1:-w}`, `${@:-w}`, `${!:-w}`) or after a subscript of an unset name (`${U[0]:-w}`) denies: the default word would be substituted by bash.
 _VAR_TOK_RE = re.compile(r"\"\$\{([A-Za-z_]\w*)\[@\]\}\"|\$\{([!#]?)([A-Za-z_]\w*)([^{}]*)\}|\$([A-Za-z_]\w*)")  # "${A[@]}", ${B..}, $B
 _VAR_ASSIGN_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\s;&|]*\])?(\+?)=(\(?)((?:\\[\s\S]|\$?\"(?:[^\"\\]|\\[\s\S])*\"|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|[^\s;&|<>()\"'`\\])*)")
 _VAR_EXT_RE = re.compile(r"\$\{[!#]?[A-Za-z_]\w*([^}]*)")  # N1-804: a `${NAME` reference and its extent up to the first `}`
+_VAR_POS_DFLT_RE = re.compile(r"\$\{(?:[0-9]+|[@*!]):?[-+=]")  # N1-804: default operator on a positional/special parameter (empty in the tool shell)
+_VAR_SUBDFLT_RE = re.compile(r"\[[^\]]*\]:?[-+=]")
 _VAR_OPASSIGN_RE = re.compile(r"\$\{([A-Za-z_]\w*):?=")
 _VAR_DFLT_RE = re.compile(r":?[-+=]")
 _VAR_SLICE_RE = re.compile(r":\s*(-?\d+)(?::\s*(-?\d+))?")
@@ -1331,10 +1333,10 @@ def _var_op(v: str, rest: str) -> str:
 
 
 def _var_ext_unsafe(cmd: str) -> bool:
-    """N1-804: True when a `${NAME` extent shows that its first `}` is not the real terminator: a `{` (nested `${` included), a trailing odd run of `\\` (escaped `\\}`), or an odd count of `"` or `'` (quoted `}`)."""
+    """N1-804: True when a `${NAME` extent shows that its first `}` is not the real terminator: a `{` (nested `${` included), a backslash, a backtick or `$(`, both quote types, or an odd count of `"` or `'` (a `}` inside a quote, escape or substitution)."""
     for m in _VAR_EXT_RE.finditer(cmd):
         ext = m.group(1)
-        if "{" in ext or (len(ext) - len(ext.rstrip("\\"))) % 2 or ext.count('"') % 2 or ext.count("'") % 2:
+        if any(c in ext for c in ("{", "\\", "`", "$(")) or ext.count('"') % 2 or ext.count("'") % 2 or ('"' in ext and "'" in ext):
             return True
     return False
 
@@ -1343,7 +1345,7 @@ def _var_views(cmd: str):
     """N1-773: views of `cmd` with same-command assignments evaluated into every reference (operators included); raises _VarBudget when it cannot be resolved exactly within budget (fail closed)."""
     if "$" not in cmd:
         return []
-    if _var_ext_unsafe(cmd):
+    if _var_ext_unsafe(cmd) or _VAR_POS_DFLT_RE.search(cmd):
         raise _VarBudget
     cap = 4 * len(cmd) + 4096
     table: dict = {}
@@ -1355,6 +1357,8 @@ def _var_views(cmd: str):
         pre, name, rest = k
         dflt = _VAR_DFLT_RE.match(rest)
         if name not in tbl and name not in arrays and name not in opaque:
+            if _VAR_SUBDFLT_RE.match(rest):
+                raise _VarBudget  # `${U[0]:-w}`: bash substitutes w for an unset element
             return alts(rest[len(dflt.group()):], tbl) if dflt and not pre else None  # a name not set here: only the default word is known
         if pre == "!":
             raise _VarBudget
