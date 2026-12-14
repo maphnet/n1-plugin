@@ -813,6 +813,60 @@ for w in n1:pr-worker n1:tail-worker; do
     eq "n1-781 CR-6: $w allows file named export.sh after an apostrophe body" 0 "$(polx $w Bash "$(printf "git add export.sh && git commit -F- <<'E'\nit's\nE")")"
     eq "n1-781 TQ-1: $w denies nested unlexable body" 2 "$(polx $w Bash "$e")"
 done
+# N1-792 (N1-781 SEC-1 follow-up): an unlexable heredoc body written by a literal receiver and then run with source or `.`
+# at command position (same line, a later line, inside { } or ( ), after an assignment or `time`, quoted or escaped) is denied
+pl="git -C 'a b' push # it's; x"
+for pre in "cat <<'E' > f; source f" "cat <<'E' > f; . ./f" "cat <<'E' > f && source f" "cat <<'E' > f || . f" \
+    "cat <<'E' > f; { . ./f; }" "cat <<'E' > f; (source f)" "cat <<'E' > f; FOO=1 source f" "cat <<'E' > f; time source f" \
+    "cat <<'E' > f; if . ./f; then :; fi" "cat <<'E' > f; \"sou\"rce f" "tee f <<'E'; \\. f" "jq -r . <<'E' > f; . f" \
+    "gh api x --input - <<'E'; source f"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC2: $w denies heredoc body sourced: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+for post in "source f" ". ./f" "{ source f; }"; do
+    c="$(printf "cat <<'E' > f\n%s\nE\n%s" "$pl" "$post")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC2: $w denies body sourced on a later line: $post" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792 fix cycle 1 (SEC-1..3, CR-1): after a file-writing literal receiver only known data commands may follow; a path run,
+# an expansion-built command word, a code-string builtin and a program that runs file lines deny
+for pre in "cat <<'E' > f; chmod +x f; ./f" "cat <<'E' > f; /tmp/f" "cat <<'E' > f; \$'source' f" "cat <<'E' > f; \$'\\x2e' f" \
+    "cat <<'E' > f; \$\"source\" f" "cat <<'E' > f; \$(printf source) f" "cat <<'E' > f; \`echo .\` f" \
+    "cat <<'E' > f; \"\$(printf source)\" f" "cat <<'E' > f; trap '. ./f' EXIT" "cat <<'E' > f; PS4='\$(. ./f)'; set -x; :" \
+    "cat <<'E' > f; let 'y=a[\$(. ./f)]'" "cat <<'E' > f; sed e f" "cat <<'E' > f; make -f f" "tee f <<'E'; ./f"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 SEC: $w denies file written then run: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792 AC1 (pinned, denied since N1-781): a literal receiver word rebound to a shell named in plain text, and a body routed to
+# a shell through another chain
+for pre in "cat() { bash; }; cat <<'E'" "function tee { sh; }; tee f <<'E'" "alias cat=bash; cat <<'E'" \
+    "PATH=/tmp:\$PATH cat <<'E'" "ln -s /bin/bash cat; PATH=.:\$PATH cat <<'E'" "B=bash; \$B <<'E'" \
+    "cat <<'E' > f; bash f" "cat <<'E' > f; sh < f" "cat <<'E' | tee f | bash" "bash <(cat <<'E')"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC1: $w denies rebound or chained shell: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792: the literal preamble source (`~` or `$HOME` form, exact operand) is exempt from the command-position source check
+for pre in "source ~/.n1/preamble.sh; git commit -F- <<'E'" "source \$HOME/.n1/preamble.sh; git commit -F- <<'E'" \
+    ". ~/.n1/preamble.sh && git commit -F- <<'E'" "source \"\$HOME/.n1/preamble.sh\"; git commit -F- <<'E'" \
+    "source ~/.n1/preamble.sh; cat <<'E' > f"; do
+    c="$(printf "%s\nit's\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792: $w allows literal preamble source with an unlexable body: $pre" 0 "$(polx $w Bash "$c")"; done
+done
+# ... but not when the preamble is written in the same command, nor for any other sourced file or operand shape
+for pre in "source ~/.n1/preamble.sh; cat > ~/.n1/preamble.sh <<'E'" "source ~/.n1/preamble.sh; tee ~/.n1/preamble.sh <<'E'" \
+    "cat <<'E' > \$HOME/.n1/preamble.sh; source ~/.n1/preamble.sh" "source ~/.n1/preamble.sh; cp f ~/.n1/preamble.sh; cat <<'E'" \
+    "source ~/.n1/preamble.sh; cd ~/.n1; cat > preamble.sh <<'E'" "cat <<'E' >> ~/.n1/pre*; source ~/.n1/preamble.sh" \
+    "source ./other.sh; git commit -F- <<'E'" ". /tmp/f; git commit -F- <<'E'" "source ~/.n1/preamble.sh extra; git commit -F- <<'E'" \
+    "source ~/.n1/preamble.sh.bak; git commit -F- <<'E'" "source ~/.n1/other.sh; git commit -F- <<'E'" \
+    "source ~/.n1/preamble.sh; source ./f; git commit -F- <<'E'" "source \$HOME/.n1/\$X/preamble.sh; git commit -F- <<'E'"; do
+    c="$(printf "%s\nit's\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792: $w denies preamble write or other source with an unlexable body: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792 AC3: `.` and source outside command position stay allowed with an unlexable body (arguments, quoted title, file name, prose)
+for pre in "cd /tmp && git commit -F- <<'E'" "gh pr create --title \"see . here\" --body-file - <<'E'" \
+    "cat <<'E' > source.md" "jq . <<'E'" "source ~/.n1/preamble.sh && cd \"/w t\" && gh pr create --body-file - <<'E'" ; do
+    c="$(printf "%s\nit's the source of . truth\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC3: $w allows non-command source/dot: $pre" 0 "$(polx $w Bash "$c")"; done
+done
 # N1-781 SEC-5/AC4 timing: CPU time (user+sys of the hook process) so parallel-load scheduling does not flake; prints "rc cpu"
 _cpu() { python3 -I -c 'import resource,subprocess,sys
 r=subprocess.run(sys.argv[1:],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
@@ -821,16 +875,48 @@ u=resource.getrusage(resource.RUSAGE_CHILDREN);print(r,u.ru_utime+u.ru_stime)' \
         python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" < "$T/big.json"; }
 # SEC-5: a 200KB single head word (outside the body) is decided; 20 s CPU bound (the regression was 22 s at 40KB, >180 s at 200KB)
 for kind in word words; do
-    if [ $kind = word ]; then { printf ': '; head -c 200000 /dev/zero | tr '\0' a; printf "\ncat <<'E'\nit's\nE\nn1_review_pin x --confirmed\n"; } > "$T/big.sh"
+    if [ $kind = word ]; then { printf ': '; head -c 200000 /dev/zero | tr '\0' a; printf "\ncat <<'E'\nit's\nE\n"; printf 'n1_review_pin x --confirmed\n'; } > "$T/big.sh"
     else { printf ': '; yes 'ab-c.d' | head -n 30000 | tr '\n' ' '; printf "\ncat <<'E'\nit's\nE\n"; } > "$T/big.sh"; fi
     for w in n1:pr-worker n1:tail-worker; do
         jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
             '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
-        want=0; [ $kind = word ] && [ $w = n1:pr-worker ] && want=2
+        # N1-792 CR-6: deliberate fail-closed narrowing, a non-plain stage after an unlexable body denies (accepted trade, no program allowlist)
+        want=0; [ $kind = word ] && want=2  # N1-792: the trailing non-plain stage after an unlexable body denies for every worker
         set -- $(_cpu)
         eq "n1-781 SEC-5: $w decides 200KB head $kind to rc $want" "$want" "$1"
         eq "n1-781 SEC-5: $w decides 200KB head $kind under 20s CPU" 1 "$(awk -v c="$2" 'BEGIN{print (c < 20) ? 1 : 0}')"
     done
+done
+# N1-792 fix cycle 3 (SEC-1..3, SEC-5, CR-2, CR-4): with an unlexable body every stage outside the heredoc chain is `cd` or the
+# literal preamble source (first stage, `;`/`&&`/newline after it); body read back without a file write, via git config or
+# environment, through a quote-split preamble write, or after a non-first / backgrounded preamble source all deny
+for pre in "git commit --allow-empty -F- <<'E'; \$'source' <(git log -1 --format=%B)" \
+    "git commit --allow-empty -F- <<'E'; trap \"\$(git log -1 --format=%B)\" EXIT" \
+    "git commit --allow-empty -F- <<'E'; git log -1 --format=%B | sed e" \
+    "cat <<'E' > f; GIT_EDITOR='. ./f;:' git commit --allow-empty -e -m x" \
+    "cat <<'E' > f; git -c core.fsmonitor='sh f' status" "cat <<'E' > f; git -c core.editor='. ./f;:' commit --allow-empty -e -m x" \
+    "cat <<'E' > ~/.n''1/pre''amble.sh; source ~/.n1/preamble.sh" "cat <<'E' > ~/.n[1]/pre[a]mble.sh; source ~/.n1/preamble.sh" \
+    "source ~/.n1/preamble.sh & cat <<'E' > f" "source ~/.n1/preamble.sh | cat <<'E'" "cd /tmp; source ~/.n1/preamble.sh; cat <<'E' > f" \
+    "cat <<'E' > f; sed -n p f" "{ source ~/.n1/preamble.sh; cat <<'E'; }"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 cycle3: $w denies: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792 SEC-7: a file-writing receiver (`>`, `>>`, `tee`) plus a git/gh stage in the same call can write the config, hook or filter
+# file the git/gh stage then starts; deny for every target shape
+for pre in "cat <<'E' > .git/config; git add x" "cat <<'E' >> .git/config; git add x" "cat <<'E' | tee .git/config; git add x" \
+    "cat <<'E' > ~/.config/gh/config.yml; gh pr create --fill" "cat <<'E' > .gitattributes; git add x" "cat <<'E' > .git/hooks/pre-commit; git add x" \
+    "git add x; cat <<'E' > .git/config" "cat <<'E' > f; gh issue edit 1 --body-file -" "cat <<'E' > notes.txt; git add notes.txt"; do
+    c="$(printf "%s\nit's\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 SEC-7: $w denies config-writing receiver with git/gh stage: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# CR-3: a 200KB digit-only word in a stage of an unlexable-body command is decided (no quadratic regex), 20 s CPU bound
+{ printf "cat <<'E' > f; echo "; head -c 200000 /dev/zero | tr '\0' 1; printf "\nit's; x\nE\n"; } > "$T/big.sh"
+for w in n1:pr-worker n1:tail-worker; do
+    jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
+        '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
+    set -- $(_cpu)
+    eq "n1-792 CR-3: $w decides 200KB digit run to rc 0" 0 "$1"
+    eq "n1-792 CR-3: $w decides 200KB digit run under 20s CPU" 1 "$(awk -v c="$2" 'BEGIN{print (c < 20) ? 1 : 0}')"
 done
 # N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s CPU, payload from a file (argv is too small)
 for r in "B=bash; \$B" cat; do

@@ -973,14 +973,29 @@ def _base(w: str) -> str:
     return re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1]
 
 
+# N1-792: the only source/dot operand exempt from the heredoc source check (unquoted `~` or `$HOME`, or "$HOME" where `$` is masked to \x01)
+_PREAMBLE_RE = re.compile(r'(?:~|\$HOME)/\.n1/preamble\.sh|"\x01HOME/\.n1/preamble\.sh"')
+
+
+def _plain_stage(words) -> bool:
+    """N1-792: a stage outside the heredoc chain that cannot run a file or a stored body: exact word, no path, assignment,
+    wrapper or `-c` (`git -c core.editor=..`, `git commit -e`, `git log | sed e` and `GIT_EDITOR=.. git` all deny)."""
+    return bool(words) and (words[0] in ("cd", ":", "echo", "printf", "true") or (words[0] == "git" and words[1:2] == ["add"])
+                            or (words[0] == "gh" and tuple(words[1:3]) in _GH_BODY_CMDS))
+
+
 def _heredoc_literal_sink(masked_head: str) -> bool:
     """N1-781 (D1): True only when every stage that reads a heredoc body (a `<<` stage and every stage piped to or from it,
     `|` and `|&`; `||` is not a pipe) is a _literal_receiver without `<(`, `>(` or `$(`. Anything else, or no heredoc
-    stage at all, is False: the caller then denies an unlexable body. Same stage split as _worker_sink, linear."""
+    stage at all, is False: the caller then denies an unlexable body. Same stage split as _worker_sink, linear.
+    N1-792: a body that reaches this check does not lex, so it may be run by anything that reads it back (a written file, a
+    commit message, `git log | sed e`). Fail closed by structure: every stage outside a heredoc chain must be a _plain_stage or the
+    literal preamble `source` (exact operand, first stage, followed by `;`, `&&` or a newline); no allowlist of programs."""
     masked = re.sub(r"(?<=[<>])&|&(?=>)", " ", masked_head)  # already joined by _join_lines (N1-775)
     parts = _SEP_KEEP_RE.split(masked)
     chains, cur = [], []
     pend, prev_empty, prev_sep = False, True, ""
+    exempt, seen = 0, False
     for i in range(0, len(parts), 2):
         if i:
             sep = parts[i - 1]
@@ -993,8 +1008,24 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
             chains.append(cur)
             cur = []
         prev_empty = not parts[i].strip()
-        if not prev_empty:
-            cur.append(parts[i])
+        if prev_empty:
+            continue
+        words = _stage_words(parts[i])
+        k = 0  # command word as in _worker_sink; `time` is a keyword that runs a builtin (`time source f`)
+        while k < len(words) and (ASSIGN_RE.match(words[k]) or words[k] in _LEADING or words[k] in ("time", "-p")):
+            k += 1
+        if k < len(words) and _base(words[k].strip("()")).lower() in (".", "source"):
+            nxt = parts[i + 1:i + 4]
+            if (not seen and k == 0 and len(words) == 2 and _PREAMBLE_RE.fullmatch(words[1]) is not None
+                    and (nxt[:1] in ([";"], ["\n"]) or nxt[:3] == ["&", "", "&"])):
+                exempt += 1  # N1-792 SEC-5: nothing runs before it, so nothing in this command can rewrite the file it reads
+                seen = True
+                continue
+            return False
+        seen = True
+        cur.append(parts[i])
+    if exempt and masked.count("preamble.sh") != exempt:
+        return False  # N1-792: preamble.sh named anywhere but the exempt operand (`cat > ~/.n1/preamble.sh`)
     chains.append(cur)
     if _REBIND_RE.search(masked) or any(_base(w) in (_SHELLS - {".", "source"}) | _INTERPS or _base(w).startswith("python")
                                        for w in re.findall(r"[^\s;&|<>()]+", masked)):
@@ -1002,10 +1033,17 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
     found = False
     for chain in chains:
         if not any("<<" in s.replace("<<<", "") for s in chain):
+            if any(re.search(r"[<>]|[$\x01]\(|`", s) or not _plain_stage(_stage_words(s)) for s in chain):
+                return False  # N1-792: outside the heredoc chain only a plain `cd`, `:`, `echo`, `printf`, `true`, `git add` or `gh pr|issue create|edit|comment`
             continue
         found = True
         if any(re.search(r"[<>$]\(", s) or not _literal_receiver(_stage_words(s)) for s in chain):
             return False
+    # N1-792 SEC-7: a file-writing receiver (`>`, `>>`, `tee`) can write git/gh config, a hook or a filter file that a git or gh
+    # stage of the same call then starts (core.editor, core.hooksPath, filter.*.clean, gh editor). Target not proven benign: deny.
+    if re.search(r"(?<![\w-])(?:git|gh)(?=\s|$)", masked) and any(
+            re.search(r">|(?<![\w.-])tee(?![\w.-])", s) for ch in chains if any("<<" in x.replace("<<<", "") for x in ch) for s in ch):
+        return False
     return found
 
 
