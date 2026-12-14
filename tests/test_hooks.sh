@@ -471,10 +471,15 @@ for c in 'B=n1_review_pin; ${B:-{x}} a' 'B=n1_review_pin; ${B/{/x} a' 'B=n1_revi
     "B=n1_review_pin; \${B:-'\"'\"'}\"} a --confirmed #\"" 'B=n1_review_pin; ${B:-"\"}"} a --confirmed #"' \
     'P=pu; git ${P:-"\"}"}sh; : ${P:-"\"}"}' "B=n1_review_pin; \${B:-\$'\\''}'} a" \
     'B=x; echo ${B:-$(echo })}' 'B=x; echo ${B:-`echo }`}' \
-    'git ${U[0]:-pu}sh' 'git ${1:-pu}sh' 'git ${@:-pu}sh' 'git ${*:-pu}sh' 'git ${!:-pu}sh' 'git ${U[1]-pu}sh'; do
+    'git ${U[0]:-pu}sh' 'git ${1:-pu}sh' 'git ${@:-pu}sh' 'git ${*:-pu}sh' 'git ${!:-pu}sh' 'git ${U[1]-pu}sh' \
+    'P=x; git -c a.b=${P:-$[} #]} push' 'B=n1_review_pin; ${B:-$[} #]} a --confirmed' \
+    'git ${$/*/pu}sh' 'git ${?:+pu}sh' 'git ${0/*/pu}sh' '${$/*/n1_review_pin} a --confirmed' 'git ${#:+pu}sh' 'git ${-/*/pu}sh' \
+    "B=x; git -c a.b=\${B:-\$(echo ')' } )} #]} push" 'B=x; git -c a.b=${B:-$(echo a #)} #]} push' \
+    'B=x; echo ${B:-$((1))}' 'B=x; echo ${B:-<(echo)}' 'B=x; echo ${B:-$(echo (}'; do
     assert_eq "tail-worker denied brace in variable extent: $c" 2 "$(tw_rc "$c")"
 done
-for c in 'B=echo; ${B} hi' 'echo ${HOME}' 'B=x; echo ${B:-"a b"}' 'B=x; echo ${B} {a,b}' 'git status; echo "${B:-x}"'; do
+for c in 'B=echo; ${B} hi' 'echo ${HOME}' 'B=x; echo ${B:-"a b"}' 'B=x; echo ${B} {a,b}' 'git status; echo "${B:-x}"' \
+    "B=\${SB:-\$(n1_config_val '.git.defaultBranch')}" 'echo ${#} ${#B} ${!B} ${10}'; do
     assert_eq "tail-worker allowed variable extent: $c" 0 "$(tw_rc "$c")"
 done
 assert_eq "tail-worker denied push after bare --" 2 "$(tw_rc "git -- push")"

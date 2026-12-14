@@ -1182,11 +1182,11 @@ def _doc_views(cmd: str):
 # adds no value and keeps the earlier ones; ANSI-C `$'\xNN'` values are decoded. One view per combination of the distinct
 # references (product over 16, more than 3 distinct values for a referenced name, or output over 4*len(cmd)+4096 chars such as
 # A=$A$A doubling) fails closed. Residual: a value from `read`, `$(..)`, `printf -v`, `for B in ...` loop variables, namerefs, an earlier command or a file, and a value that still holds `$` or a backtick after expansion (`${X:-y}` with a runtime-only X, `$'\x24'`).
-# N1-804: on any name, assigned or not, a `${NAME` whose extent up to the first `}` holds a `{` (a nested `${` or a bare brace), a backslash, a backtick or `$(`, both `"` and `'`, or an odd number of either quote (a `}` inside any quote, escape or substitution) denies; the extent is not parsed further. A default operator on a positional or special parameter (`${1:-w}`, `${@:-w}`, `${!:-w}`) or after a subscript of an unset name (`${U[0]:-w}`) denies: the default word would be substituted by bash.
+# N1-804: on any name, assigned or not, a `${NAME` whose extent up to the first `}` holds a `{` (a nested `${` or a bare brace), a backslash, a backtick, `$[`, `$((`, `<(`, `>(`, a newline, a `$(..)` whose parentheses do not balance outside single quotes or that holds `#`, both `"` and `'`, or an odd number of either quote (a `}` inside any quote, escape or substitution) denies; the extent is not parsed further. Any operator on a positional or special parameter (`${1:-w}`, `${$/*/pu}`, `${?:+pu}`) or after a subscript of an unset name (`${U[0]:-w}`) denies: the default word would be substituted by bash.
 _VAR_TOK_RE = re.compile(r"\"\$\{([A-Za-z_]\w*)\[@\]\}\"|\$\{([!#]?)([A-Za-z_]\w*)([^{}]*)\}|\$([A-Za-z_]\w*)")  # "${A[@]}", ${B..}, $B
 _VAR_ASSIGN_RE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\s;&|]*\])?(\+?)=(\(?)((?:\\[\s\S]|\$?\"(?:[^\"\\]|\\[\s\S])*\"|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|[^\s;&|<>()\"'`\\])*)")
 _VAR_EXT_RE = re.compile(r"\$\{[!#]?[A-Za-z_]\w*([^}]*)")  # N1-804: a `${NAME` reference and its extent up to the first `}`
-_VAR_POS_DFLT_RE = re.compile(r"\$\{(?:[0-9]+|[@*!]):?[-+=]")  # N1-804: default operator on a positional/special parameter (empty in the tool shell)
+_VAR_POS_DFLT_RE = re.compile(r"\$\{(?:[0-9]+(?![0-9])|[-@*#?$!])[^}A-Za-z_]")  # N1-804: any operator on a positional/special parameter (`${$/*/pu}`, `${?:+pu}`, `${1:-w}`): the result is not evaluated
 _VAR_SUBDFLT_RE = re.compile(r"\[[^\]]*\]:?[-+=]")
 _VAR_OPASSIGN_RE = re.compile(r"\$\{([A-Za-z_]\w*):?=")
 _VAR_DFLT_RE = re.compile(r":?[-+=]")
@@ -1336,8 +1336,12 @@ def _var_ext_unsafe(cmd: str) -> bool:
     """N1-804: True when a `${NAME` extent shows that its first `}` is not the real terminator: a `{` (nested `${` included), a backslash, a backtick or `$(`, both quote types, or an odd count of `"` or `'` (a `}` inside a quote, escape or substitution)."""
     for m in _VAR_EXT_RE.finditer(cmd):
         ext = m.group(1)
-        if any(c in ext for c in ("{", "\\", "`", "$(")) or ext.count('"') % 2 or ext.count("'") % 2 or ('"' in ext and "'" in ext):
+        if any(c in ext for c in ("{", "\\", "`", "$[", "$((", "<(", ">(", "\n")) or ext.count('"') % 2 or ext.count("'") % 2 or ('"' in ext and "'" in ext):
             return True
+        if "$(" in ext:  # a `$(..)` default word is allowed when its parentheses balance outside single quotes and nothing hides a `)`: the first `}` is then the terminator
+            bare = re.sub(r"'[^']*'", lambda q: "" if not re.search(r"[()#]", q.group()) else "(", ext)
+            if "#" in bare or bare.count("(") != bare.count(")") or any(bare[:i].count("(") < bare[:i].count(")") for i in range(len(bare) + 1)):
+                return True
     return False
 
 
