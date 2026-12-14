@@ -477,7 +477,7 @@ test_story_merge_refusals() {
             view-error) rm -f "$tmp/fake/gh-view.1" ;;
             repo-mismatch) echo x/y > "$tmp/fake/gh-repo" ;;
             no-pin) rm -f "$tmp/n1home/review-pins/o_r_1" ;;
-            pin-unavailable) touch "$tmp/fake/gh-repo-fail-from2" ;;   # CR-3: a failed pin lookup is retryable, not no-pin
+            pin-unavailable) echo 2 > "$tmp/fake/gh-repo-fail-from2" ;;   # CR-3: a failed pin lookup is retryable, not no-pin (read 1 setup, 2 identity)
             not-open) printf 'CLOSED\tstory/S-1\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view.1" ;;
             base-after-checks) printf 'OPEN\tmain\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view-after-checks.1" ;;   # N1-415 AC1/AC5
             head-after-checks) printf 'OPEN\tstory/S-1\t%s\n' "$(printf '%040d' 0 | tr 0 2)" > "$tmp/fake/gh-view-after-checks.1" ;;
@@ -641,6 +641,42 @@ test_story_repo_read_retry() {
     run_bg_queue "$tmp" >/dev/null
     assert_eq "story-repo-retry: recorded merged, marker done" "merged|done" \
         "$(runs_outcome "$tmp/queue.md" T-A)|$(sed -n 2p "$tmp/.chained-T-A" 2>/dev/null || true)"
+    rm -rf "$tmp"
+}
+
+# N1-419: the owner/name recorded in ## Story Branches at setup is the merge-time trust anchor. Bugs caught: setup not
+# recording it; a recorded value that differs from the fresh gh repo view still merging; a resume overwriting the
+# recorded value; a queue with no recorded value no longer merging.
+test_story_repo_identity() {
+    local tmp
+    # Recorded value matches: setup records o/r, the merge proceeds.
+    tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "repo-identity match: recorded o/r, merged" "o/r|1|merged" \
+        "$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")|$(nlines "$tmp/fake/gh-merge")|$(runs_outcome "$tmp/queue.md" T-A)"
+    rm -rf "$tmp"
+    # Recorded and fresh read differ (recorded x/y at setup, the remote now answers o/r): nothing merged, escalation.
+    tmp=$(mktemp -d); story_restart_setup "$tmp" "" OPEN
+    n1_queue_story_branch_set "$tmp/queue.md" "$tmp/repo" story/S-1 x/y
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "repo-identity differ: nothing merged" 0 "$(nlines "$tmp/fake/gh-merge")"
+    assert_eq "repo-identity differ: row pr, final reason, marker done" "pr|finish:repo-identity-changed|done" \
+        "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)|$(sed -n 2p "$tmp/.chained-T-A" 2>/dev/null || true)"
+    assert_eq "repo-identity differ: escalation names both values" yes \
+        "$(jq -r 'select(.event == "escalated") | .reason' "$tmp/events.jsonl" | grep -q 'recorded x/y, fresh o/r' && echo yes || echo no)"
+    rm -rf "$tmp"
+    # No recorded value (queue set up before N1-419): the live read, merged as before.
+    tmp=$(mktemp -d); story_restart_setup "$tmp" "" OPEN
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "repo-identity none: merged on the live read" "|1|merged" \
+        "$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")|$(nlines "$tmp/fake/gh-merge")|$(runs_outcome "$tmp/queue.md" T-A)"
+    rm -rf "$tmp"
+    # Resume after the remote changed: setup halts before any launch and keeps the recorded value.
+    tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
+    n1_queue_story_branch_set "$tmp/queue.md" "$tmp/repo" story/S-1 x/y
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "repo-identity resume: no launch, cell kept" "0|x/y" \
+        "$(grep -c 'launch ' "$tmp/fake/events" || true)|$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")"
     rm -rf "$tmp"
 }
 
@@ -1152,6 +1188,7 @@ test_story_pending_marker_guarded
 test_story_mode_snapshot
 test_story_resume
 test_story_repo_read_retry
+test_story_repo_identity
 test_story_refusal_resume
 test_story_held_released_after_runner_merge
 test_story_dependents_of_ci_red

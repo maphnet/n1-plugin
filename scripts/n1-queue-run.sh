@@ -554,7 +554,7 @@ timeout_stop() {
     fi
     [ -n "$SID" ] && bash -c "$(n1_bg_cmd stop "$SID")" >/dev/null 2>&1
     # N1-638: a child whose PR already merged (PR state, not ancestry: squash merge) is a pr, not a timeout.
-    MERGED_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}")
+    MERGED_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}" "$QUEUE")
     if [ -n "$MERGED_PR" ]; then finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "pr" "" "" "$MERGED_PR"; return; fi
     finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "failed" "" "timeout"
 }
@@ -578,7 +578,7 @@ chain_note() {
 # merged row's n1-finish for a PR the Orca merged sweep found merged (chain_finish_merged, N1-478), else n1-clean (chain_clean).
 chain_merged() {
     # N1-624 SEC-1 (CWE-345): the one choke point for a merge recorded from a child-written or sibling PR URL; fails closed.
-    n1_queue_pr_in_repo "$5" "$3" && n1_queue_pr_owned "$QUEUE" "$2" "$5" || { chain_note "$1" "$2" pr-not-owned; return 1; }
+    n1_queue_pr_in_repo "$5" "$3" "$QUEUE" && n1_queue_pr_owned "$QUEUE" "$2" "$5" || { chain_note "$1" "$2" pr-not-owned; return 1; }
     n1_queue_runs_outcome "$QUEUE" "$2" merged
     n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$2" pr="$5" session="$(n1_queue_session_id "$QUEUE" "$2")"
     echo "[$1] $2 -> merged $5"
@@ -735,15 +735,22 @@ chain_reconcile() {
 # --match-head-commit pins the head, not the base, and gh pr merge offers no base pin (N1-415). The PR is re-read directly
 # before the merge call (OPEN, base SB, head = pin, else nothing is merged); a retarget between that re-read and the merge
 # call cannot be excluded, so the base is read again after the merge and a base other than SB raises an escalation.
+# N1-419: the repo identity is the owner/name recorded in ## Story Branches at setup, checked against a fresh read; a
+# difference is final (repo-identity-changed) with an escalated event naming both values.
 story_merge() {
     local NUM="$1" TICKET="$2" REPO="$3" N1H="$4" marker="$N1_QUEUE_DIR/.chained-$2"
-    local url u nwo view st base head pin ci method err why=merged rsn=
+    local url u nwo view st base head pin ci method err why=merged rsn= rc
     sm_retry() { rm -f "$marker"; chain_note "$NUM" "$TICKET" "$1"; }
     sm_final() { printf '%s\ndone\n' "$RUN_ID" > "$marker"; chain_note "$NUM" "$TICKET" "$1"; }
     url=$(n1_queue_attested_pr "$QUEUE" "$TICKET" "$N1H")
     view=$(n1_queue_pr_view "$url")
     [ -n "$view" ] || { sm_retry pr-state-unreadable; return 0; }
-    nwo=$(n1_queue_repo_nwo "$REPO")
+    rc=0; nwo=$(n1_queue_repo_nwo "$REPO" "$QUEUE" 2>&1) || rc=$?
+    if [ "$rc" = 2 ]; then   # N1-419: recorded owner/name differs from the fresh read: nothing merged, escalated
+        echo "[$NUM] $TICKET $nwo"
+        ev escalated ticket="$TICKET" reason="$nwo"
+        sm_final repo-identity-changed; return 0
+    fi
     [ -n "$nwo" ] || { sm_retry pr-state-unreadable; return 0; }
     u=${url#https://github.com/}; u=${u%/pull/*}
     [ "$u" = "$nwo" ] || { sm_final pr-repo-mismatch; return 0; }
@@ -819,7 +826,7 @@ story_merge() {
 # keep their worktrees).
 story_merged() {
     # N1-624 SEC-2 (CWE-345): a sibling's PR merged into the same SB must not be recorded as this ticket's merge.
-    n1_queue_pr_in_repo "$5" "$3" && n1_queue_pr_owned "$QUEUE" "$2" "$5" || { chain_note "$1" "$2" pr-not-owned; return 1; }
+    n1_queue_pr_in_repo "$5" "$3" "$QUEUE" && n1_queue_pr_owned "$QUEUE" "$2" "$5" || { chain_note "$1" "$2" pr-not-owned; return 1; }
     local why="$6"
     [ "$RUN_MODE" = queue ] && why="$6; done at final PR"
     n1_queue_runs_outcome "$QUEUE" "$2" merged "$5"
@@ -1197,7 +1204,7 @@ chain_finish() {
             aurl=$(n1_queue_attested_pr "$QUEUE" "$TICKET" "$N1H")
             if [ "$(_n1_queue_run_outcome "$QUEUE" "$TICKET")" != merged ] \
                 && [ "$(n1_queue_pr_view "$aurl" | cut -f1,2)" = "MERGED"$'\t'"$SB" ] \
-                && n1_queue_pr_in_repo "$aurl" "$REPO"; then
+                && n1_queue_pr_in_repo "$aurl" "$REPO" "$QUEUE"; then
                 story_merged "$NUM" "$TICKET" "$REPO" "$N1H" "$aurl" merged
             else
                 echo "[$NUM] $TICKET chain: already evaluated (marker=${mstate:-unknown})"
@@ -1439,7 +1446,7 @@ run_bg() {
                     # opened a PR without recording pr_url; that is a pr, not a retry.
                     OPEN_PR=$(n1_queue_child_open_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-}")
                     # N1-638: or its PR already merged (same pr path; the chain records the merge).
-                    [ -n "$OPEN_PR" ] || OPEN_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}")
+                    [ -n "$OPEN_PR" ] || OPEN_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}" "$QUEUE")
                     if [ -n "$OPEN_PR" ]; then
                         finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "pr" "" "" "$OPEN_PR"
                     else
@@ -1607,7 +1614,7 @@ orca_settle() {
             story_env "$REPO" && [ "$(n1_queue_pr_view "$URL" | cut -f1,2)" = "MERGED"$'\t'"$SB" ] || fb=0
         fi
         if [ "$fb" = 1 ] && [ "$(_n1_queue_run_outcome "$QUEUE" "$TICKET")" != merged ] && [ "$(n1_queue_pr_state "$URL")" = MERGED ] \
-            && n1_queue_pr_in_repo "$URL" "$REPO" \
+            && n1_queue_pr_in_repo "$URL" "$REPO" "$QUEUE" \
             && n1_queue_pr_owned "$QUEUE" "$TICKET" "$URL"; then   # N1-619/N1-624: the URL is child-writable (N1-609); repo and ticket bound
             n1_queue_runs_outcome "$QUEUE" "$TICKET" merged "$URL"
             n1_queue_merged_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$TICKET" pr="$URL" session="$(n1_queue_session_id "$QUEUE" "$TICKET")"
@@ -1752,7 +1759,7 @@ pr_merge_poll() {
         URL=$(n1_queue_attested_pr "$QUEUE" "$T" "$N1H")   # N1-268: only a PR attributed to this run counts
         [ -n "$URL" ] || continue
         did=1
-        if [ -z "${NWOS[$REPO]+x}" ]; then NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO"); fi
+        if [ -z "${NWOS[$REPO]+x}" ]; then NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO" "$QUEUE"); fi
         NWO="${NWOS[$REPO]}"
         [ -n "$NWO" ] || break   # gh outage: one failed lookup ends the pass
         [ "$(_n1_queue_pr_repo "$URL")" = "$NWO" ] || continue   # N1-619: the URL is child-writable
@@ -1984,7 +1991,7 @@ run_orca() {
                 # The worker stopped without a terminal overview step (N1-182: it may still have opened a PR).
                 # N1-638: or its PR already merged; a merged PR takes the same pr path (settle records the merge).
                 OPEN_PR=$(n1_queue_child_open_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-}")
-                [ -n "$OPEN_PR" ] || OPEN_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}")
+                [ -n "$OPEN_PR" ] || OPEN_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}" "$QUEUE")
                 if [ -n "$OPEN_PR" ]; then
                     # A ghost with a PR is released and owed so settle runs its chain (an unverifiable ghost never reaches settle otherwise).
                     [ "$GHOST" = 1 ] && { n1_orca_release "$DISP"; OWED="$OWED$TASK "; }
@@ -2060,7 +2067,7 @@ run_orca() {
                 # timeout. It stays owed: settle releases it and runs the chain once it reports done or exits.
                 OPEN_PR=$(n1_queue_child_open_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-}")
                 # N1-638: a PR that already merged (worker stopped without reporting) is a pr too, never a timeout.
-                [ -n "$OPEN_PR" ] || OPEN_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}")
+                [ -n "$OPEN_PR" ] || OPEN_PR=$(n1_queue_child_merged_pr "$TICKET" "$N1H" "$REPO" "${STARTED_AT[NUM]:-$(n1_queue_started_epoch "$QUEUE" "$TICKET")}" "$QUEUE")
                 if [ -n "$OPEN_PR" ]; then
                     [ -n "$TASK" ] && OWED="$OWED$TASK "
                     finalize "$NUM" "$TICKET" "$REPO" "$N1H" "$MODEL" "pr" "" "" "$OPEN_PR"
@@ -2254,6 +2261,12 @@ if [ -n "$RUN_MODE" ]; then
         [ -f "$SB_N1H/config.json" ] || continue
         case "$SB_SEEN" in *$'\n'"$SB_REPO"$'\n'*) continue ;; esac
         SB_SEEN="$SB_SEEN$SB_REPO"$'\n'
+        # N1-419: read the repo's GitHub owner/name before any child launches and record it once in ## Story Branches;
+        # story_merge compares later reads with it. A recorded value that differs from this read (a remote edited since
+        # setup, or a renamed/transferred repo) halts; an unreadable read halts too (nothing is recorded silently).
+        SB_RC=0; SB_NWO=$(n1_queue_repo_nwo "$SB_REPO" "$QUEUE" 2>&1) || SB_RC=$?
+        [ "$SB_RC" = 2 ] && halt "HALTED: $SB_NWO; nothing launched. If the repo was renamed or transferred, correct its Repo nwo cell in queue.md ## Story Branches, then /n1:n1-queue --run $QUEUE_ID"
+        [ -n "$SB_NWO" ] || halt "HALTED: gh repo view failed in $SB_REPO, so its owner/name could not be recorded in queue.md ## Story Branches; check gh access, then /n1:n1-queue --run $QUEUE_ID"
         # First row's N1 Home wins for the repo's default branch (one default per repo).
         SB_DEFAULT=$(N1_HOME="$SB_N1H" n1_config_val '.git.defaultBranch' 2>/dev/null); SB_DEFAULT="${SB_DEFAULT:-main}"
         # N1-446: a brand-new queue id is fresh: a name already on origin halts (no foreign reuse). A resumed id (some repo
@@ -2281,7 +2294,7 @@ if [ -n "$RUN_MODE" ]; then
         if ! SB_ERR=$(n1_queue_story_branch_ensure "$SB_REPO" "$STORY_ID" "$SB_DEFAULT" "$RUN_MODE" "$SB_FRESH" "$SB_BASE" 2>&1 >/dev/null </dev/null); then
             halt "HALTED: $RUN_MODE branch $RUN_MODE/$STORY_ID could not be created or pushed in $SB_REPO: ${SB_ERR##*$'\n'}; fix access, then /n1:n1-queue --run $QUEUE_ID"
         fi
-        n1_queue_story_branch_set "$QUEUE" "$SB_REPO" "$RUN_MODE/$STORY_ID" \
+        n1_queue_story_branch_set "$QUEUE" "$SB_REPO" "$RUN_MODE/$STORY_ID" "$SB_NWO" \
             || halt "HALTED: $RUN_MODE branch $RUN_MODE/$STORY_ID for $SB_REPO could not be recorded in queue.md ## Story Branches (duplicate heading or no ## Runs); fix queue.md, then /n1:n1-queue --run $QUEUE_ID"
     done < <(n1_queue_pending_rows "$QUEUE" 'pending|held|in-progress|awaiting-human')
 fi

@@ -1208,7 +1208,7 @@ test_runner_story_branches() {
     assert_eq "story-run: exit 0" "0" "$(run_bg_queue "$tmp")"
     assert_eq "story-run: story/S-1 on origin at origin/main" "$main" "$(git -C "$tmp/origin" rev-parse -q --verify refs/heads/story/S-1)"
     assert_eq "story-run: mapping recorded" "story/S-1" "$(n1_queue_story_branch_get "$tmp/queue.md" "$tmp/repo")"
-    assert_eq "story-run: one row for one repo" "1" "$(count_x "$tmp/queue.md" "| $tmp/repo | story/S-1 |")"
+    assert_eq "story-run: one row for one repo" "1" "$(count_x "$tmp/queue.md" "| $tmp/repo | story/S-1 | o/r |")"
     assert_eq "story-run: section before ## Runs" "yes" \
         "$([ "$(line_of "$tmp/queue.md" '## Story Branches')" -lt "$(line_of "$tmp/queue.md" '## Runs')" ] 2>/dev/null && echo yes || echo no)"
     assert_eq "story-run: no local story branch" "" "$(git -C "$tmp/repo" for-each-ref --format='%(refname)' refs/heads/story)"
@@ -1225,7 +1225,7 @@ test_runner_story_branches() {
     n1_write_frontmatter "$tmp2/queue.md" run_id R1; n1_write_frontmatter "$tmp2/queue.md" step run
     assert_eq "story-resume: exit 0" "0" "$(run_bg_queue "$tmp2")"
     assert_eq "story-resume: branch not reset" "$adv" "$(git -C "$tmp/origin" rev-parse refs/heads/story/S-1)"
-    assert_eq "story-resume: one row recorded" "1" "$(count_x "$tmp2/queue.md" "| $tmp2/repo | story/S-1 |")"
+    assert_eq "story-resume: one row recorded" "1" "$(count_x "$tmp2/queue.md" "| $tmp2/repo | story/S-1 | o/r |")"
     assert_eq "story-resume: one heading" "1" "$(count_x "$tmp2/queue.md" '## Story Branches')"
 
     # Tag mode with a recorded integration: none (mk_bg default): no integration branch, no section.
