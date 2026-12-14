@@ -1761,7 +1761,7 @@ pr_merge_poll() {
         did=1
         if [ -z "${NWOS[$REPO]+x}" ]; then NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO" "$QUEUE"); fi
         NWO="${NWOS[$REPO]}"
-        [ -n "$NWO" ] || break   # gh outage: one failed lookup ends the pass
+        [ -n "$NWO" ] || break   # gh outage or recorded-identity change (stderr names both values): the pass ends
         [ "$(_n1_queue_pr_repo "$URL")" = "$NWO" ] || continue   # N1-619: the URL is child-writable
         ST=$(n1_queue_pr_state "$URL")
         [ -n "$ST" ] || break

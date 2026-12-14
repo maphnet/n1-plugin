@@ -2738,6 +2738,16 @@ test_story_repo_identity() {
     # A duplicate heading fails closed.
     printf '\n## Story Branches\n' >> "$q"
     assert_eq "repo-nwo: duplicate heading -> status 2" "|2" "$(rn "$tmp" "$q" 2>/dev/null; echo "|$?")"
+    # Bug caught: a duplicated repo row let the first row supply the recorded value; it must refuse.
+    printf '# Q\n\n## Story Branches\n| Repo | Branch | Repo nwo |\n|--|--|--|\n| %s | story/S-1 | o/r |\n| %s | story/S-1 | x/y |\n\n## Runs\n' "$tmp" "$tmp" > "$q"
+    echo x/y > "$tmp/fake/gh-repo"
+    assert_eq "nwo getter: duplicate repo row -> status 1" "|1" "$(n1_queue_story_nwo_get "$q" "$tmp"; echo "|$?")"
+    assert_eq "repo-nwo: duplicate repo row -> status 2" "|2" "$(rn "$tmp" "$q" 2>/dev/null; echo "|$?")"
+    assert_eq "set: duplicate repo row -> refused" "1" "$(n1_queue_story_branch_set "$q" "$tmp" story/S-1 o/r; echo $?)"
+    # Bug caught (CX-1): an old two-column table kept its header, hiding the recorded third cell.
+    printf '# Q\n\n## Story Branches\n| Repo | Branch |\n|------|--------|\n\n## Runs\n' > "$q"
+    n1_queue_story_branch_set "$q" "$tmp" story/S-1 o/r
+    assert_eq "set: old header gains Repo nwo" "1" "$(count_x "$q" '| Repo | Branch | Repo nwo |')"
 }
 
 # N1-609 AC1/AC2: --run lists the story pr rows it can still land (no .chained marker, Outcome not merged) and records

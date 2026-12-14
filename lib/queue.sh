@@ -1071,7 +1071,7 @@ n1_queue_story_branch_set() {
     { [ "$n" -le 1 ] && grep -q '^## Runs$' "$file"; } || return 1
     repo=$(_n1_queue_sanitize_cell "$2"); branch=$(_n1_queue_sanitize_cell "$3")
     [ "$branch" = "$3" ] || return 1   # a cell that would differ from the pushed ref is never recorded
-    nwo=$(n1_queue_story_nwo_get "$file" "$2")
+    nwo=$(n1_queue_story_nwo_get "$file" "$2") || return 1
     if [ -z "$nwo" ]; then nwo=$(_n1_queue_sanitize_cell "${4:-}"); [ "$nwo" = "${4:-}" ] || return 1; fi
     tmp=$(mktemp "${file}.XXXXXX")
     has="$n" repo="$repo" branch="$branch" nwo="$nwo" awk '
@@ -1081,7 +1081,8 @@ n1_queue_story_branch_set() {
         }
         /^## Story Branches$/ { f = 1; print; next }
         f && /^## / { f = 0 }
-        f && /^\|[[:space:]]*:?-/ { print; print row; next }
+        f && ENVIRON["nwo"] != "" && /^\|[[:space:]]*Repo[[:space:]]*\|[[:space:]]*Branch[[:space:]]*\|[[:space:]]*$/ { print "| Repo | Branch | Repo nwo |"; next }
+        f && /^\|[[:space:]]*:?-/ { if (ENVIRON["nwo"] != "" && NF == 4) print "|------|--------|----------|"; else print; print row; next }
         f && NF >= 4 { c = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); if (c == r) next }
         { print }' "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; false; }
 }
@@ -1089,7 +1090,7 @@ n1_queue_story_branch_set() {
 _n1_queue_story_cell() {
     # Usage: _n1_queue_story_cell <queue.md> <repo> <field> — the <field> (awk -F'|' index: 3 Branch, 4 Repo nwo) of
     # <repo>'s "## Story Branches" row. No file, section or row prints nothing with status 0. More than one
-    # "## Story Branches" heading fails closed (nothing, status 1).
+    # "## Story Branches" heading, or more than one row for <repo>, fails closed (nothing, status 1).
     [ -f "$1" ] || return 0
     local n; n=$(grep -c '^## Story Branches$' "$1" || true)
     [ "$n" -le 1 ] || return 1
@@ -1100,8 +1101,9 @@ _n1_queue_story_cell() {
         f && NF >= 4 {
             a = $2; b = $c
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", a); gsub(/^[[:space:]]+|[[:space:]]+$/, "", b)
-            if (a == r) { print b; exit }
-        }' "$1"
+            if (a == r) { if (++k == 1) v = b }
+        }
+        END { if (k > 1) exit 1; if (k == 1) print v }' "$1"
 }
 
 n1_queue_story_branch_get() {
@@ -1140,7 +1142,8 @@ n1_queue_final_pr_set() {
         }
         /^## Final PRs$/ { f = 1; print; next }
         f && /^## / { f = 0 }
-        f && /^\|[[:space:]]*:?-/ { print; print row; next }
+        f && ENVIRON["nwo"] != "" && /^\|[[:space:]]*Repo[[:space:]]*\|[[:space:]]*Branch[[:space:]]*\|[[:space:]]*$/ { print "| Repo | Branch | Repo nwo |"; next }
+        f && /^\|[[:space:]]*:?-/ { if (ENVIRON["nwo"] != "" && NF == 4) print "|------|--------|----------|"; else print; print row; next }
         f && NF >= 7 { c = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); if (c == r) next }
         { print }' "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; false; }
 }
@@ -1201,7 +1204,8 @@ n1_queue_pred_set() {
         }
         /^## Predecessor$/ { f = 1; print; next }
         f && /^## / { f = 0 }
-        f && /^\|[[:space:]]*:?-/ { print; print row; next }
+        f && ENVIRON["nwo"] != "" && /^\|[[:space:]]*Repo[[:space:]]*\|[[:space:]]*Branch[[:space:]]*\|[[:space:]]*$/ { print "| Repo | Branch | Repo nwo |"; next }
+        f && /^\|[[:space:]]*:?-/ { if (ENVIRON["nwo"] != "" && NF == 4) print "|------|--------|----------|"; else print; print row; next }
         f && NF >= 9 { c = $2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); if (c == r) next }
         { print }' "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; false; }
 }
