@@ -153,7 +153,7 @@ check "N1-231: architecture.md notes the queue link routing" "calls .jcm_getIssu
 # N1-231: queue intake delegates the link lookup and keeps its outcomes
 I=skills/n1-queue/steps/intake.md
 check "N1-231: queue intake follows blocker-check with CALLER=queue" "blocker-check\.md. § Check with .ID=<KEY>., .CALLER=queue." "$I"
-check "N1-231: queue intake keeps the description-grep fallback" "SKIP_REASON=not-configured.*rely on the description grep" "$I"
+check "N1-231: queue intake keeps the description-grep fallback" "SKIP_REASON=not-configured.*rely on the description and comment grep" "$I"
 check "N1-653: queue intake names n1-init for the unconfigured skip" "SKIP_REASON=not-configured.*/n1:n1-init" "$I"
 check "N1-231: queue intake does not exclude on a failed lookup" "SKIP_REASON=error: <msg>.*do not exclude on links" "$I"
 check "N1-231: queue intake keeps the held prefix" "blocked_on <ID> · " "$I"
