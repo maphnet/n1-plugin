@@ -680,7 +680,12 @@ chain_sync() {
 # the PR is still OPEN and no fin session is live: the caller launches the owed finish.
 chain_reconcile() {
     local agents waited=0 absent=0 fails=0 fid="" out st
-    while true; do
+    # N1-791: a done marker with Outcome merged is settled: skip the session poll (the tail below runs sync and clean)
+    # so N such rows cost no wait.
+    local settled=""
+    [ "$8" = done ] && [ "$(_n1_queue_run_outcome "$QUEUE" "$2")" = merged ] && settled=1
+    [ -n "$settled" ] || echo "[$1] $2 chain: waiting for fin session $6 (marker=$8, up to ${TIMEOUT_SECS}s)"
+    while [ -z "$settled" ]; do
         if agents=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) && printf '%s' "$agents" | jq -e . >/dev/null 2>&1; then
             fails=0
             fid=$(n1_queue_live_by_name "$agents" "$6")
@@ -694,6 +699,7 @@ chain_reconcile() {
             [ "$fails" -ge "$BG_POLL_GRACE" ] && halt_now "chained n1-finish session $6 state unknown for $2 (agents list unreadable)"
         fi
         if [ "$waited" -ge "$TIMEOUT_SECS" ]; then
+            echo "[$1] $2 chain: wait for fin session $6 ended by timeout after ${waited}s (${fid:+live, stopping}${fid:-not confirmed gone})"
             if [ -n "$fid" ]; then
                 bash -c "$(n1_bg_cmd stop "$fid")" >/dev/null 2>&1
                 if agents=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) && printf '%s' "$agents" | jq -e . >/dev/null 2>&1 \
@@ -706,7 +712,7 @@ chain_reconcile() {
         fi
         nap "$7"; waited=$((waited + $7))
     done
-    out=$(awk -F'|' -v tk="$2" '/^## Runs/{f=1;next} f { t=$2; gsub(/ /,"",t); if (t == tk) { o=$5; gsub(/ /,"",o) } } END { print o }' "$QUEUE")
+    out=$(_n1_queue_run_outcome "$QUEUE" "$2")
     if [ "$out" = merged ]; then
         chain_sync "$1" "$2" "$3" "$4"
         chain_clean "$1" "$2" "$3" "$4"
@@ -1192,6 +1198,7 @@ chain_finish() {
     else
     csid=$(n1_queue_session_id "$QUEUE" "$TICKET")
     case "$csid" in orca:*) csid="" ;; esac  # N1-225: an Orca worker has already settled (worker_done/exited) here
+    [ -n "$csid" ] && echo "[$NUM] $TICKET chain: waiting for child session $csid (up to ${TIMEOUT_SECS}s)"
     while true; do
         if agents=$(bash -c "$(n1_bg_cmd agents)" 2>/dev/null) && printf '%s' "$agents" | jq -e . >/dev/null 2>&1; then
             drain_stop "$agents"
