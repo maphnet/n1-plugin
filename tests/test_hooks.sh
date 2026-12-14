@@ -445,6 +445,20 @@ redos="git $(printf -- '-c "a.b=c" %.0s' $(seq 40))version; gh pr merge 1"
 t0=$SECONDS
 assert_eq "tail-worker denied repeated quoted -c values" 2 "$(tw_rc "$redos")"
 assert_eq "tail-worker repeated quoted -c values fast" 1 "$(( SECONDS - t0 <= 2 ))"
+# N1-799: a chain of bare --word options must not backtrack exponentially (each token has one parse; a hook timeout fails open)
+optchain="git $(printf -- '--no-pager%s ' $(seq 40))status"
+t0=$SECONDS
+assert_eq "tail-worker allowed long --word option chain" 0 "$(tw_rc "$optchain")"
+assert_eq "tail-worker long --word option chain fast" 1 "$(( SECONDS - t0 <= 2 ))"
+samechain="git $(printf -- '--a %.0s' $(seq 40))status"
+t0=$SECONDS
+assert_eq "tail-worker allowed repeated --a option chain" 0 "$(tw_rc "$samechain")"
+assert_eq "tail-worker repeated --a option chain fast" 1 "$(( SECONDS - t0 <= 2 ))"
+pushchain="git $(printf -- '--no-pager%s ' $(seq 45))push"
+t0=$SECONDS
+assert_eq "tail-worker denied push after long --word option chain" 2 "$(tw_rc "$pushchain")"
+assert_eq "tail-worker push after long --word option chain fast" 1 "$(( SECONDS - t0 <= 2 ))"
+assert_eq "tail-worker denied push after bare --" 2 "$(tw_rc "git -- push")"
 for c in "git status; echo push" "git -c k=v status" "git --no-pager diff"; do
     assert_eq "tail-worker allowed: $c" 0 "$(tw_rc "$c")"
 done

@@ -474,8 +474,8 @@ def _command(payload):
     return command if isinstance(command, str) else None
 
 
-# N1-392: also no push and no PR comment, in every tail-worker mode (gh pr edit stays allowed: finish-mode deployment ticking) (codex-triage hands its file to the orchestrator). Best effort like the rest of this regex. N1-641: n1-release/n1-clean match only as a claude spawn or in command position, not as a mention.
-TAIL_DENY_RE = re.compile(r"\bn1_(active_run_clear|active_run_clear_if|finish_cleanup|clean_ticket|containers_teardown|merge_authorized|orca_rm)\b|\b(?:claude|n1_headless_cmd|n1_bg_launch_cmd)\b[^;&|]*\bn1-(?:release|clean)\b|(?:^|[;&|\n])[ \t]*n1-(?:release|clean)\b|\bn1_orca(_rm|_handoff)?\b|\bn1_spawn_worker\b|ORCA_CLI_COMMAND|\borca\b[\s\S]*\bworktree\s+(rm|remove)\b|\bgit(?:\s+(?:-[Cc]\s+(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s\x22\x27-])\S*|--(?:git-dir|work-tree|namespace|config-env|exec-path|super-prefix|attr-source)\s+(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s\x22\x27-])\S*|--?[\w-]+(?:=\S+)?))*\s+push\b|\bgh\s+pr\s+comment\b")
+# N1-392: also no push and no PR comment, in every tail-worker mode (gh pr edit stays allowed: finish-mode deployment ticking) (codex-triage hands its file to the orchestrator). Best effort like the rest of this regex. N1-641: n1-release/n1-clean match only as a claude spawn or in command position, not as a mention. N1-799: the generic git option is -[\w-]+, the same strings as --?[\w-]+ but one parse per token (the old form backtracked 2^n on a --word chain and a hook timeout fails open).
+TAIL_DENY_RE = re.compile(r"\bn1_(active_run_clear|active_run_clear_if|finish_cleanup|clean_ticket|containers_teardown|merge_authorized|orca_rm)\b|\b(?:claude|n1_headless_cmd|n1_bg_launch_cmd)\b[^;&|]*\bn1-(?:release|clean)\b|(?:^|[;&|\n])[ \t]*n1-(?:release|clean)\b|\bn1_orca(_rm|_handoff)?\b|\bn1_spawn_worker\b|ORCA_CLI_COMMAND|\borca\b[\s\S]*\bworktree\s+(rm|remove)\b|\bgit(?:\s+(?:-[Cc]\s+(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s\x22\x27-])\S*|--(?:git-dir|work-tree|namespace|config-env|exec-path|super-prefix|attr-source)\s+(?:\x22[^\x22]*\x22|\x27[^\x27]*\x27|[^\s\x22\x27-])\S*|-[\w-]+(?:=\S+)?))*\s+push\b|\bgh\s+pr\s+comment\b")
 
 
 # Bash text of an Orca child (best effort, accidental tamper only, like TAIL_DENY_RE: an obfuscated command is
@@ -1446,8 +1446,8 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     return False
 
 
-# N1-645 SEC-3: local-testing-worker never pushes or opens/comments on a PR (ci-worker pushes, so not in TAIL_DENY_RE scope)
-_LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+push\b|\bgh(?:\s+(?:(?:-R|--repo)\s+\S+|--?[\w-]+=\S+))*\s+pr\s+(?:create|comment)\b")
+# N1-645 SEC-3: local-testing-worker never pushes or opens/comments on a PR (ci-worker pushes, so not in TAIL_DENY_RE scope); N1-799: option tokens are -[\w-]+ and a -c/-C value is any token the generic option branch cannot consume whole, so alternatives are disjoint (one parse each, see TAIL_DENY_RE)
+_LT_PUSH_RE = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?!-[\w-]+(?:=\S+)?(?!\S))\S+|-[\w-]+(?:=\S+)?))*\s+push\b|\bgh(?:\s+(?:(?:-R|--repo)\s+\S+|-[\w-]+=\S+))*\s+pr\s+(?:create|comment)\b")
 
 
 def _tail_git_push(cmd: str) -> bool:
