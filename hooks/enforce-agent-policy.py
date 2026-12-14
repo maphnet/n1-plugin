@@ -82,13 +82,23 @@ SPAWN_TOOLS = {"Task", "Agent", "spawn_agent"}
 SEGMENT_RE = re.compile(r"[;&|\n]")
 MERGE_API = (r"mergepullrequest|enablepullrequestautomerge|mergebranch|enqueuepullrequest"
              r"|\brepos/[^/\s]+/[^/\s]+/merges\b|/pulls/[^/\s]+/merge\b")
-_U_ESC_RE = re.compile(r"\\u([0-9a-fA-F]{4})")
+_U_ESC_RE = re.compile(r"\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA-F]{1,2})|0?([0-7]{1,3}))")
+
+
+def _unescape_esc(m: re.Match) -> str:
+    v = m.group(1) or m.group(2) or m.group(3)
+    try:
+        return chr(int(v, 16)) if v else chr(int(m.group(4), 8))
+    except (ValueError, OverflowError):  # \U above 0x10FFFF: keep the text, never raise
+        return m.group(0)
 
 
 def _unescape_u(s: str) -> str:
-    # N1-787 (CWE-180): decode JSON \uXXXX escapes so an escaped merge mutation in a `--input -` body
-    # matches MERGE_API; decoding only adds matches (fail closed). A lone surrogate decodes without raising.
-    return _U_ESC_RE.sub(lambda m: chr(int(m.group(1), 16)), s)
+    # N1-787/N1-807 (CWE-180): decode JSON, ANSI-C $'..' and printf escapes (\u 1-4 hex, \U 1-8 hex,
+    # \x 1-2 hex, octal \0?NNN) so an escaped merge mutation in a `--input -` body matches MERGE_API;
+    # decoding only adds matches (fail closed). Single pass, bounded alternatives (linear). A lone
+    # surrogate decodes without raising; an out-of-range code point is left as is.
+    return _U_ESC_RE.sub(_unescape_esc, s)
 
 
 SUBST = "\x00"  # command-position marker for $( <( >( and backticks
