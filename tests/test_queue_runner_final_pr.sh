@@ -487,6 +487,20 @@ test_final_pr_merged_resume() {
     run_fm "$tmp" >/dev/null
     assert_eq "final-resume-kept: runner note kept" "merged; codex: skipped no-auth" "$(fin_note "$tmp")"
     rm -rf "$tmp"
+    # N1-429: notes the runner wrote are never relabelled "outside the runner"; a merge-queue wait becomes "merged (merge queue)"
+    local n want
+    for n in "body-not-refreshed; merged|body-not-refreshed; merged" \
+             "waits: merge-pending|merged (merge queue)" \
+             "body-not-refreshed; waits: merge-pending|merged (merge queue)" \
+             "merged (merge queue)|merged (merge queue)"; do
+        tmp=$(mktemp -d)
+        final_merge_fixture "$tmp" "T-A:working done"
+        n1_queue_final_pr_set "$tmp/queue.md" "$tmp/repo" https://github.com/o/r/pull/9 ready MERGEABLE "${n%|*}"
+        printf 'MERGED\tmain\t%s\n' "$FM_HEAD" > "$tmp/fake/gh-view.9"
+        run_fm "$tmp" >/dev/null
+        assert_eq "final-resume-runner-note: ${n%|*}" "${n#*|}" "$(fin_note "$tmp")"
+        rm -rf "$tmp"
+    done
     # a recorded URL of another repository is never trusted: the normal flow runs (a session opens the final PR)
     tmp=$(mktemp -d)
     final_merge_fixture "$tmp" "T-A:working done"
