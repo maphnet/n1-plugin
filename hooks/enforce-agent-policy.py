@@ -1230,13 +1230,41 @@ def _var_refs(text: str) -> set:
     return {_var_tok(m)[1] for m in _VAR_TOK_RE.finditer(text)}
 
 
+class _Glob:
+    """Linear matcher for a simple glob: the head and tail around the one `*` are fixed-length regexes (`?` is `.`, no
+    backtracking), so a match costs O(len * patlen), never a product of the value length."""
+
+    def __init__(self, p: str):
+        rx = lambda t: re.compile("".join("." if c == "?" else re.escape(c) for c in t), re.S)
+        h, star, t = p.partition("*")
+        self.star, self.hl, self.tl = bool(star), len(h), len(t)
+        self.head, self.tail = rx(h), rx(t)
+
+    def fullmatch(self, s: str) -> bool:
+        if not self.star:
+            return bool(self.head.fullmatch(s))
+        return len(s) >= self.hl + self.tl and bool(self.head.match(s)) and bool(self.tail.fullmatch(s, len(s) - self.tl))
+
+    def search(self, s: str, pos: int):
+        """(start, end) of the leftmost, longest match at or after pos, or None."""
+        m = self.head.search(s, pos)
+        if not m:
+            return None
+        if not self.star:
+            return m.start(), m.end()
+        for j in range(len(s), m.start() + self.hl + self.tl - 1, -1):
+            if self.tail.fullmatch(s, j - self.tl, j):
+                return m.start(), j
+        return None
+
+
 def _var_glob(p: str):
-    """Regex for a simple glob (at most one `*`, `?`, literals; up to _VAR_PATLEN chars); a class, escape, quote or expansion
-    in it, a second `*` or a longer pattern is not evaluated (fail closed). N1-801: each extra `*` multiplies the backtracking
-    cost by the value length, and a hook timeout fails open."""
+    """Matcher for a simple glob (at most one `*`, `?`, literals; up to _VAR_PATLEN chars); a class, escape, quote or expansion
+    in it, a second `*` or a longer pattern is not evaluated (fail closed). N1-801: a regex with `*` backtracks (value length
+    squared times pattern length), and a hook timeout fails open."""
     if len(p) > _VAR_PATLEN or p.count("*") > 1 or re.search(r"[\[\]\\$`'\"()]", p):
         raise _VarBudget
-    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p), re.S)
+    return _Glob(p)
 
 
 def _var_op(v: str, rest: str) -> str:
@@ -1271,12 +1299,12 @@ def _var_op(v: str, rest: str) -> str:
             m = rx.search(v, pos)
             if not m:
                 break
-            if m.end() == m.start():
-                out.append(v[pos:m.start() + 1])
-                pos = m.start() + 1
+            if m[1] == m[0]:
+                out.append(v[pos:m[0] + 1])
+                pos = m[0] + 1
                 continue
-            out.append(v[pos:m.start()] + rep)
-            pos = m.end()
+            out.append(v[pos:m[0]] + rep)
+            pos = m[1]
             if not every:
                 break
         return "".join(out) + v[pos:]

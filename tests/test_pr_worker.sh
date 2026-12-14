@@ -731,6 +731,16 @@ for c in "$A801; echo \${A#a*b}" "$A801; echo \${A//*b/x}" "$A801; echo \${A%%*b
     t0=$SECONDS; eq "n1-801: pr-worker allows single-star glob on a long value: ${c:1993:40}" 0 "$(polx n1:pr-worker Bash "$c")"
     eq "n1-801: pr-worker decides single-star glob on a long value within 2s: ${c:1993:40}" 1 "$(( SECONDS - t0 <= 2 ))"
 done
+# N1-801 fix cycle 1: the single-star worst case (long `?` or literal tail, 256-char pattern) is linear, not a backtracking regex
+Q801=$(printf '?%.0s' $(seq 254)); L801=$(printf 'a%.0s' $(seq 254))
+for c in "$A801; echo \${A#*${Q801}b}" "$A801; echo \${A%%*${Q801}b}" "$A801; echo \${A//*${Q801}b/x}" "$A801; echo \${A/*${Q801}b/x}" "$A801; echo \${A#*${L801}b}" "$A801; echo \${A//${Q801}b*/x}"; do
+    t0=$SECONDS; eq "n1-801 fc1: pr-worker allows worst-case single-star glob: ${c:1993:30}" 0 "$(polx n1:pr-worker Bash "$c")"
+    eq "n1-801 fc1: pr-worker decides worst-case single-star glob within 2s: ${c:1993:30}" 1 "$(( SECONDS - t0 <= 2 ))"
+done
+M801="$A801;"; for i in $(seq 12); do M801="$M801 echo \${A#*$(printf '?%.0s' $(seq $((240 + i))))b} \${A%%*$(printf '?%.0s' $(seq $((240 + i))))b};"; done
+t0=$SECONDS; eq "n1-801 fc1: pr-worker denies many distinct worst-case references" 2 "$(polx n1:pr-worker Bash "$M801")"
+eq "n1-801 fc1: pr-worker decides many distinct references within 2s" 1 "$(( SECONDS - t0 <= 2 ))"
+eq "n1-801 fc1: glob operators keep their results" 0 "$(polx n1:pr-worker Bash "U=https://x/pull/7; n1_review_pin set \${U##*/}")"
 # N1-773 benign variables stay allowed for a main session and a non-restricted persona
 eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
 # N1-773: benign variables stay allowed (substituted views hold no denied command)
