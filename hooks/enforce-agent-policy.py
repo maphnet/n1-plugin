@@ -1127,7 +1127,7 @@ def _doc_views(cmd: str):
     for a, b in bodies:
         head.append(cmd[last:a])
         pos += a - last
-        d = cmd[a:b].rstrip("\n").rsplit("\n", 1)[-1]  # SEC-6: the delimiter line stays while masking so the head lexes
+        d = cmd[a:b].removesuffix("\n").rsplit("\n", 1)[-1]  # N1-793: one newline only, an empty delimiter line stays empty. SEC-6: the delimiter line stays while masking so the head lexes
         head.append(d + ("\n" if cmd[a:b].endswith("\n") else ""))
         blank.append((pos, pos + len(d)))
         pos += len(head[-1])
