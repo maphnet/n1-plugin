@@ -194,7 +194,7 @@ eq "question: 400-char option intact" 400 "$(sed -n '1,/^option:/{/^option:/p}' 
 # 3. Hook boundaries (AC6): spawn allowlist, step markers, push and merge
 polx() { local rc=0; jq -cn --arg a "$1" --arg t "$2" --arg c "$3" --arg w "$WT" \
     '{tool_name:$t,session_id:"s-sw",cwd:$w,tool_input:(if $t=="Bash" then {command:$c} else {subagent_type:$c} end),agent_type:$a}' \
-    | env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" ${N1H:+N1_HEADLESS=$N1H} ${NH:+N1_HOME=$NH} python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" >/dev/null 2>&1 || rc=$?; echo "$rc"; }
+    | env -u N1_QUEUE_RUN_ID -u N1_HEADLESS -u N1_HOME HOME="$T/home" ${N1H:+N1_HEADLESS=$N1H} ${NH:+N1_HOME=$NH} timeout 10 python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" >/dev/null 2>&1 || rc=$?; echo "$rc"; }
 NH="$T/nh"; mkdir -p "$NH"; echo '{"ticketId":"T-1"}' > "$NH/active-run.s-sw.json"; CFG=
 for N1H in "" 1; do
     for tool in Agent Task; do
@@ -224,7 +224,11 @@ for N1H in "" 1; do
     t0=$SECONDS
     eq "bash[local-testing-worker,$N1H]: long git --word chain allowed" 0 "$(polx n1:local-testing-worker Bash "git $(printf -- '--no-pager%s ' $(seq 40))status")"
     eq "bash[local-testing-worker,$N1H]: long gh --x=y chain allowed" 0 "$(polx n1:local-testing-worker Bash "gh $(printf -- '--x%s=y ' $(seq 40))pr view 7")"
-    eq "bash[local-testing-worker,$N1H]: long option chains fast" 1 "$(( SECONDS - t0 <= 2 ))"
+    eq "bash[local-testing-worker,$N1H]: long git -c chain allowed" 0 "$(polx n1:local-testing-worker Bash "git $(printf -- '-c %.0s' $(seq 40))status")"
+    eq "bash[local-testing-worker,$N1H]: -c --no-pager alternation allowed" 0 "$(polx n1:local-testing-worker Bash "git $(printf -- '-c --no-pager %.0s' $(seq 20))status")"
+    eq "bash[local-testing-worker,$N1H]: 41x -c then push denied" 2 "$(polx n1:local-testing-worker Bash "git $(printf -- '-c %.0s' $(seq 41))push")"
+    eq "bash[local-testing-worker,$N1H]: -c -.5 push denied" 2 "$(polx n1:local-testing-worker Bash 'git -c -.5 push')"
+    eq "bash[local-testing-worker,$N1H]: long option chains fast" 1 "$(( SECONDS - t0 <= 5 ))"
     eq "bash[ci-worker,$N1H]: feature-branch push allowed" 0 "$(polx n1:ci-worker Bash 'git push')"
     eq "bash[ci-worker,$N1H]: explicit feature push allowed" 0 "$(polx n1:ci-worker Bash 'git push -u origin feat/x')"
     eq "bash[ci-worker,$N1H]: CI log read allowed" 0 "$(polx n1:ci-worker Bash 'gh run view 5 --log-failed')"
