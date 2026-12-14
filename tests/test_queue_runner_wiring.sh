@@ -665,6 +665,8 @@ test_final_pr_wiring() {
     assert_eq "final wiring: merge event documented" yes "$(grep -qF '`final_pr_merge`' "$a" && echo yes || echo no)"
     assert_eq "final wiring: summary says merged or waits" yes \
         "$(grep -qF 'waits for a human (<reason>)' "$r" && grep -qF 'Final PR merge: by the runner' "$r" && echo yes || echo no)"
+    assert_eq "final wiring: summary neutral when merged outside the runner" yes \
+        "$(grep -qF 'Final PR merge: done' "$r" && grep -qF 'outside the runner' "$r" && echo yes || echo no)"
 }
 
 # N1-183: launcher wiring (setsid with nohup fallback, liveness busy guard, interrupted resume/status).
