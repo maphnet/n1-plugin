@@ -721,6 +721,31 @@ for c in 'B=xmerge; echo ${B:1}' 'N=7; echo ${N:-1} ${U:-x}' 'B=xgit; echo "${B:
     for w in n1:pr-worker n1:tail-worker; do eq "n1-773 fix3: $w allows: $c" 0 "$(polx $w Bash "$c")"; done
 done
 eq "n1-773 fix3: pr-worker allows an evaluated literal PR URL operator" 0 "$(polx n1:pr-worker Bash "PR_URL='https://x/pull/7'; n1_review_pin set \${PR_URL##*/}")"
+# N1-801: a glob operator pattern with more than one `*` or over 256 chars fails closed fast (backtracking; a hook timeout fails open)
+A801="A=$(printf 'a%.0s' $(seq 1990))"
+for c in "$A801; echo \${A#a*a*a*a*b}" "$A801; echo \${A%%a*a*b}" "$A801; echo \${A//a*a*b/x}" "$A801; echo \${A#$(printf '?%.0s' $(seq 300))*}"; do
+    t0=$SECONDS; eq "n1-801: pr-worker denies over-limit glob pattern: ${c:1993:40}" 2 "$(polx n1:pr-worker Bash "$c")"
+    eq "n1-801: pr-worker decides over-limit glob pattern within 2s: ${c:1993:40}" 1 "$(( SECONDS - t0 <= 2 ))"
+done
+for c in "$A801; echo \${A#a*b}" "$A801; echo \${A//*b/x}" "$A801; echo \${A%%*b}"; do
+    t0=$SECONDS; eq "n1-801: pr-worker allows single-star glob on a long value: ${c:1993:40}" 0 "$(polx n1:pr-worker Bash "$c")"
+    eq "n1-801: pr-worker decides single-star glob on a long value within 2s: ${c:1993:40}" 1 "$(( SECONDS - t0 <= 2 ))"
+done
+# N1-801 fix cycle 1: the single-star worst case (long `?` or literal tail, 256-char pattern) is linear, not a backtracking regex
+Q801=$(printf '?%.0s' $(seq 254)); L801=$(printf 'a%.0s' $(seq 254))
+for c in "$A801; echo \${A#*${Q801}b}" "$A801; echo \${A%%*${Q801}b}" "$A801; echo \${A//*${Q801}b/x}" "$A801; echo \${A/*${Q801}b/x}" "$A801; echo \${A#*${L801}b}" "$A801; echo \${A//${Q801}b*/x}"; do
+    t0=$SECONDS; eq "n1-801 fc1: pr-worker allows worst-case single-star glob: ${c:1993:30}" 0 "$(polx n1:pr-worker Bash "$c")"
+    eq "n1-801 fc1: pr-worker decides worst-case single-star glob within 2s: ${c:1993:30}" 1 "$(( SECONDS - t0 <= 2 ))"
+done
+M801="$A801;"; for i in $(seq 12); do M801="$M801 echo \${A#*$(printf '?%.0s' $(seq $((240 + i))))b} \${A%%*$(printf '?%.0s' $(seq $((240 + i))))b};"; done
+t0=$SECONDS; eq "n1-801 fc1: pr-worker denies many distinct worst-case references" 2 "$(polx n1:pr-worker Bash "$M801")"
+eq "n1-801 fc1: pr-worker decides many distinct references within 2s" 1 "$(( SECONDS - t0 <= 2 ))"
+eq "n1-801 fc1: glob operators keep their results" 0 "$(polx n1:pr-worker Bash "U=https://x/pull/7; n1_review_pin set \${U##*/}")"
+# N1-801 fix cycle 2 (SEC-3): an empty value matching the glob pattern is replaced by the replacement, as in bash
+for c in 'X=; ${X/*/git} push origin main' 'X=; ${X//*/git} push origin main' 'X=; ${X/#*/git} push origin main'; do
+    eq "n1-801 fc2: tail-worker denies empty-value replacement: $c" 2 "$(polx n1:tail-worker Bash "$c")"
+done
+eq "n1-801 fc2: tail-worker allows non-matching empty-value replacement" 0 "$(polx n1:tail-worker Bash 'X=; echo ${X/a*/git} ${X//?/git} ${X//?*/git}')"
 # N1-773 benign variables stay allowed for a main session and a non-restricted persona
 eq "n1-773: main session unaffected by variable budget" 0 "$(polx "" Bash 'A=1; A=2; A=3; A=4; echo $A')"
 # N1-773: benign variables stay allowed (substituted views hold no denied command)
