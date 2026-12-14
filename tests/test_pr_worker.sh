@@ -813,6 +813,36 @@ for w in n1:pr-worker n1:tail-worker; do
     eq "n1-781 CR-6: $w allows file named export.sh after an apostrophe body" 0 "$(polx $w Bash "$(printf "git add export.sh && git commit -F- <<'E'\nit's\nE")")"
     eq "n1-781 TQ-1: $w denies nested unlexable body" 2 "$(polx $w Bash "$e")"
 done
+# N1-792 (N1-781 SEC-1 follow-up): an unlexable heredoc body written by a literal receiver and then run with source or `.`
+# at command position (same line, a later line, inside { } or ( ), after an assignment or `time`, quoted or escaped) is denied
+pl="git -C 'a b' push # it's; x"
+for pre in "cat <<'E' > f; source f" "cat <<'E' > f; . ./f" "cat <<'E' > f && source f" "cat <<'E' > f || . f" \
+    "cat <<'E' > f; { . ./f; }" "cat <<'E' > f; (source f)" "cat <<'E' > f; FOO=1 source f" "cat <<'E' > f; time source f" \
+    "cat <<'E' > f; if . ./f; then :; fi" "cat <<'E' > f; \"sou\"rce f" "tee f <<'E'; \\. f" "jq -r . <<'E' > f; . f" \
+    "gh api x --input - <<'E'; source f"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC2: $w denies heredoc body sourced: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+for post in "source f" ". ./f" "{ source f; }"; do
+    c="$(printf "cat <<'E' > f\n%s\nE\n%s" "$pl" "$post")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC2: $w denies body sourced on a later line: $post" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792 AC1 (pinned, denied since N1-781): a literal receiver word rebound to a shell named in plain text, and a body routed to
+# a shell through another chain
+for pre in "cat() { bash; }; cat <<'E'" "function tee { sh; }; tee f <<'E'" "alias cat=bash; cat <<'E'" \
+    "PATH=/tmp:\$PATH cat <<'E'" "ln -s /bin/bash cat; PATH=.:\$PATH cat <<'E'" "B=bash; \$B <<'E'" \
+    "cat <<'E' > f; bash f" "cat <<'E' > f; sh < f" "cat <<'E' | tee f | bash" "bash <(cat <<'E')"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC1: $w denies rebound or chained shell: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792 accepted false deny: preamble source in the same command as an unlexable heredoc body (command-position source)
+for w in n1:pr-worker n1:tail-worker; do eq "n1-792: $w denies source at command position with an unlexable body" 2 "$(polx $w Bash "$(printf "source ~/.n1/preamble.sh; git commit -F- <<'E'\nit's\nE")")"; done
+# N1-792 AC3: `.` and source outside command position stay allowed with an unlexable body (arguments, quoted title, file name, prose)
+for pre in "git add . && git commit -F- <<'E'" "cat <<'E' > f; echo . source" "gh pr create --title \"see . here\" --body-file - <<'E'" \
+    "cat <<'E' > source.md" "jq . <<'E'" "cat <<'E' > f; grep -r source ." ; do
+    c="$(printf "%s\nit's the source of . truth\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC3: $w allows non-command source/dot: $pre" 0 "$(polx $w Bash "$c")"; done
+done
 # N1-781 SEC-5/AC4 timing: CPU time (user+sys of the hook process) so parallel-load scheduling does not flake; prints "rc cpu"
 _cpu() { python3 -I -c 'import resource,subprocess,sys
 r=subprocess.run(sys.argv[1:],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode

@@ -976,7 +976,9 @@ def _base(w: str) -> str:
 def _heredoc_literal_sink(masked_head: str) -> bool:
     """N1-781 (D1): True only when every stage that reads a heredoc body (a `<<` stage and every stage piped to or from it,
     `|` and `|&`; `||` is not a pipe) is a _literal_receiver without `<(`, `>(` or `$(`. Anything else, or no heredoc
-    stage at all, is False: the caller then denies an unlexable body. Same stage split as _worker_sink, linear."""
+    stage at all, is False: the caller then denies an unlexable body. Same stage split as _worker_sink, linear.
+    N1-792: also False when any stage runs `source` or `.` at command position (`cat <<E > f; . ./f`): the body may reach a
+    shell through the written file. Only the command word counts; `.` and `source` as arguments or prose stay allowed."""
     masked = re.sub(r"(?<=[<>])&|&(?=>)", " ", masked_head)  # already joined by _join_lines (N1-775)
     parts = _SEP_KEEP_RE.split(masked)
     chains, cur = [], []
@@ -995,6 +997,12 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
         prev_empty = not parts[i].strip()
         if not prev_empty:
             cur.append(parts[i])
+            words = _stage_words(parts[i])
+            k = 0  # N1-792: command word as in _worker_sink; `time` is a keyword that runs a builtin (`time source f`)
+            while k < len(words) and (ASSIGN_RE.match(words[k]) or words[k] in _LEADING or words[k] in ("time", "-p")):
+                k += 1
+            if k < len(words) and _base(words[k].strip("()")).lower() in (".", "source"):
+                return False
     chains.append(cur)
     if _REBIND_RE.search(masked) or any(_base(w) in (_SHELLS - {".", "source"}) | _INTERPS or _base(w).startswith("python")
                                        for w in re.findall(r"[^\s;&|<>()]+", masked)):
