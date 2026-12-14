@@ -880,6 +880,7 @@ for kind in word words; do
     for w in n1:pr-worker n1:tail-worker; do
         jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
             '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
+        # N1-792 CR-6: deliberate fail-closed narrowing, a non-plain stage after an unlexable body denies (accepted trade, no program allowlist)
         want=0; [ $kind = word ] && want=2  # N1-792: the trailing non-plain stage after an unlexable body denies for every worker
         set -- $(_cpu)
         eq "n1-781 SEC-5: $w decides 200KB head $kind to rc $want" "$want" "$1"
@@ -899,6 +900,14 @@ for pre in "git commit --allow-empty -F- <<'E'; \$'source' <(git log -1 --format
     "cat <<'E' > f; sed -n p f" "{ source ~/.n1/preamble.sh; cat <<'E'; }"; do
     c="$(printf "%s\n%s\nE" "$pre" "$pl")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-792 cycle3: $w denies: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-792 SEC-7: a file-writing receiver (`>`, `>>`, `tee`) plus a git/gh stage in the same call can write the config, hook or filter
+# file the git/gh stage then starts; deny for every target shape
+for pre in "cat <<'E' > .git/config; git add x" "cat <<'E' >> .git/config; git add x" "cat <<'E' | tee .git/config; git add x" \
+    "cat <<'E' > ~/.config/gh/config.yml; gh pr create --fill" "cat <<'E' > .gitattributes; git add x" "cat <<'E' > .git/hooks/pre-commit; git add x" \
+    "git add x; cat <<'E' > .git/config" "cat <<'E' > f; gh issue edit 1 --body-file -" "cat <<'E' > notes.txt; git add notes.txt"; do
+    c="$(printf "%s\nit's\nE" "$pre")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 SEC-7: $w denies config-writing receiver with git/gh stage: $pre" 2 "$(polx $w Bash "$c")"; done
 done
 # CR-3: a 200KB digit-only word in a stage of an unlexable-body command is decided (no quadratic regex), 20 s CPU bound
 { printf "cat <<'E' > f; echo "; head -c 200000 /dev/zero | tr '\0' 1; printf "\nit's; x\nE\n"; } > "$T/big.sh"
