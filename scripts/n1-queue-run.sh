@@ -732,8 +732,9 @@ chain_reconcile() {
 # review pin, and one gh pr checks read is green or reports zero checks. The merge uses --match-head-commit <pin>.
 # Retryable refusals remove .chained-<ticket> so a --run resume re-evaluates. They are: unreadable PR or repo,
 # red/pending/unreadable CI, and a refused merge. Final refusals leave the marker done.
-# --match-head-commit pins the head, not the base, so the base is re-read after the merge. A base other than SB raises
-# an escalation (a retarget between view and merge cannot be excluded here; protect the default branch).
+# --match-head-commit pins the head, not the base, and gh pr merge offers no base pin (N1-415). The PR is re-read directly
+# before the merge call (OPEN, base SB, head = pin, else nothing is merged); a retarget between that re-read and the merge
+# call cannot be excluded, so the base is read again after the merge and a base other than SB raises an escalation.
 story_merge() {
     local NUM="$1" TICKET="$2" REPO="$3" N1H="$4" marker="$N1_QUEUE_DIR/.chained-$2"
     local url u nwo view st base head pin ci method err why=merged rsn=
@@ -780,6 +781,14 @@ story_merge() {
     esac
     method=$(N1_HOME="$N1H" n1_config_val '.finishWork.mergeMethod' 2>/dev/null)
     case "$method" in squash|merge|rebase) ;; *) method=squash ;; esac
+    # N1-415: pre-merge pin. gh pr merge cannot pin the base (--match-head-commit pins only the head), so state, base and
+    # head are re-read directly before the merge call. The window between this read and the call remains; the post-merge
+    # base check below covers it.
+    IFS=$'\t' read -r st base head <<< "$(n1_queue_pr_view "$url")"
+    [ -n "$st" ] || { sm_retry pr-state-unreadable; return 0; }
+    [ "$st" = OPEN ] || { sm_final pr-not-open; return 0; }
+    [ "$base" = "$SB" ] || { sm_final wrong-base; return 0; }
+    [ "$head" = "$pin" ] || { sm_final head-moved; return 0; }
     if ! err=$(timeout -k 30 120 gh pr merge "$url" "--$method" --match-head-commit "$pin" </dev/null 2>&1 >/dev/null); then
         echo "[$NUM] $TICKET gh pr merge refused: $(head -n1 <<< "$err")"
         if grep -q 'not mergeable' <<< "$err"; then sm_retry dirty; else sm_retry merge-failed; fi
@@ -891,7 +900,9 @@ final_none() {
 # read records checks-unregistered and a --run resume re-reads), a re-read head still H.
 # Then a squash/merge/rebase merge with --match-head-commit H: no --admin, no retry, no wait. Sets FM_NOTE to
 # "merged[; codex: skipped <reason>]" or "waits: <reason>" and emits final_pr_merge. --match-head-commit pins the head,
-# not the base: the base is re-read after the merge and an unreadable or other base escalates (story_merge SEC-2).
+# not the base, and gh pr merge offers no base pin (N1-415): the last re-read before the merge is the pre-merge pin; a
+# retarget between it and the merge call cannot be excluded, so the base is re-read after the merge and an unreadable
+# or other base escalates (story_merge SEC-2).
 # A --run resume re-runs every gate on the then-current head.
 final_merge() {
     local NUM="$1" REPO="$2" N1H="$3" url="$4" draft="$5" isd="$6" mg="$7" def="$8" SB="$9" reused="${10}"
@@ -965,6 +976,7 @@ final_merge() {
             fi ;;
         *) fm_end waits "waits: checks-$ci"; return 0 ;;
     esac
+    # N1-415: pre-merge pin, directly before the merge call (state, base, head). The window up to the call remains.
     IFS=$'\t' read -r st base h2 <<< "$(n1_queue_pr_view "$url")"
     [ -n "$st" ] || { fm_end waits "waits: pr-state-unreadable"; return 0; }
     [ "$st" = OPEN ] || { fm_end waits "waits: pr-not-open"; return 0; }
