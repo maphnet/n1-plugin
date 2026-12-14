@@ -862,8 +862,8 @@ for pre in "source ~/.n1/preamble.sh; cat > ~/.n1/preamble.sh <<'E'" "source ~/.
     for w in n1:pr-worker n1:tail-worker; do eq "n1-792: $w denies preamble write or other source with an unlexable body: $pre" 2 "$(polx $w Bash "$c")"; done
 done
 # N1-792 AC3: `.` and source outside command position stay allowed with an unlexable body (arguments, quoted title, file name, prose)
-for pre in "git add . && git commit -F- <<'E'" "cat <<'E' > f; echo . source" "gh pr create --title \"see . here\" --body-file - <<'E'" \
-    "cat <<'E' > source.md" "jq . <<'E'" "cat <<'E' > f; grep -r source ." ; do
+for pre in "cd /tmp && git commit -F- <<'E'" "gh pr create --title \"see . here\" --body-file - <<'E'" \
+    "cat <<'E' > source.md" "jq . <<'E'" "source ~/.n1/preamble.sh && cd \"/w t\" && gh pr create --body-file - <<'E'" ; do
     c="$(printf "%s\nit's the source of . truth\nE" "$pre")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC3: $w allows non-command source/dot: $pre" 0 "$(polx $w Bash "$c")"; done
 done
@@ -875,16 +875,39 @@ u=resource.getrusage(resource.RUSAGE_CHILDREN);print(r,u.ru_utime+u.ru_stime)' \
         python3 hooks/enforce-agent-policy.py "${CFG:-}" "$REPO" < "$T/big.json"; }
 # SEC-5: a 200KB single head word (outside the body) is decided; 20 s CPU bound (the regression was 22 s at 40KB, >180 s at 200KB)
 for kind in word words; do
-    if [ $kind = word ]; then { printf ': '; head -c 200000 /dev/zero | tr '\0' a; printf "\ncat <<'E'\nit's\nE\nn1_review_pin x --confirmed\n"; } > "$T/big.sh"
+    if [ $kind = word ]; then { printf ': '; head -c 200000 /dev/zero | tr '\0' a; printf "\ncat <<'E'\nit's\nE\n"; printf 'n1_review_pin x --confirmed\n'; } > "$T/big.sh"
     else { printf ': '; yes 'ab-c.d' | head -n 30000 | tr '\n' ' '; printf "\ncat <<'E'\nit's\nE\n"; } > "$T/big.sh"; fi
     for w in n1:pr-worker n1:tail-worker; do
         jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
             '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
-        want=0; [ $kind = word ] && [ $w = n1:pr-worker ] && want=2
+        want=0; [ $kind = word ] && want=2  # N1-792: the trailing non-plain stage after an unlexable body denies for every worker
         set -- $(_cpu)
         eq "n1-781 SEC-5: $w decides 200KB head $kind to rc $want" "$want" "$1"
         eq "n1-781 SEC-5: $w decides 200KB head $kind under 20s CPU" 1 "$(awk -v c="$2" 'BEGIN{print (c < 20) ? 1 : 0}')"
     done
+done
+# N1-792 fix cycle 3 (SEC-1..3, SEC-5, CR-2, CR-4): with an unlexable body every stage outside the heredoc chain is `cd` or the
+# literal preamble source (first stage, `;`/`&&`/newline after it); body read back without a file write, via git config or
+# environment, through a quote-split preamble write, or after a non-first / backgrounded preamble source all deny
+for pre in "git commit --allow-empty -F- <<'E'; \$'source' <(git log -1 --format=%B)" \
+    "git commit --allow-empty -F- <<'E'; trap \"\$(git log -1 --format=%B)\" EXIT" \
+    "git commit --allow-empty -F- <<'E'; git log -1 --format=%B | sed e" \
+    "cat <<'E' > f; GIT_EDITOR='. ./f;:' git commit --allow-empty -e -m x" \
+    "cat <<'E' > f; git -c core.fsmonitor='sh f' status" "cat <<'E' > f; git -c core.editor='. ./f;:' commit --allow-empty -e -m x" \
+    "cat <<'E' > ~/.n''1/pre''amble.sh; source ~/.n1/preamble.sh" "cat <<'E' > ~/.n[1]/pre[a]mble.sh; source ~/.n1/preamble.sh" \
+    "source ~/.n1/preamble.sh & cat <<'E' > f" "source ~/.n1/preamble.sh | cat <<'E'" "cd /tmp; source ~/.n1/preamble.sh; cat <<'E' > f" \
+    "cat <<'E' > f; sed -n p f" "{ source ~/.n1/preamble.sh; cat <<'E'; }"; do
+    c="$(printf "%s\n%s\nE" "$pre" "$pl")"
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-792 cycle3: $w denies: $pre" 2 "$(polx $w Bash "$c")"; done
+done
+# CR-3: a 200KB digit-only word in a stage of an unlexable-body command is decided (no quadratic regex), 20 s CPU bound
+{ printf "cat <<'E' > f; echo "; head -c 200000 /dev/zero | tr '\0' 1; printf "\nit's; x\nE\n"; } > "$T/big.sh"
+for w in n1:pr-worker n1:tail-worker; do
+    jq -cn --arg a "$w" --rawfile c "$T/big.sh" --arg d "$WT" \
+        '{agent_type:$a,tool_name:"Bash",session_id:"s-pr",cwd:$d,tool_input:{command:$c}}' > "$T/big.json"
+    set -- $(_cpu)
+    eq "n1-792 CR-3: $w decides 200KB digit run to rc 0" 0 "$1"
+    eq "n1-792 CR-3: $w decides 200KB digit run under 20s CPU" 1 "$(awk -v c="$2" 'BEGIN{print (c < 20) ? 1 : 0}')"
 done
 # N1-781 AC4: a 200KB many-line unlexable body is decided under 4 s CPU, payload from a file (argv is too small)
 for r in "B=bash; \$B" cat; do
