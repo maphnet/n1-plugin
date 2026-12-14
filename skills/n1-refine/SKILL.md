@@ -1,7 +1,7 @@
 ---
 name: n1-refine
-description: "Use when a tracker ticket has open decisions, unclear scope or unverified claims to settle with the user before the autonomous pipeline runs; a bare call lists the need-refine tickets n1-groom labeled: /n1:n1-refine [<ID>...] [--investigate]"
-argument-hint: "[<ticket-id>...] [--investigate]"
+description: "Use when a tracker ticket has open decisions, unclear scope or unverified claims to settle with the user before the autonomous pipeline runs; a bare call lists the open need-refine tickets n1-groom labeled (--all adds in-progress ones): /n1:n1-refine [<ID>...] [--investigate] [--all]"
+argument-hint: "[<ticket-id>...] [--investigate] [--all]"
 model: sonnet
 effort: medium
 ---
@@ -27,13 +27,13 @@ If the output shows `N1_NOT_CONFIGURED` — N1 is not configured. Tell the user:
 
 ## Input
 
-`INVESTIGATE=true` when the argument contains `--investigate` (with several tickets it applies to each); strip the flag. Empty argument after that (a bare `/n1:n1-refine`): read `<N1_ROOT>/skills/n1-refine/steps/00-pick.md` and follow it instead of the rest of this section. Otherwise the argument holds one or more ticket IDs or tracker URLs, separated by spaces or commas; resolve each, drop duplicates (first kept):
+`INVESTIGATE=true` when the argument contains `--investigate` (with several tickets it applies to each); strip the flag. `ALL=true` when it contains `--all` (a bare call lists in-progress need-refine tickets too; ignored when IDs are given); strip it too. Empty argument after both flags are stripped (a bare `/n1:n1-refine`): read `<N1_ROOT>/skills/n1-refine/steps/00-pick.md` and follow it instead of the rest of this section. Otherwise the argument holds one or more ticket IDs or tracker URLs, separated by spaces or commas; resolve each, drop duplicates (first kept):
 
 ```bash
 source ~/.n1/preamble.sh
 set -f
 IDS=""
-for A in $(printf '%s' '<argument without --investigate>' | tr ',' ' '); do
+for A in $(printf '%s' '<argument without --investigate and --all>' | tr ',' ' '); do
   K=$(n1_extract_ticket_from_url "$A" "$N1_HOME/config.json") || K="$A"
   [ "$(n1_detect_input_type "$K" "$N1_HOME/config.json")" = ticket ] || { echo "ignored:$A"; continue; }
   case " $IDS " in *" $K "*) ;; *) IDS="$IDS $K";; esac

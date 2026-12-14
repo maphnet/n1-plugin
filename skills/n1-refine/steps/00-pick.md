@@ -12,6 +12,7 @@ source "$N1_ROOT/lib/groom.sh"
 TRACKER_MCP=$(n1_config_val '.tracker.mcp')
 echo "mcp=$TRACKER_MCP project=$(n1_config_val '.tracker.projectKey')"
 echo "service_name=$(n1_config_val '.ticketTagging.service' | tr -d '\000-\037') service_label=$(n1_tag_label)"
+echo "todo_status=$(n1_config_val '.tracker.statuses.todo' | tr -d '\000-\037')"
 echo "service_clause=$(n1_groom_service_clause)"
 P="$N1_HOME/refine/pick"; rm -rf "$P"; mkdir -p "$P/desc"; echo "pick_dir=$P"
 ```
@@ -20,11 +21,11 @@ P="$N1_HOME/refine/pick"; rm -rf "$P"; mkdir -p "$P/desc"; echo "pick_dir=$P"
 
 ## Step 2: Search
 
-Call `mcp__<mcp>__jcm_searchIssues` with JQL `project = <project> AND labels = "need-refine" AND statusCategory != Done ORDER BY key ASC` (drop `project = <project> AND ` when `project` is empty). With a non-empty `service_clause`, add ` AND <service_clause>` before `ORDER BY`. maxResults 50. Fetch every page before any filtering (follow `nextPageToken` until the result carries none, even when a page is short; with no token support, advance `startAt` until a page returns no issues; never infer the count from `total`). Retry twice for a transient failure, then print the error and **STOP**. Drop every result whose key does not match `^[A-Z][A-Z0-9_]*-[0-9]+$`.
+Call `mcp__<mcp>__jcm_searchIssues` with JQL `project = <project> AND labels = "need-refine" AND (statusCategory = "To Do" OR status = "<todo_status>") ORDER BY key ASC`; with an empty `todo_status`, use `statusCategory = "To Do"` alone, no parentheses; escape `\` and `"` in `todo_status` first. With `ALL=true` from the Input step, use `labels = "need-refine" AND statusCategory != Done` instead (drop `project = <project> AND ` when `project` is empty). With a non-empty `service_clause`, add ` AND <service_clause>` before `ORDER BY`. maxResults 50. Fetch every page before any filtering (follow `nextPageToken` until the result carries none, even when a page is short; with no token support, advance `startAt` until a page returns no issues; never infer the count from `total`). Retry twice for a transient failure, then print the error and **STOP**. Drop every result whose key does not match `^[A-Z][A-Z0-9_]*-[0-9]+$`.
 
 With a non-empty `service_clause`, run a second search with the same JQL, `labels = "<service_label>"` in place of the service clause, and the same maxResults and paging; its failure after retries also **STOPs**. Its keys from all pages form LABEL_KEYS. Then keep a result only if its title starts with `<service_name> |` (case-insensitive, any whitespace around `|`) or its key is in LABEL_KEYS: the Service filter of `<N1_ROOT>/skills/n1-queue/steps/goal.md` § Pool, because `summary ~` matches loosely.
 
-No result left: say "No open tickets labeled need-refine. Run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]." **STOP.**
+No result left: say "No open tickets labeled need-refine. Pass --all to include in-progress tickets, run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]."; with `ALL=true`: "No non-Done tickets labeled need-refine. Run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]." **STOP.**
 
 ## Step 3: Rows
 
@@ -48,7 +49,7 @@ Print a compact table, one row per output line, in output order:
 | # | Ticket | Title | Summary | Open point |
 ```
 
-Title comes from the search result. An empty Summary or Open point shows `-`. Escape `|` in every cell as a space. Then print one line: `<N> tickets labeled need-refine.`
+Title comes from the search result. An empty Summary or Open point shows `-`. Escape `|` in every cell as a space. Then print one line: `<N> open tickets labeled need-refine.`; with `ALL=true`: `<N> non-Done tickets labeled need-refine (--all).`
 
 ## Step 5: Question
 
