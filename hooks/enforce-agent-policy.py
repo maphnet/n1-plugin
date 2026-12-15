@@ -412,6 +412,11 @@ def _is_merge(tokens, api_hit, default, cwd, push_ok=False):
     return bool(branch) and branch.lower() == default.lower()
 
 
+def _leaf(w):
+    """Last path segment; a Windows drive path (`C:\\x\\bash.exe`) splits on backslash and slash (N1-809)."""
+    return re.split(r"[\\/]" if re.match(r"[A-Za-z]:\\", w) else "/", w)[-1]
+
+
 def _commands(command, programs=PROGRAMS):
     """Token lists, one per `programs` word in command position (outer + latest nested; linear, SEC-22)."""
     command = REDIR_RE.sub(" ", command)
@@ -432,7 +437,7 @@ def _commands(command, programs=PROGRAMS):
                 continue
             if at_cmd:
                 # an option (incl. attached `--chdir=/x/nice`, `-C/x/env`) is never a program or wrapper
-                name = "" if tok.startswith(("-", "+")) else tok.rsplit("/", 1)[-1].lower()
+                name = "" if tok.startswith(("-", "+")) else _leaf(tok).lower()
                 name = name[:-4] if name.endswith(".exe") else name
                 if skip or (lead and not tok.startswith("-")):
                     if skip:
@@ -936,7 +941,7 @@ def _worker_sink(masked: str, spans=None) -> int:
         prev_empty = k == len(words)
         if prev_empty:
             continue
-        base = [re.sub(r"[\"'\\]", "", w.strip("()")).rsplit("/", 1)[-1].lower() for w in words[k:]]
+        base = [_base(w.strip("()")) for w in words[k:]]
         cw = base[0]
         names = set(base) if cw in _SINK_WRAPPERS else {cw}
         heredoc = "<<" in stage or "<(" in stage
@@ -997,7 +1002,10 @@ _REBIND_RE = re.compile(
 
 
 def _base(w: str) -> str:
-    return re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1]
+    w = w.strip("\"'")
+    w = _leaf(w) if re.match(r"[A-Za-z]:\\", w) else w
+    w = re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1].lower()
+    return w[:-4] if w.endswith(".exe") else w  # N1-809: as _commands, `bash.exe` is `bash`
 
 
 # N1-792: the only source/dot operand exempt from the heredoc source check (unquoted `~` or `$HOME`, or "$HOME" where `$` is masked to \x01)
@@ -1601,10 +1609,12 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
         decoded = re.sub(r"[\"'\\]", "", _unescape_u(command))  # N1-787: decode before the backslash strip
         decoded += " ; " + re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", command)))  # also after the quote strip (`\u00'6d'`)
+        drive = re.sub(r"[\"']", "", command)  # backslashes kept: `C:\Git\bin\gh.exe` keeps its drive-path leaf (N1-809 SEC-3)
         command = re.sub(r"[\"'\\]", "", command)
         if code:
             # restricted workers: text handed to another interpreter is code (SEC-2); neighbors keep command position
             command += " ; " + _every_word(re.sub(r"[\"'\\]", "", code))
+            drive += " ; " + _every_word(re.sub(r"[\"']", "", code))
             decoded += " ; " + _every_word(re.sub(r"[\"'\\]", "", _unescape_u(code)))
             decoded += " ; " + _every_word(re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", code))))
         git_cfg = config.get("git")
@@ -1613,7 +1623,7 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         api_re = re.compile(r"%s|git/refs/heads/%s(?![\w.-])" % (MERGE_API, re.escape(default)), re.I)
         api_hit = api_re.search(command) is not None or api_re.search(decoded) is not None
         push_ok = not agent_type and not unattended and _is_true(config, "git", "directPush")
-        hit = hit or any(_is_merge(c, api_hit, default, cwd, push_ok) for c in _commands(command))
+        hit = hit or any(_is_merge(c, api_hit, default, cwd, push_ok) for v in (command, drive) for c in _commands(v))
     if not hit:
         return 0
     sys.stderr.write("N1: merge/default-branch push denied in an N1 run -- merges need finishWork.mergeOnFinish true "
