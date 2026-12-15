@@ -197,6 +197,12 @@ O=$(own SV-1 "$HOSTILE"); has "owner: service-tag form resolves other" "$O" "OWN
 O=$(own ZZ-1 'Plain'); has "owner: unknown prefix unresolved" "$O" "OWNER=unresolved"; has "owner: unresolved rc 0" "$O" "rc=0"
 O=$(own 'bad key' 'Plain'); has "owner: invalid key unresolved" "$O" "OWNER=unresolved"
 O=$(own '' 'Plain'); has "owner: empty key unresolved" "$O" "OWNER=unresolved"
+# N1-816: single other home without repoPath is other (empty path); a shared key stays unresolved (pinned)
+mkdir -p "$OR/nopath" "$OR/sh1" "$OR/sh2"
+printf '%s\n' '{"tracker":{"projectKey":"NP"}}' > "$OR/nopath/config.json"
+printf '%s\n' '{"tracker":{"projectKey":"SH"}}' > "$OR/sh1/config.json"; cp "$OR/sh1/config.json" "$OR/sh2/config.json"
+O=$(own NP-1 'Plain'); has "owner: no-repoPath home is other" "$O" "OWNER=other"; has "owner: no-repoPath basename" "$O" "OWNER_REPO=nopath"; has "owner: no-repoPath empty path" "$O" $'OWNER_PATH=\nrc=0'
+O=$(own SH-1 'Plain'); has "owner: shared key stays unresolved" "$O" "OWNER=unresolved"; has "owner: shared key rc 0" "$O" "rc=0"
 
 # --- ticket.md Owner check wiring (N1-814) ---
 TM="$REPO_ROOT/skills/n1-start/steps/ticket.md"
@@ -206,5 +212,6 @@ has "wiring: owner check gates on mode=ticket" "$OC" "mode=ticket only"
 [ "$OL" -lt "$DC" ] && [ "$DC" -lt "$BL" ] && ok "wiring: owner check precedes duplicate and blocker checks" || no "wiring: owner check order"
 eq "wiring: exactly one (Recommended)" "1" "$(grep -o '(Recommended)' <<<"$OCB" | wc -l | tr -d ' ')"
 has "wiring: headless category wrong-repo" "$OCB" 'category=`wrong-repo`'
+has "wiring: empty OWNER_PATH wording" "$OCB" "(no repoPath configured)"
 
 exit $FAIL

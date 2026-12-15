@@ -103,13 +103,19 @@ n1_ticket_persist() {
 
 n1_ticket_owner_check() {
     # N1-814: prints OWNER=current|other|unresolved (n1_key_repo on the key and the ticket-return.md title); for other also
-    # OWNER_REPO= (repo basename, "another repo" when unsafe) and OWNER_PATH=. Advisory: always rc 0. The title never leaves this function.
-    local title out repo base
+    # OWNER_REPO= (repo basename, "another repo" when unsafe) and OWNER_PATH=. N1-816: n1_key_repo rc 2 (owning home has no
+    # usable repoPath) is also other, with OWNER_REPO the home basename and OWNER_PATH empty; rc 1 (incl. a shared key) stays
+    # unresolved. Advisory: always rc 0. The title never leaves this function.
+    local title out repo base rc
     declare -F n1_key_repo >/dev/null || source "$N1_ROOT/lib/queue.sh"
     title=$(grep -m1 '^title: ' "$N1_HOME/memory/$ID/ticket-return.md" 2>/dev/null | sed 's/^title: //')
-    out=$(n1_key_repo "$ID" "$title" 2>/dev/null) || out=""
-    if [ -z "$out" ]; then echo "OWNER=unresolved"; return 0; fi
+    out=$(n1_key_repo "$ID" "$title" 2>/dev/null) && rc=0 || rc=$?
+    if [ -z "$out" ] || { [ "$rc" != 0 ] && [ "$rc" != 2 ]; }; then echo "OWNER=unresolved"; return 0; fi
     repo="${out#*$'\t'}"
+    if [ "$rc" = 2 ]; then
+        base="${out%%$'\t'*}"; base="${base##*/}"; [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] || base="another repo"
+        printf 'OWNER=other\nOWNER_REPO=%s\nOWNER_PATH=\n' "$base"; return 0
+    fi
     if [ -z "$repo" ]; then echo "OWNER=current"; return 0; fi
     base="${repo##*/}"; [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] || base="another repo"
     printf 'OWNER=other\nOWNER_REPO=%s\nOWNER_PATH=%s\n' "$base" "$repo"
