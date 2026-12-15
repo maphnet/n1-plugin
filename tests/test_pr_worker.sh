@@ -410,6 +410,18 @@ for d in '+(a)' 'a@(b)' 'x*(y)' '?(z)' '!(z)' 'EOF('; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-737: $w denies extglob delimiter: <<$d" 2 "$(polx $w Bash "$c")"; done
 done
 eq "n1-737: pr-worker allows <<EOF)" 0 "$(polx n1:pr-worker Bash "$(printf '(cat <<EOF)\nbody\nEOF\n')")"
+# N1-810: `<<` inside legacy `$[ .. ]` arithmetic is a shift, not a heredoc. Read as a heredoc, the next line `2` ended a
+# fake body, and a denied command before that terminator line was hidden from the lexer while bash ran it. Content outside the plain
+# arithmetic charset (quotes, `$`, parens, `[`, backslash, backtick, `#`, `;`, newline) or a missing `]` fails closed
+for w in n1:pr-worker n1:tail-worker; do
+    x='n1_review_pin y --confirmed'; [ "$w" = n1:tail-worker ] && x='git push origin x'  # denied command per worker
+    eq "n1-810: $w denies after \$[ 1 << 2 ]" 2 "$(polx $w Bash "$(printf 'echo $[ 1 << 2 ]\n%s\n2' "$x")")"
+    eq "n1-810: $w denies non-simple \$[ ]" 2 "$(polx $w Bash "$(printf 'echo $[ "a" << 2 ]\n%s\n2' "$x")")"
+    eq "n1-810: $w denies unclosed \$[" 2 "$(polx $w Bash 'echo $[ 1 << 2')"
+    for c in 'echo $[ 1 << 2 ]' 'echo $[1<<2] && echo ok' "$(printf 'echo $[ 1 << 2 ]\n2\necho ok')"; do
+        eq "n1-810: $w allows: ${c:0:40}" 0 "$(polx $w Bash "$c")"
+    done
+done
 # N1-774: a heredoc (or `<<<`) inside a top-level backtick substitution fails closed. bash scopes backtick text by the
 # first unescaped inner backtick, so a body the lexer skips can hold code bash runs at top level. D hides behind quotes with
 # spaces, so only the masked view sees it (each worker denies one half: tail git push, pr worktree remove)
