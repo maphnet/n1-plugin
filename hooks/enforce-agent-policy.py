@@ -96,9 +96,16 @@ def _unescape_esc(m: re.Match) -> str:
 def _unescape_u(s: str) -> str:
     # N1-787/N1-807 (CWE-180): decode JSON, ANSI-C $'..' and printf escapes (\u 1-4 hex, \U 1-8 hex,
     # \x 1-2 hex, octal \0?NNN) so an escaped merge mutation in a `--input -` body matches MERGE_API;
-    # decoding only adds matches (fail closed). Single pass, bounded alternatives (linear). A lone
-    # surrogate decodes without raising; an out-of-range code point is left as is.
-    return _U_ESC_RE.sub(_unescape_esc, s)
+    # decoding only adds matches (fail closed). Decode to a fixed point (max 4 passes) so an escaped
+    # backslash (`\x5c`, `\134`) followed by `u006d` cannot survive as `m` for the later strip.
+    # Each pass shrinks the text and is linear (bounded alternatives), so the total stays linear.
+    # A lone surrogate decodes without raising; an out-of-range code point is left as is.
+    for _ in range(4):
+        t = _U_ESC_RE.sub(_unescape_esc, s)
+        if t == s:
+            break
+        s = t
+    return s
 
 
 SUBST = "\x00"  # command-position marker for $( <( >( and backticks
