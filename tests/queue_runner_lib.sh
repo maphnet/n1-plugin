@@ -135,6 +135,9 @@ case "$1 $2" in
         if [ -s "$FAKE_DIR/gh-repo-fail" ]; then f=$(cat "$FAKE_DIR/gh-repo-fail"); if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$FAKE_DIR/gh-repo-fail"; exit 1; fi; fi
         if [ -f "$FAKE_DIR/gh-repo-fail-from2" ]; then f2=$(cat "$FAKE_DIR/gh-repo-fail-from2"); [ "$n" -ge "${f2:-1}" ] && exit 1; fi
         cat "$FAKE_DIR/gh-repo" 2>/dev/null || echo o/r ;;   # N1-624: default o/r (the fake PR URLs); gh-repo-fail* still fail the read
+    "pr comment") # N1-845: admin-merge audit comment; gh-comment-rc != 0 fails the post
+        echo "$*" >> "$FAKE_DIR/gh-comment"
+        exit "$(cat "$FAKE_DIR/gh-comment-rc" 2>/dev/null || echo 0)" ;;
     *) exit 1 ;;
 esac
 GHEOF
