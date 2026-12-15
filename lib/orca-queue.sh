@@ -485,7 +485,7 @@ n1_orca_misplaced_escalate() {
     t=${w%%$'\t'*}; d=${w#*$'\t'}
     top=$(git rev-parse --show-toplevel 2>/dev/null)
     a=(orchestration send --type escalation --subject "$id dispatched in the wrong workspace"
-       --body "Re-dispatch with: orca orchestration worker-start --worktree new-top-level --repo path:$top --name $id (or use n1-queue); never --worktree current. This worker was started in $top, so n1-start cannot hand off without breaking worker_done; it stopped.")
+       --body "Re-dispatch with: orca orchestration worker-start --worktree new-top-level --repo path:$top --name $id (or use n1-queue); never into the coordinator checkout. This worker was started in $top, so n1-start cannot hand off without breaking worker_done; it stopped.")
     _n1_orca_id "$t" && a+=(--task-id "$t")
     _n1_orca_id "$d" && a+=(--dispatch-id "$d")
     a+=(--from "$ORCA_TERMINAL_HANDLE")
