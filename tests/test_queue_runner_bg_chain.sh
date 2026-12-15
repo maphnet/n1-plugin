@@ -497,6 +497,14 @@ test_story_merge_admin() {
     run_bg_queue "$tmp" >/dev/null
     assert_eq "story-admin: a non-MERGED re-read posts no comment" no "$([ -e "$tmp/fake/gh-comment" ] && echo yes || echo no)"
     rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    story_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    echo CHANGES_REQUESTED > "$tmp/fake/gh-review-decision"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-admin: changes-requested makes no merge call" no "$([ -e "$tmp/fake/gh-merge" ] && echo yes || echo no)"
+    assert_eq "story-admin: changes-requested is not merged" no "$([ "$(runs_outcome "$tmp/queue.md" T-A)" = merged ] && echo yes || echo no)"
+    rm -rf "$tmp"
 }
 
 # N1-292 AC2: wrong base, moved head, gh view error, foreign repo, no pin or a non-OPEN PR merge nothing.

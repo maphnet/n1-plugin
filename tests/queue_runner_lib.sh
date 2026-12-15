@@ -96,6 +96,7 @@ case "$1 $2" in
                 if [ ! -f "$f" ]; then printf 'false\t2099-01-01T00:00:00Z\t\n'
                 elif grep -q "$(printf '\t')" "$f"; then cat "$f"
                 else printf 'false\t2099-01-01T00:00:00Z\t%s\n' "$(cat "$f")"; fi ;;
+            *reviewDecision*) cat "$FAKE_DIR/gh-review-decision.$pr" "$FAKE_DIR/gh-review-decision" 2>/dev/null | head -n1; exit 0 ;;   # N1-845: per PR first, absent -> empty decision
             *headRefOid*) cat "$v" 2>/dev/null || exit 1 ;;   # N1-292: n1_queue_pr_view (TSV state, base, head)
             *) # N1-422: gh-state-seq answers one line per state read (last line repeats); absent -> gh-state
                 if [ -s "$FAKE_DIR/gh-state-seq" ]; then

@@ -87,7 +87,7 @@ case "$1 $2" in
   "api graphql") [ -z "${GQL_ERR:-}" ] || exit 1; R=${GQL:-$DG} ;;
   "pr merge") echo "$*" >> "$LOG"; [ "${MERGE_EXIT:-0}" = 0 ] || { echo "${MERGE_ERR:-merge blocked by branch protection}" >&2; exit 1; }; exit 0 ;;
   "pr comment") echo "$*" >> "${CLOG:-/dev/null}"; exit "${COMMENT_EXIT:-0}" ;;
-  "pr view") case "$*" in *headRefName*) R="{\"headRefName\":\"${HEADREF:-feat}\",\"baseRefName\":\"${BASEREF:-main}\",\"isCrossRepository\":${XREPO:-false}}" ;; *headRefOid*) HV=${HEADSHA:-}; [ -n "${STALE_SHA:-}" ] && [ ! -e "$STALE_FILE" ] && : > "$STALE_FILE" && HV=$STALE_SHA; R="{\"headRefOid\":\"$HV\",\"isDraft\":${DRAFT:-false},\"mergeStateStatus\":\"${MSS:-CLEAN}\"}" ;;
+  "pr view") case "$*" in *headRefName*) R="{\"headRefName\":\"${HEADREF:-feat}\",\"baseRefName\":\"${BASEREF:-main}\",\"isCrossRepository\":${XREPO:-false}}" ;; *headRefOid*) HV=${HEADSHA:-}; [ -n "${STALE_SHA:-}" ] && [ ! -e "$STALE_FILE" ] && : > "$STALE_FILE" && HV=$STALE_SHA; R="{\"headRefOid\":\"$HV\",\"isDraft\":${DRAFT:-false},\"mergeStateStatus\":\"${MSS:-CLEAN}\",\"reviewDecision\":\"${RD:-}\"}" ;;
       *mergeStateStatus*) [ -z "${MSS_FAIL:-}" ] || exit 1; v=${MSS:-CLEAN}; if [ -s "${MSSQ:-}" ]; then v=$(head -n1 "$MSSQ"); [ "$(wc -l <"$MSSQ")" -le 1 ] || { tail -n +2 "$MSSQ" > "$MSSQ.t" && mv "$MSSQ.t" "$MSSQ"; }; fi; R="{\"mergeStateStatus\":\"$v\"}" ;;
       *) R=${VIEW:-} ;; esac ;;
   *) exit 1 ;;
@@ -158,7 +158,10 @@ ADMIN_KEY=true MSS=BLOCKED pre
 line "pre: admin on prints admin:yes" "admin:yes"
 BL=$(grep -F '`state:BLOCKED` with `admin:no`' "$MF")
 if grep -qF 'or `state:DIRTY` / `BEHIND` after a resolve attempt' <<<"$BL" && grep -qF '**STOP.**' <<<"$BL"; then ok "3.1: BLOCKED stops with admin:no, DIRTY/BEHIND stop kept"; else no "3.1: BLOCKED stops with admin:no"; fi
-if grep -qF '`state:BLOCKED` with `admin:yes` continues' <<<"$BL" && grep -qF 'Other states continue.' <<<"$BL"; then ok "3.1: BLOCKED continues with admin:yes"; else no "3.1: BLOCKED continues with admin:yes"; fi
+if grep -qF 'and any other `review:` value (`REVIEW_REQUIRED`, empty) continues' <<<"$BL" && grep -qF 'Other states continue.' <<<"$BL"; then ok "3.1: BLOCKED continues with admin:yes"; else no "3.1: BLOCKED continues with admin:yes"; fi
+ADMIN_KEY=true MSS=BLOCKED RD=CHANGES_REQUESTED pre
+has "pre: review decision printed" "review:CHANGES_REQUESTED"
+if grep -qF 'has a changes-requested review; N1 does not admin-merge over it.' <<<"$BL" && grep -qF '`review:CHANGES_REQUESTED`' <<<"$BL"; then ok "3.1: BLOCKED + admin:yes + CHANGES_REQUESTED stops"; else no "3.1: CHANGES_REQUESTED stop text"; fi
 mkdir -p "$T/wf/.github/workflows" "$T/nowf"; echo "on: pull_request" > "$T/wf/.github/workflows/ci.yml"
 mkdir -p "$T/pu/.github/workflows"; echo "on: push" > "$T/pu/.github/workflows/ci.yml"
 for d in wf pu nowf; do git init -q "$T/$d"; done

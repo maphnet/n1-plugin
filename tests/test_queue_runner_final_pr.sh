@@ -281,6 +281,14 @@ test_final_pr_merge_admin() {
         "$(grep 'pull/9 ' "$tmp/fake/gh-comment" 2>/dev/null)"
     assert_eq "final-admin: note" merged "$(fin_note "$tmp")"
     rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    final_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    echo CHANGES_REQUESTED > "$tmp/fake/gh-review-decision.9"
+    run_fm "$tmp" >/dev/null
+    assert_eq "final-admin: changes-requested makes no final merge call" 0 "$(fm_merges "$tmp" 9)"
+    assert_eq "final-admin: changes-requested note" "waits: changes-requested" "$(fin_note "$tmp")"
+    rm -rf "$tmp"
 }
 
 # N1-462 AC: with fullAuto + mergeOnFinish the runner merges a queue final PR, then launches `n1-finish <PR#> chained`
