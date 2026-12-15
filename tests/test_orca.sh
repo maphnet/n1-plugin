@@ -60,6 +60,8 @@ case "$1 $2" in
       c=$(cd "$p" && cd "$(git rev-parse --git-common-dir)" && pwd -P) || err "no repo"
       (cd / && git --git-dir="$c" worktree remove --force "$p") || err "git remove failed"
       ok '{}' ;;
+  "orchestration worker-list") [ -n "${FAKE_ORCA_WL_FAIL:-}" ] && err "list down"; cat "$FAKE/workers.json" 2>/dev/null || err "no list" ;;
+  "orchestration send") [ -n "${FAKE_ORCA_SEND_FAIL:-}" ] && err "send failed"; ok '{}' ;;
   *) err "unknown command" ;;
 esac
 EOF
@@ -70,7 +72,7 @@ export PATH="$FAKE/bin:$PATH" ORCA_CLI_COMMAND="$FAKE/bin/fake-orca"
 export N1_HOME="$T/home"; mkdir -p "$N1_HOME/memory"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-unset N1_HEADLESS N1_QUEUE_RUN_ID N1_UNATTENDED N1_SESSION_ID CLAUDE_CODE_SESSION_ID N1_RUN_ID
+unset N1_HEADLESS N1_QUEUE_RUN_ID N1_UNATTENDED N1_SESSION_ID CLAUDE_CODE_SESSION_ID N1_RUN_ID ORCA_TERMINAL_HANDLE
 source "$REPO_ROOT/lib/config.sh"
 
 calls() { cat "$FAKE/calls"; }
@@ -210,6 +212,26 @@ eq "D9b: overview workspace_path found from main -> reuse" "reuse $W6" "$(noorca
 M2="$T/m2"; git init -q -b main "$M2"; git -C "$M2" commit -q --allow-empty -m init; git -C "$M2" worktree add -q -b b10 "$T/w10" main
 eq "D10: no origin ref -> local default fallback" "stay $T/w10" "$(noorca dec "$T/w10" Y-10)"
 eq "D11: --elsewhere skips the ownership check" create-local "$(noorca dec "$W6" Y-7 --elsewhere)"
+# ---- N1-841: a coordinator-dispatched worker never hands off ----
+wl() { printf '{"ok":true,"result":{"workers":[%s]}}\n' "$1" > "$FAKE/workers.json"; }
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+eq "G1 (N1-841): worker in main, no workspace -> worker-misplaced" worker-misplaced "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+eq "G2 (N1-841): worker in main, Orca workspace exists -> worker-misplaced" worker-misplaced "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" X-4)"
+eq "G3 (N1-841): terminal not in the worker list -> handoff-create" handoff-create "$(ORCA_TERMINAL_HANDLE=term-other dec "$M" Z-2)"
+eq "G4 (N1-841): worker list down -> fail open" handoff-create "$(FAKE_ORCA_WL_FAIL=1 ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+printf 'not json\n' > "$FAKE/workers.json"
+eq "G4b (N1-841): unreadable worker list -> fail open" handoff-create "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+printf '{"ok":false,"error":{"code":"x"}}\n' > "$FAKE/workers.json"
+eq "G4c (N1-841): non-ok receipt -> fail open" handoff-create "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+eq "G5 (N1-841): worker inside the ticket workspace -> stay" "stay $WO" "$(ORCA_TERMINAL_HANDLE=term-w dec "$WO" X-4)"
+eq "G6 (N1-841): non-Orca found workspace -> reuse unchanged" "reuse $W3" "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" X-3)"
+reset; eq "G7 (N1-841): headless worker -> create-local" create-local "$(N1_HEADLESS=1 ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+hasnt "G7 (N1-841): headless never lists workers" "worker-list" "$(calls)"
+reset; (cd "$M" && n1_workspace_decide Z-2 >/dev/null)
+hasnt "G8 (N1-841): no handle -> no worker-list call" "worker-list" "$(calls)"
+eq "G9 (N1-841): worker_of prints task and dispatch ids" "task-1	d-1" "$(ORCA_TERMINAL_HANDLE=term-w n1_orca_worker_of)"
+eq "G9b (N1-841): no handle -> rc 1" no "$(yn n1_orca_worker_of)"
 
 # ---- start flags (lib/validation.sh) ----
 source "$REPO_ROOT/lib/validation.sh"

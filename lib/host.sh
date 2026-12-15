@@ -169,6 +169,23 @@ n1_orca_owns() {
     n1_orca worktree list | jq -e --arg p "$p" 'any(.result.worktrees[]?; .path == $p and .isMainWorktree != true)' >/dev/null 2>&1
 }
 
+n1_orca_worker_of() {
+    # Usage: n1_orca_worker_of — N1-841: when this terminal ($ORCA_TERMINAL_HANDLE) is a coordinator-dispatched
+    # orchestration worker, print "<taskId>\t<dispatchId>" (either may be empty) and return 0. Fail open (rc 1 =
+    # not a worker): no handle, Orca unreachable, an unreadable or non-ok list, or no row with this handle. A paginated
+    # list may omit the row; then the normal handoff runs (plain sessions must never lose it).
+    [ -n "${ORCA_TERMINAL_HANDLE:-}" ] || return 1
+    n1_orca_active || return 1
+    local out r
+    out=$(N1_ORCA_TIMEOUT=30 n1_orca orchestration worker-list) || return 1
+    r=$(jq -r --arg h "$ORCA_TERMINAL_HANDLE" '(.result.workers // .result.dispatches // .result.items) as $w
+        | select(.ok == true and ($w | type) == "array")
+        | first($w[] | select((.resource.terminalHandle // "") == $h))
+        | "\(.taskId // .task.id // "")\t\(.dispatchId // .dispatch.id // .id // "")"' <<<"$out" 2>/dev/null)
+    [ -n "$r" ] || return 1
+    printf '%s\n' "$r"
+}
+
 n1_orca_display_name() {
     # Usage: n1_orca_display_name <abs-path> — displayName of that Orca worktree, or empty.
     n1_orca_active || return 0
