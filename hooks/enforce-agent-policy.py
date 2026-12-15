@@ -1609,10 +1609,12 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
         decoded = re.sub(r"[\"'\\]", "", _unescape_u(command))  # N1-787: decode before the backslash strip
         decoded += " ; " + re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", command)))  # also after the quote strip (`\u00'6d'`)
+        drive = re.sub(r"[\"']", "", command)  # backslashes kept: `C:\Git\bin\gh.exe` keeps its drive-path leaf (N1-809 SEC-3)
         command = re.sub(r"[\"'\\]", "", command)
         if code:
             # restricted workers: text handed to another interpreter is code (SEC-2); neighbors keep command position
             command += " ; " + _every_word(re.sub(r"[\"'\\]", "", code))
+            drive += " ; " + _every_word(re.sub(r"[\"']", "", code))
             decoded += " ; " + _every_word(re.sub(r"[\"'\\]", "", _unescape_u(code)))
             decoded += " ; " + _every_word(re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", code))))
         git_cfg = config.get("git")
@@ -1621,7 +1623,7 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         api_re = re.compile(r"%s|git/refs/heads/%s(?![\w.-])" % (MERGE_API, re.escape(default)), re.I)
         api_hit = api_re.search(command) is not None or api_re.search(decoded) is not None
         push_ok = not agent_type and not unattended and _is_true(config, "git", "directPush")
-        hit = hit or any(_is_merge(c, api_hit, default, cwd, push_ok) for c in _commands(command))
+        hit = hit or any(_is_merge(c, api_hit, default, cwd, push_ok) for v in (command, drive) for c in _commands(v))
     if not hit:
         return 0
     sys.stderr.write("N1: merge/default-branch push denied in an N1 run -- merges need finishWork.mergeOnFinish true "
