@@ -102,7 +102,7 @@ source "$CFG"   # N1-321: once; pre/mrg/res run their snippet in a subshell inst
 export MERGE_REREAD_SLEEP=0   # N1-321: the merge re-read poll sleeps 3 s per extra poll; no assertion depends on the delay
 PIN="$T/home/review-pins/o_r_7"; mkdir -p "${PIN%/*}"; echo "$S" > "$PIN"
 
-pre() { OUT=$(exec 2>&1; cd "${WD:-$T}" || exit; set +u +o pipefail; export PATH="$T/bin:$PATH" HEADSHA="${HS-$S}"; eval "$PRE"); }
+pre() { OUT=$(exec 2>&1; cd "${WD:-$T}" || exit; set +u +o pipefail; export PATH="$T/bin:$PATH" HEADSHA="${HS-$S}"; n1_finish_merge_admin_enabled() { echo "${ADMIN_KEY-false}"; }; eval "$PRE"); }
 CHECKS='[{"bucket":"pass"},{"bucket":"skipping"}]' pre
 has "pre: green CI" "checks:fail=0 pending=0"
 has "pre: head sha printed" "head:$S"
@@ -152,6 +152,13 @@ MSS=DIRTY pre
 has "pre: dirty reported" "state:DIRTY"
 MSS=BLOCKED pre
 has "pre: blocked reported" "state:BLOCKED"
+# N1-845: 3.1 prints admin:yes|no; only admin:yes lets state:BLOCKED continue (the admin merge bypasses the required review).
+line "pre: admin off prints admin:no" "admin:no"
+ADMIN_KEY=true MSS=BLOCKED pre
+line "pre: admin on prints admin:yes" "admin:yes"
+BL=$(grep -F '`state:BLOCKED` with `admin:no`' "$MF")
+if grep -qF 'or `state:DIRTY` / `BEHIND` after a resolve attempt' <<<"$BL" && grep -qF '**STOP.**' <<<"$BL"; then ok "3.1: BLOCKED stops with admin:no, DIRTY/BEHIND stop kept"; else no "3.1: BLOCKED stops with admin:no"; fi
+if grep -qF '`state:BLOCKED` with `admin:yes` continues' <<<"$BL" && grep -qF 'Other states continue.' <<<"$BL"; then ok "3.1: BLOCKED continues with admin:yes"; else no "3.1: BLOCKED continues with admin:yes"; fi
 mkdir -p "$T/wf/.github/workflows" "$T/nowf"; echo "on: pull_request" > "$T/wf/.github/workflows/ci.yml"
 mkdir -p "$T/pu/.github/workflows"; echo "on: push" > "$T/pu/.github/workflows/ci.yml"
 for d in wf pu nowf; do git init -q "$T/$d"; done
