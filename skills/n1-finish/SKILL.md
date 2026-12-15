@@ -64,6 +64,7 @@ Defaults:
 |-----|---------|
 | `.finishWork.mergeMethod` | `"squash"` (`"squash"` \| `"merge"` \| `"rebase"`) |
 | `.finishWork.mergeOnFinish` | `false` (only JSON `true` makes Step 2 merge an open PR) |
+| `.finishWork.mergeAdmin` | `false` (only JSON `true` adds `--admin` to the Step 3.4 merge; `references/merge-on-finish.md`) |
 | `.finishWork.deployWatch.workflowName` | `null` (watch all runs on the merge commit) |
 | `.delivery.mode` | `null` (`"ssh"` enables the Step 4 delivery deploy; else off; other `.delivery.*` keys: `steps/03b-ssh-deploy.md` § Config) |
 
