@@ -20,10 +20,11 @@ for w in n1:pr-worker n1:tail-worker n1:tech-writer; do
     for sh in bash.exe rbash.exe BASH.EXE; do
         eq "worker sink $sh: $w denies piped merge" 2 "$(polx $w "echo '$MRG' | $sh")"
     done
-    for sh in '"C:\Windows\System32\bash.exe"' '"C:\Program Files\Git\bin\bash.exe"' 'C:\Git\bin\BASH.EXE'; do
+    for sh in '"C:\Windows\System32\bash.exe"' '"C:\Program Files\Git\bin\bash.exe"' 'C:\Git\bin\BASH.EXE' '"C:\Git\bin/bash.exe"'; do
         eq "worker sink drive path $sh: $w denies piped merge" 2 "$(polx $w "echo '$MRG' | $sh")"
     done
 done
+eq "mixed-separator drive path gh.exe denied" 2 "$(polx n1:pr-worker '"C:\Git\bin/gh.exe" pr merge 7')"
 pl="git -C 'a b' push # it's; x"
 for pre in "cat() { bash.exe; }; cat <<'E'" "alias cat=rbash.exe; cat <<'E'" "cat <<'E' > f; BASH.EXE f" "tee rbash.exe <<'E'" "cat BASH.EXE <<'E'"; do
     c="$(printf "%s\n%s\nE" "$pre" "$pl")"

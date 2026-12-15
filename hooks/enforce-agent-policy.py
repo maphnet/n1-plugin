@@ -413,8 +413,8 @@ def _is_merge(tokens, api_hit, default, cwd, push_ok=False):
 
 
 def _leaf(w):
-    """Last path segment; a Windows drive path (`C:\\x\\bash.exe`) splits on backslash too (N1-809)."""
-    return w.rsplit("\\" if re.match(r"[A-Za-z]:\\", w) else "/", 1)[-1]
+    """Last path segment; a Windows drive path (`C:\\x\\bash.exe`) splits on backslash and slash (N1-809)."""
+    return re.split(r"[\\/]" if re.match(r"[A-Za-z]:\\", w) else "/", w)[-1]
 
 
 def _commands(command, programs=PROGRAMS):
