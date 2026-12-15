@@ -442,6 +442,7 @@ test_story_merge_green() {
     assert_eq "story-merge: one merge at the pin, squash default" \
         "pr merge https://github.com/o/r/pull/1 --squash --match-head-commit $SM_PIN" "$(cat "$tmp/fake/gh-merge" 2>/dev/null)"
     assert_eq "story-merge: Outcome merged" merged "$(runs_outcome "$tmp/queue.md" T-A)"
+    assert_eq "story-merge: no admin comment without mergeAdmin" no "$([ -e "$tmp/fake/gh-comment" ] && echo yes || echo no)"
     assert_eq "story-merge: Status pr, Reason merged" "pr|merged" "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
     assert_eq "story-merge: one Done session" 1 "$(count_x "$tmp/fake/events" 'launch n1-sq-T-A-1-done')"
     assert_eq "story-merge: Done prompt ends with the ticket" "Ticket: T-A" "$(grep -o 'Ticket: T-A$' "$tmp/fake/prompt.n1-sq-T-A-1-done")"
@@ -457,6 +458,52 @@ test_story_merge_green() {
     cfg_set "$tmp" '.finishWork.mergeMethod = "rebase"'
     run_bg_queue "$tmp" >/dev/null
     assert_eq "story-merge: finishWork.mergeMethod honoured" yes "$(grep -qF -- '--rebase --match-head-commit' "$tmp/fake/gh-merge" && echo yes || echo no)"
+    rm -rf "$tmp"
+}
+
+# N1-845: finishWork.mergeAdmin adds --admin before the pin and posts one audit comment after the merge; a failed
+# comment keeps the merge; a non-boolean value is off.
+test_story_merge_admin() {
+    local tmp; tmp=$(mktemp -d)
+    story_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    assert_eq "story-admin: exit 0" 0 "$(run_bg_queue "$tmp")"
+    assert_eq "story-admin: --admin before the head pin" \
+        "pr merge https://github.com/o/r/pull/1 --squash --admin --match-head-commit $SM_PIN" "$(cat "$tmp/fake/gh-merge" 2>/dev/null)"
+    assert_eq "story-admin: one audit comment" \
+        "pr comment https://github.com/o/r/pull/1 --body Merged by N1 with admin bypass (no human approval)" "$(cat "$tmp/fake/gh-comment" 2>/dev/null)"
+    assert_eq "story-admin: Outcome merged" merged "$(runs_outcome "$tmp/queue.md" T-A)"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    story_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    echo 1 > "$tmp/fake/gh-comment-rc"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-admin: failed comment keeps Outcome merged" merged "$(runs_outcome "$tmp/queue.md" T-A)"
+    assert_eq "story-admin: failed comment keeps Reason merged" "pr|merged" "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    story_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = "true"'
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-admin: string \"true\" adds no --admin" \
+        "pr merge https://github.com/o/r/pull/1 --squash --match-head-commit $SM_PIN" "$(cat "$tmp/fake/gh-merge" 2>/dev/null)"
+    assert_eq "story-admin: string \"true\" posts no comment" no "$([ -e "$tmp/fake/gh-comment" ] && echo yes || echo no)"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    story_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    echo CLOSED > "$tmp/fake/gh-merge-state"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-admin: a non-MERGED re-read posts no comment" no "$([ -e "$tmp/fake/gh-comment" ] && echo yes || echo no)"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    story_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    echo CHANGES_REQUESTED > "$tmp/fake/gh-review-decision"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-admin: changes-requested makes no merge call" no "$([ -e "$tmp/fake/gh-merge" ] && echo yes || echo no)"
+    assert_eq "story-admin: changes-requested is not merged" no "$([ "$(runs_outcome "$tmp/queue.md" T-A)" = merged ] && echo yes || echo no)"
     rm -rf "$tmp"
 }
 
@@ -1177,6 +1224,7 @@ test_bg_chain_reconcile
 test_bg_chain_row_home
 test_bg_chain_story_env_scoped
 test_story_merge_green
+test_story_merge_admin
 test_story_merge_refusals
 test_story_merge_sibling_pr_not_recorded
 test_story_merge_ci

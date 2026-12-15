@@ -729,7 +729,8 @@ chain_reconcile() {
 # chain_finish). It needs neither fullAuto nor mergeOnFinish. Neither the merge-deny hook nor n1_merge_authorized sees
 # this merge (the runner is a bash process, not an agent); both stay unchanged (N1-289 D1).
 # Merge conditions: the attested PR belongs to the row's repo, is OPEN, is based on the literal SB, its head equals the
-# review pin, and one gh pr checks read is green or reports zero checks. The merge uses --match-head-commit <pin>.
+# review pin, and one gh pr checks read is green or reports zero checks. The merge uses --match-head-commit <pin>, plus
+# --admin only when finishWork.mergeAdmin is the JSON true (N1-845; then admin_note comments on the merged PR).
 # Retryable refusals remove .chained-<ticket> so a --run resume re-evaluates. They are: unreadable PR or repo,
 # red/pending/unreadable CI, and a refused merge. Final refusals leave the marker done.
 # --match-head-commit pins the head, not the base, and gh pr merge offers no base pin (N1-415). The PR is re-read directly
@@ -737,9 +738,14 @@ chain_reconcile() {
 # call cannot be excluded, so the base is read again after the merge and a base other than SB raises an escalation.
 # N1-419: the repo identity is the owner/name recorded in ## Story Branches at setup, checked against a fresh read; a
 # difference is final (repo-identity-changed) with an escalated event naming both values.
+# N1-845: one audit comment after a merge made with finishWork.mergeAdmin (--admin). Best-effort: a failed post changes
+# no marker, Outcome, event or exit status. Resumes never re-merge (marker / MERGED read), so there is no dedupe.
+admin_note() { # <pr-url>
+    timeout -k 30 120 gh pr comment "$1" --body "Merged by N1 with admin bypass (no human approval)" </dev/null >/dev/null 2>&1 || true
+}
 story_merge() {
     local NUM="$1" TICKET="$2" REPO="$3" N1H="$4" marker="$N1_QUEUE_DIR/.chained-$2"
-    local url u nwo view st base head pin ci method err why=merged rsn= rc
+    local url u nwo view st base head pin ci method adm err why=merged rsn= rc rd admin=()
     sm_retry() { rm -f "$marker"; chain_note "$NUM" "$TICKET" "$1"; }
     sm_final() { printf '%s\ndone\n' "$RUN_ID" > "$marker"; chain_note "$NUM" "$TICKET" "$1"; }
     url=$(n1_queue_attested_pr "$QUEUE" "$TICKET" "$N1H")
@@ -788,6 +794,8 @@ story_merge() {
     esac
     method=$(N1_HOME="$N1H" n1_config_val '.finishWork.mergeMethod' 2>/dev/null)
     case "$method" in squash|merge|rebase) ;; *) method=squash ;; esac
+    adm=$(N1_HOME="$N1H" n1_finish_merge_admin_enabled 2>/dev/null)
+    if [ "$adm" = true ]; then admin=(--admin); fi
     # N1-415: pre-merge pin. gh pr merge cannot pin the base (--match-head-commit pins only the head), so state, base and
     # head are re-read directly before the merge call. The window between this read and the call remains; the post-merge
     # base check below covers it.
@@ -796,7 +804,11 @@ story_merge() {
     [ "$st" = OPEN ] || { sm_final pr-not-open; return 0; }
     [ "$base" = "$SB" ] || { sm_final wrong-base; return 0; }
     [ "$head" = "$pin" ] || { sm_final head-moved; return 0; }
-    if ! err=$(timeout -k 30 120 gh pr merge "$url" "--$method" --match-head-commit "$pin" </dev/null 2>&1 >/dev/null); then
+    if [ "$adm" = true ]; then   # N1-845: --admin never overrides a changes-requested review; an unreadable decision fails closed
+        rd=$(timeout -k 30 120 gh pr view "$url" --json reviewDecision -q '.reviewDecision // ""' </dev/null 2>/dev/null) || { sm_retry pr-state-unreadable; return 0; }
+        [ "$rd" = CHANGES_REQUESTED ] && { sm_final changes-requested; return 0; }
+    fi
+    if ! err=$(timeout -k 30 120 gh pr merge "$url" "--$method" ${admin[@]+"${admin[@]}"} --match-head-commit "$pin" </dev/null 2>&1 >/dev/null); then
         echo "[$NUM] $TICKET gh pr merge refused: $(head -n1 <<< "$err")"
         if grep -q 'not mergeable' <<< "$err"; then sm_retry dirty; else sm_retry merge-failed; fi
         return 0
@@ -805,6 +817,7 @@ story_merge() {
     IFS=$'\t' read -r st base _ <<< "$(n1_queue_pr_view "$url")"
     # A queued merge can leave the PR OPEN: record nothing and let a --run resume re-evaluate (marker removed).
     if [ "$st" = OPEN ]; then sm_retry merge-pending; return 0; fi
+    if [ "$adm" = true ] && [ "$st" = MERGED ]; then admin_note "$url"; fi   # N1-845: audit only a PR that reads MERGED
     if [ -z "$base" ]; then   # SEC-2: an unreadable base is not a clean merge (the re-read already retried 3 times)
         ev escalated ticket="$TICKET" reason="runner merge base unverified"
         chain_note "$NUM" "$TICKET" merge-base-unverified
@@ -905,7 +918,8 @@ final_none() {
 # noted), checks green or none (read after Codex, which gives a fresh PR's CI time to register; a Codex skip gives none,
 # so `none` passes only for a head H already seen with no checks by an earlier read (.final-none-<row#>); the first
 # read records checks-unregistered and a --run resume re-reads), a re-read head still H.
-# Then a squash/merge/rebase merge with --match-head-commit H: no --admin, no retry, no wait. Sets FM_NOTE to
+# Then a squash/merge/rebase merge with --match-head-commit H: --admin only with finishWork.mergeAdmin (N1-845, then
+# admin_note), no retry, no wait. Sets FM_NOTE to
 # "merged[; codex: skipped <reason>]" or "waits: <reason>" and emits final_pr_merge. --match-head-commit pins the head,
 # not the base, and gh pr merge offers no base pin (N1-415): the last re-read before the merge is the pre-merge pin; a
 # retarget between it and the merge call cannot be excluded, so the base is re-read after the merge and an unreadable
@@ -913,7 +927,7 @@ final_none() {
 # A --run resume re-runs every gate on the then-current head.
 final_merge() {
     local NUM="$1" REPO="$2" N1H="$3" url="$4" draft="$5" isd="$6" mg="$7" def="$8" SB="$9" reused="${10}"
-    local rwt="$N1_QUEUE_DIR/final-$1-review" chg="" st="" base="" H="" h2="" mb="" out="" cx="" skip="" ci="" method="" err="" sfx=""
+    local rd="" rwt="$N1_QUEUE_DIR/final-$1-review" chg="" st="" base="" H="" h2="" mb="" out="" cx="" skip="" ci="" method="" adm="" err="" sfx="" admin=()
     fm_end() { # <merged|waits> <note>
         FM_NOTE="$2"
         ev final_pr_merge ticket="$RUN_STORY_ID" pr="$url" outcome="$1" reason="$2"
@@ -991,7 +1005,13 @@ final_merge() {
     [ "$h2" = "$H" ] || { fm_end waits "waits: head-moved"; return 0; }
     method=$(N1_HOME="$N1H" n1_config_val '.finishWork.mergeMethod' 2>/dev/null)
     case "$method" in squash|merge|rebase) ;; *) method=squash ;; esac
-    if ! err=$(timeout -k 30 120 gh pr merge "$url" "--$method" --match-head-commit "$H" </dev/null 2>&1 >/dev/null); then
+    adm=$(N1_HOME="$N1H" n1_finish_merge_admin_enabled 2>/dev/null)
+    if [ "$adm" = true ]; then admin=(--admin); fi
+    if [ "$adm" = true ]; then   # N1-845: --admin never overrides a changes-requested review; an unreadable decision fails closed
+        rd=$(timeout -k 30 120 gh pr view "$url" --json reviewDecision -q '.reviewDecision // ""' </dev/null 2>/dev/null) || { fm_end waits "waits: pr-state-unreadable"; return 0; }
+        [ "$rd" = CHANGES_REQUESTED ] && { fm_end waits "waits: changes-requested"; return 0; }
+    fi
+    if ! err=$(timeout -k 30 120 gh pr merge "$url" "--$method" ${admin[@]+"${admin[@]}"} --match-head-commit "$H" </dev/null 2>&1 >/dev/null); then
         echo "final PR: $REPO gh pr merge refused: $(head -n1 <<< "$err")"
         if grep -q 'not mergeable' <<< "$err"; then fm_end waits "waits: dirty"; else fm_end waits "waits: merge-failed"; fi
         return 0
@@ -1000,6 +1020,7 @@ final_merge() {
     # A queued merge can leave the PR OPEN: a --run resume re-evaluates it.
     if [ "$st" = OPEN ]; then fm_end waits "waits: merge-pending"; return 0; fi
     if [ "$st" != MERGED ]; then fm_end waits "waits: merge-state-${st:-unreadable}"; return 0; fi
+    if [ "$adm" = true ]; then admin_note "$url"; fi   # N1-845
     if [ -z "$base" ]; then   # SEC-2 (as story_merge): an unreadable base is not a clean merge
         ev escalated ticket="$RUN_STORY_ID" reason="runner merge base unverified"
         fm_end waits "waits: merge-base-unverified"; return 0

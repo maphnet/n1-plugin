@@ -112,6 +112,7 @@ Completes the cycle after PR/CI: verifies the PR is merged (it merges an open PR
 
 - Standalone and idempotent
 - Configure via `/n1:n1-init` or the `finishWork` block in `~/.n1/<project>/config.json`
+- `finishWork.mergeAdmin: true` (opt-in, JSON boolean) adds `--admin` to N1's PR merges (n1-finish and the queue runner) for repos whose ruleset requires review and lists you as bypass actor. It also skips required status checks. After each such merge N1 posts the PR comment "Merged by N1 with admin bypass (no human approval)".
 
 ```
 /n1:n1-finish            # verify current branch's PR is merged, close ticket

@@ -94,6 +94,18 @@ assert_eq "T39: invalid JSON -> false" "false" "$(merge_gate '{bad')"
 assert_eq "T41: valid object followed by garbage -> false" "false" "$(merge_gate '{"finishWork":{"mergeOnFinish":true}} garbage')"
 assert_eq "T40: missing config file -> false" "false" "$(N1_HOME="$TMPDIR_TEST/merge-missing" n1_finish_merge_enabled)"
 
+# ---- Test group 5b2: mergeAdmin strict boolean (N1-845) ----
+admin_gate() { printf '%s\n' "$1" > "$N1_HOME/config.json"; n1_finish_merge_admin_enabled; }
+assert_eq "T79: mergeAdmin absent -> false" "false" "$(admin_gate '{}')"
+assert_eq "T80: mergeAdmin true -> true" "true" "$(admin_gate '{"finishWork":{"mergeAdmin":true}}')"
+assert_eq "T81: mergeAdmin false -> false" "false" "$(admin_gate '{"finishWork":{"mergeAdmin":false}}')"
+assert_eq "T82: mergeAdmin string \"true\" -> false" "false" "$(admin_gate '{"finishWork":{"mergeAdmin":"true"}}')"
+assert_eq "T83: mergeAdmin number 1 -> false" "false" "$(admin_gate '{"finishWork":{"mergeAdmin":1}}')"
+assert_eq "T84: finishWork not an object -> false" "false" "$(admin_gate '{"finishWork":true}')"
+assert_eq "T85: invalid JSON -> false" "false" "$(admin_gate '{bad')"
+assert_eq "T86: mergeOnFinish true does not enable mergeAdmin" "false" "$(admin_gate '{"finishWork":{"mergeOnFinish":true}}')"
+assert_eq "T87: missing config file -> false" "false" "$(N1_HOME="$TMPDIR_TEST/merge-missing" n1_finish_merge_admin_enabled)"
+
 # ---- Test group 5c: fullAuto strict boolean + merge predicate (N1-146) ----
 unset N1_HEADLESS
 fa_gate() { printf '%s\n' "$1" > "$N1_HOME/config.json"; n1_fullauto_enabled; }

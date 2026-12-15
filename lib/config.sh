@@ -309,6 +309,20 @@ n1_finish_merge_enabled() {
     fi
 }
 
+n1_finish_merge_admin_enabled() {
+    # N1-845. Prints true only when finishWork.mergeAdmin is the JSON boolean true; then N1's PR merges add --admin
+    # (bypasses required review and required checks on rulesets that list the user as bypass actor).
+    # Absent, false, strings ("true"), numbers, invalid JSON, a missing file or no jq: false.
+    local file out
+    file=$(n1_config_file)
+    if [ -f "$file" ] && command -v jq >/dev/null 2>&1 \
+        && out=$(jq -r '(.finishWork? | objects | .mergeAdmin) == true' "$file" 2>/dev/null) && [ "$out" = "true" ]; then
+        printf 'true'
+    else
+        printf 'false'
+    fi
+}
+
 n1_fullauto_enabled() {
     # N1-146. Prints true only when autonomy.fullAuto is the JSON boolean true (same rules as
     # n1_finish_merge_enabled). fullAuto chains n1-finish after PR + CI; it never merges on its own.

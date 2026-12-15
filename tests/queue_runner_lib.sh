@@ -96,6 +96,7 @@ case "$1 $2" in
                 if [ ! -f "$f" ]; then printf 'false\t2099-01-01T00:00:00Z\t\n'
                 elif grep -q "$(printf '\t')" "$f"; then cat "$f"
                 else printf 'false\t2099-01-01T00:00:00Z\t%s\n' "$(cat "$f")"; fi ;;
+            *reviewDecision*) cat "$FAKE_DIR/gh-review-decision.$pr" "$FAKE_DIR/gh-review-decision" 2>/dev/null | head -n1; exit 0 ;;   # N1-845: per PR first, absent -> empty decision
             *headRefOid*) cat "$v" 2>/dev/null || exit 1 ;;   # N1-292: n1_queue_pr_view (TSV state, base, head)
             *) # N1-422: gh-state-seq answers one line per state read (last line repeats); absent -> gh-state
                 if [ -s "$FAKE_DIR/gh-state-seq" ]; then
@@ -126,6 +127,7 @@ case "$1 $2" in
         IFS=$'\t' read -r _ b h < "$v"
         [ -f "$(mf gh-view-after)" ] && b=$(cat "$(mf gh-view-after)")
         st=MERGED; [ -f "$(mf gh-merge-queued)" ] && st=OPEN   # a merge queue leaves the PR OPEN
+        [ -f "$(mf gh-merge-state)" ] && st=$(cat "$(mf gh-merge-state)")   # N1-845: any other post-merge state
         printf '%s\t%s\t%s\n' "$st" "$b" "$h" > "$v"
         printf 'MERGED %s\n' "$b" > "$FAKE_DIR/gh-state"
         if [ -f "$FAKE_DIR/gh-view-gone-after" ]; then rm -f "$v"; fi ;;   # the post-merge base re-read then fails
@@ -135,6 +137,9 @@ case "$1 $2" in
         if [ -s "$FAKE_DIR/gh-repo-fail" ]; then f=$(cat "$FAKE_DIR/gh-repo-fail"); if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$FAKE_DIR/gh-repo-fail"; exit 1; fi; fi
         if [ -f "$FAKE_DIR/gh-repo-fail-from2" ]; then f2=$(cat "$FAKE_DIR/gh-repo-fail-from2"); [ "$n" -ge "${f2:-1}" ] && exit 1; fi
         cat "$FAKE_DIR/gh-repo" 2>/dev/null || echo o/r ;;   # N1-624: default o/r (the fake PR URLs); gh-repo-fail* still fail the read
+    "pr comment") # N1-845: admin-merge audit comment; gh-comment-rc != 0 fails the post
+        echo "$*" >> "$FAKE_DIR/gh-comment"
+        exit "$(cat "$FAKE_DIR/gh-comment-rc" 2>/dev/null || echo 0)" ;;
     *) exit 1 ;;
 esac
 GHEOF

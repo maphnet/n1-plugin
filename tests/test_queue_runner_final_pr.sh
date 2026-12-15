@@ -238,6 +238,7 @@ test_final_pr_merged_when_authorized() {
     assert_eq "final-merge: exit 0" 0 "$(run_fm "$tmp")"
     assert_eq "final-merge: merged at the gated head" "pr merge https://github.com/o/r/pull/9 --squash --match-head-commit $FM_HEAD" \
         "$(grep 'pull/9 ' "$tmp/fake/gh-merge")"
+    assert_eq "final-merge: no admin comment without mergeAdmin" 0 "$(cat "$tmp/fake/gh-comment" 2>/dev/null | grep -c 'pull/9 ' || true)"
     assert_eq "final-merge: Codex reviewed that head" "$FM_HEAD" "$(cat "$tmp/fake/codex-head" 2>/dev/null)"
     assert_eq "final-merge: review worktree removed" no "$(has_file "$tmp/final-1-review")"
     assert_eq "final-merge: only the final worktree list entry left" 1 "$(git -C "$tmp/repo" worktree list | wc -l | tr -d ' ')"
@@ -264,6 +265,29 @@ test_final_pr_merged_when_authorized() {
     assert_eq "final-merge-skip: merged, skip noted" "1,merged; codex: skipped disabled" "$(fm_merges "$tmp" 9),$(fin_note "$tmp")"
     assert_eq "final-merge-skip: digest unchanged (N1-708 AC4)" "0 awaiting" "$(fm_awaiting "$tmp")"
     assert_eq "final-merge-skip: no review ran" no "$(has_file "$tmp/fake/codex-calls")"
+    rm -rf "$tmp"
+}
+
+# N1-845: finishWork.mergeAdmin adds --admin to the final merge and posts one audit comment on the final PR.
+test_final_pr_merge_admin() {
+    local tmp; tmp=$(mktemp -d)
+    final_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    assert_eq "final-admin: exit 0" 0 "$(run_fm "$tmp")"
+    assert_eq "final-admin: --admin before the head pin" "pr merge https://github.com/o/r/pull/9 --squash --admin --match-head-commit $FM_HEAD" \
+        "$(grep 'pull/9 ' "$tmp/fake/gh-merge")"
+    assert_eq "final-admin: one audit comment on the final PR" \
+        "pr comment https://github.com/o/r/pull/9 --body Merged by N1 with admin bypass (no human approval)" \
+        "$(grep 'pull/9 ' "$tmp/fake/gh-comment" 2>/dev/null)"
+    assert_eq "final-admin: note" merged "$(fin_note "$tmp")"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    final_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    echo CHANGES_REQUESTED > "$tmp/fake/gh-review-decision.9"
+    run_fm "$tmp" >/dev/null
+    assert_eq "final-admin: changes-requested makes no final merge call" 0 "$(fm_merges "$tmp" 9)"
+    assert_eq "final-admin: changes-requested note" "waits: changes-requested" "$(fin_note "$tmp")"
     rm -rf "$tmp"
 }
 
@@ -550,6 +574,7 @@ test_final_pr_rows_open
 test_final_pr_halted
 test_final_pr_default_branch
 test_final_pr_merged_when_authorized
+test_final_pr_merge_admin
 test_queue_final_merge_launches_finish
 test_final_pr_head_moved
 test_final_pr_base_changed_before_merge
