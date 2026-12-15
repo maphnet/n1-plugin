@@ -53,9 +53,13 @@ case "$N" in ""|*[!0-9]*) echo pr:invalid; exit 1;; esac
 [[ "$H" =~ ^[0-9a-f]{40}$ ]] || { echo head:invalid; exit 1; }
 case "${MM:-squash}" in squash|merge|rebase) MM=${MM:-squash};; *) echo method:invalid; exit 1;; esac
 [ "$(n1_review_pin get "$N")" = "$H" ] || { echo pin:mismatch; exit 1; }
+ADM=; [ "$(n1_finish_merge_admin_enabled)" = true ] && ADM=--admin && echo admin:yes
 echo "mergeOnFinish=true: merging PR #$N ($MM)"
-gh pr merge "$N" "--$MM" --match-head-commit "$H" 2>&1; E=$?; echo "merge-exit:$E"
-gh pr view "$N" --json state,mergeCommit -q '"state:"+.state+" sha:"+(.mergeCommit.oid // "")'
+gh pr merge "$N" "--$MM" $ADM --match-head-commit "$H" 2>&1; E=$?; echo "merge-exit:$E"
+R=$(gh pr view "$N" --json state,mergeCommit -q '"state:"+.state+" sha:"+(.mergeCommit.oid // "")'); echo "$R"
+if [ -n "$ADM" ] && [ "$E" = 0 ] && [ "${R%% *}" = state:MERGED ]; then
+  if gh pr comment "$N" --body "Merged by N1 with admin bypass (no human approval)" >/dev/null 2>&1; then echo admin-comment:posted; else echo admin-comment:failed; fi
+fi
 if [ "$E" != 0 ]; then
   P=${MERGE_REREAD_POLLS:-5}; MS=
   for i in $(seq "$P"); do
@@ -66,6 +70,8 @@ if [ "$E" != 0 ]; then
   echo "mss:$MS"
 fi
 ```
+`finishWork.mergeAdmin` (N1-845; JSON `true` only, `n1_finish_merge_admin_enabled`) adds `--admin` and prints `admin:yes`: the merge then skips the ruleset's required review and required checks for a bypass actor, while the pin check, `--match-head-commit` and the no-retry rule stay. After a merge that re-reads `state:MERGED`, the block posts one PR comment and prints `admin-comment:posted` or `admin-comment:failed`. `admin-comment:failed` is not a STOP: print "Note: the admin-bypass audit comment could not be posted on PR #<n>; post it by hand." and continue with the list below.
+
 - `merge:denied` → "Merge is not authorized in this run." **STOP.**
 - `pr:invalid` / `head:invalid` / `method:invalid` → report it ("`finishWork.mergeMethod` must be squash, merge or rebase" for the last). **STOP.**
 - `pin:mismatch` → "PR #<n> is not at the reviewed head, so N1 did not merge it. Re-run `/n1:n1-finish`." **STOP.**

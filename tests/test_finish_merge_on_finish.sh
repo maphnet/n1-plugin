@@ -86,6 +86,7 @@ case "$1 $2" in
   "repo view") [ -z "${REPO_FAIL:-}" ] || exit 1; R='{"nameWithOwner":"o/r"}' ;;
   "api graphql") [ -z "${GQL_ERR:-}" ] || exit 1; R=${GQL:-$DG} ;;
   "pr merge") echo "$*" >> "$LOG"; [ "${MERGE_EXIT:-0}" = 0 ] || { echo "${MERGE_ERR:-merge blocked by branch protection}" >&2; exit 1; }; exit 0 ;;
+  "pr comment") echo "$*" >> "${CLOG:-/dev/null}"; exit "${COMMENT_EXIT:-0}" ;;
   "pr view") case "$*" in *headRefName*) R="{\"headRefName\":\"${HEADREF:-feat}\",\"baseRefName\":\"${BASEREF:-main}\",\"isCrossRepository\":${XREPO:-false}}" ;; *headRefOid*) HV=${HEADSHA:-}; [ -n "${STALE_SHA:-}" ] && [ ! -e "$STALE_FILE" ] && : > "$STALE_FILE" && HV=$STALE_SHA; R="{\"headRefOid\":\"$HV\",\"isDraft\":${DRAFT:-false},\"mergeStateStatus\":\"${MSS:-CLEAN}\"}" ;;
       *mergeStateStatus*) [ -z "${MSS_FAIL:-}" ] || exit 1; v=${MSS:-CLEAN}; if [ -s "${MSSQ:-}" ]; then v=$(head -n1 "$MSSQ"); [ "$(wc -l <"$MSSQ")" -le 1 ] || { tail -n +2 "$MSSQ" > "$MSSQ.t" && mv "$MSSQ.t" "$MSSQ"; }; fi; R="{\"mergeStateStatus\":\"$v\"}" ;;
       *) R=${VIEW:-} ;; esac ;;
@@ -163,7 +164,7 @@ has "pre: no checks, no workflow -> checks:none" "checks:none"
 TN='7;x' pre
 has "pre: non-digit PR rejected" "pr:invalid"
 
-mrg() { : > "$T/log"; OUT=$(exec 2>&1; set +u +o pipefail; export PATH="$T/bin:$PATH" LOG="$T/log" TH="${TH-$S}"; n1_finish_merge_enabled() { echo "${MERGE_KEY-true}"; }; n1_fullauto_enabled() { echo "${FA_KEY-false}"; }; eval "$MRG"); ARGS=$(cat "$T/log"); }
+mrg() { : > "$T/log"; : > "$T/clog"; OUT=$(exec 2>&1; set +u +o pipefail; export PATH="$T/bin:$PATH" LOG="$T/log" CLOG="$T/clog" TH="${TH-$S}"; n1_finish_merge_enabled() { echo "${MERGE_KEY-true}"; }; n1_finish_merge_admin_enabled() { echo "${ADMIN_KEY-false}"; }; n1_fullauto_enabled() { echo "${FA_KEY-false}"; }; eval "$MRG"); ARGS=$(cat "$T/log"); CMT=$(cat "$T/clog"); }
 V="{\"state\":\"MERGED\",\"mergeCommit\":{\"oid\":\"$S\"}}"
 VIEW=$V mrg
 has "merge: announces method" "mergeOnFinish=true: merging PR #7 (squash)"
@@ -177,6 +178,25 @@ if [ -z "$ARGS" ]; then ok "merge: invalid method never calls gh pr merge"; else
 TH=abc VIEW=$V mrg
 has "merge: bad head rejected" "head:invalid"
 if [ -z "$ARGS" ]; then ok "merge: bad head never calls gh pr merge"; else no "merge: bad head called gh: $ARGS"; fi
+# N1-845: finishWork.mergeAdmin adds --admin before the head pin and posts one audit comment after a MERGED re-read.
+VIEW=$V mrg
+if grep -qE 'admin:yes|admin-comment' <<<"$OUT"; then no "admin off: no admin output"; else ok "admin off: no admin output"; fi
+if [ -z "$CMT" ]; then ok "admin off: no PR comment"; else no "admin off: comment posted: $CMT"; fi
+ADMIN_KEY=true VIEW=$V mrg
+if [ "$ARGS" = "pr merge 7 --squash --admin --match-head-commit $S" ]; then ok "admin on: --admin before the head pin"; else no "admin on merge args: $ARGS"; fi
+has "admin on: flag announced" "admin:yes"
+has "admin on: comment posted" "admin-comment:posted"
+if [ "$CMT" = "pr comment 7 --body Merged by N1 with admin bypass (no human approval)" ]; then ok "admin on: one audit comment"; else no "admin on comment: $CMT"; fi
+ADMIN_KEY=true COMMENT_EXIT=1 VIEW=$V mrg
+has "admin on: failed comment reported" "admin-comment:failed"
+has "admin on: failed comment keeps the merge" "state:MERGED sha:$S"
+ADMIN_KEY=true VIEW='{"state":"OPEN","mergeCommit":null}' mrg
+if [ -z "$CMT" ]; then ok "admin on: queued merge posts no comment"; else no "admin on: queued merge commented: $CMT"; fi
+ADMIN_KEY=true MERGE_EXIT=1 VIEW='{"state":"OPEN","mergeCommit":null}' mrg
+if [ -z "$CMT" ]; then ok "admin on: refused merge posts no comment"; else no "admin on: refused merge commented: $CMT"; fi
+if [ "$(grep -c . <<<"$ARGS")" = 1 ]; then ok "admin on: refused merge not retried"; else no "admin on: merge retried: $ARGS"; fi
+ADMIN_KEY=true TH=abc VIEW=$V mrg
+if [ -z "$ARGS" ] && [ -z "$CMT" ]; then ok "admin on: bad head still never merges"; else no "admin on: bad head merged: $ARGS"; fi
 MERGE_EXIT=1 VIEW='{"state":"OPEN","mergeCommit":null}' mrg
 has "merge: gh error surfaced" "merge blocked by branch protection"
 has "merge: failure leaves state OPEN" "state:OPEN sha:"

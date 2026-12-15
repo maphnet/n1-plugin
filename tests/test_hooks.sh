@@ -319,7 +319,7 @@ ar_on() { echo '{"ticketId":"N1-1"}' > "$N1_HOME/active-run.s.json"; }
 ar_off() { rm -f "$N1_HOME/active-run.s.json"; }
 ar_on
 DENY_CMDS=(
-    "gh pr merge 12" "gh pr merge --auto --squash 12" "gh -R x/y pr merge 12" "gh pr -R x/y merge 12"
+    "gh pr merge 12" "gh pr merge --auto --squash 12" "gh -R x/y pr merge 12" "gh pr -R x/y merge 12" "gh pr merge 12 --squash --admin --match-head-commit 0123456789abcdef0123456789abcdef01234567"
     "g''h pr m''erge 12" "/usr/bin/gh pr merge 12" "cd /tmp && gh pr merge 12" "echo \$(gh pr merge 12)"
     "gh api graphql -f query='mutation { mergePullRequest(input:{}) { clientMutationId } }'"
     "gh api graphql -F query=@- <<< 'mutation { enablePullRequestAutoMerge(input:{}) { x } }'"
