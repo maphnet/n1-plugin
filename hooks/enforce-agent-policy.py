@@ -674,6 +674,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
             c = cmd[k]
             if c == "\\":
                 k += 2
+            elif cmd.startswith("$$", k):
+                k += 2  # N1-810: bash reads `$$` (PID) as one token, so a `$` after it opens no construct
             elif c == "'" or c == "`" or cmd.startswith("$'", k):
                 st["bad"] = True  # a literal quote in bash inside "${..}": cannot be tracked as a span (CR-3)
                 return n
@@ -703,6 +705,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 break
             elif c == "`":
                 st["bad"] = True
+            elif cmd.startswith("$$", k):
+                k += 2  # N1-810: `$$` pair, see brace()
             elif cmd.startswith("$(", k):
                 e = code(k + 2, True)
                 subs.append((k, e))
@@ -746,6 +750,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 i = sq(i)
             elif c == '"':
                 i = dq(i)
+            elif cmd.startswith("$$", i):
+                i += 2  # N1-810: `$$` (PID) is one token in bash: the next `'`, `[` or `(` is plain, not `$'`, `$[` or `$(`
             elif cmd.startswith("$'", i):
                 i = ansi(i)
             elif sub and c == "`":

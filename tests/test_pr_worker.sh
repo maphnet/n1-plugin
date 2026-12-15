@@ -415,9 +415,17 @@ eq "n1-737: pr-worker allows <<EOF)" 0 "$(polx n1:pr-worker Bash "$(printf '(cat
 # arithmetic charset (quotes, `$`, parens, `[`, backslash, backtick, `#`, `;`, newline) or a missing `]` fails closed
 for w in n1:pr-worker n1:tail-worker; do
     x='n1_review_pin y --confirmed'; [ "$w" = n1:tail-worker ] && x='git push origin x'  # denied command per worker
+    y='worktree remove p'; [ "$w" = n1:tail-worker ] && y=push
     eq "n1-810: $w denies after \$[ 1 << 2 ]" 2 "$(polx $w Bash "$(printf 'echo $[ 1 << 2 ]\n%s\n2' "$x")")"
     eq "n1-810: $w denies non-simple \$[ ]" 2 "$(polx $w Bash "$(printf 'echo $[ "a" << 2 ]\n%s\n2' "$x")")"
-    eq "n1-810: $w denies unclosed \$[" 2 "$(polx $w Bash 'echo $[ 1 << 2')"
+    eq "n1-810: $w denies unclosed \$[" 2 "$(polx $w Bash "$(printf 'echo $[ 1 << 2\n%s' "$x")")"
+    eq "n1-810: $w denies nested [ in \$[ ]" 2 "$(polx $w Bash "$(printf 'echo $[ a[1] << 2 ]\n%s\n2' "$x")")"
+    # SEC-1: `$$[` is the PID then a plain `[`, so `<< 2` is a real heredoc
+    eq "n1-810: $w denies after \$\$[ 1 << 2 ]" 2 "$(polx $w Bash "$(printf 'echo $$[ 1 << 2 ]\n"\n2\ngit -c '"'a b'"' %s\ncat <<EOF\n"\nEOF' "$y")")"
+    # SEC-2: `$$'` and `"$$("` open no ANSI-C span or substitution
+    eq "n1-810: $w denies after \$\$' span" 2 "$(polx $w Bash "echo \$\$'\\\\' ; git -c 'a b' $y; echo '\\\\'")"
+    eq "n1-810: $w denies after \"\$\$(\"" 2 "$(polx $w Bash "$(printf 'echo "$$(" ; git -c "a b" %s; echo ")"' "$y")")"
+    eq "n1-810: $w allows \$\$\$[ 1 << 2 ]" 0 "$(polx $w Bash 'echo $$$[ 1 << 2 ]')"
     for c in 'echo $[ 1 << 2 ]' 'echo $[1<<2] && echo ok' "$(printf 'echo $[ 1 << 2 ]\n2\necho ok')"; do
         eq "n1-810: $w allows: ${c:0:40}" 0 "$(polx $w Bash "$c")"
     done
