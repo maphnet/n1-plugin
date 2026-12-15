@@ -612,7 +612,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
     separators (a space for the quote touching them; `sep=" "` keeps the substitution inside its outer command's arguments, the second view), its own quoted words are masked), `${..}` inside double quotes is one masked span with nested quotes, an
     unquoted `#` word comment and heredoc bodies are skipped. ok is False where the text cannot be trusted (fail closed): an
     unterminated quote or substitution, an unterminated `$'..'` (ANSI-C, `\\'` does not close it), a backtick or `#` or `<<` inside a substitution, an unclosed top-level backtick, `<<`/`<<<` or `\\\\`/`\\$` inside one, a quote, comment or heredoc body that crosses its closing backtick, a heredoc body starting inside one, or an escaped-backtick span whose unescaped text does not lex (N1-774), a heredoc without its
-    delimiter line, a heredoc in a command that also uses `((`, a `$[ .. ]` without `]` or with content other than plain arithmetic (N1-810; a plain `$[ .. ]` is skipped as arithmetic, so its `<<` is a shift), a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
+    delimiter line, a heredoc in a command that also uses `((`, a `$[ .. ]` (also inside `".."` and `"${..}"`) without `]` or with content other than plain arithmetic (N1-810; a plain `$[ .. ]` is skipped as arithmetic, so its `<<` is a shift), a quote or `case` where bash differs (`'` in `"${..}"`, `case` in
     `$(..)`), a comment or heredoc body that names active-run, N1_HOME or .n1 (quotes and backslashes stripped), a comment
     holding a quote and `;`, `&` or `|`, an unquoted-delimiter heredoc body holding `$(` or a backtick (N1-722), a bracket class (`[[:alpha:]]`, `[![:digit:]]`) or brace-glob (`{a,}ctive*`), a glob word
     matching a pointer name in a comment or unquoted-delimiter heredoc body (N1-723).
@@ -668,6 +668,14 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
         if live and ("$(" in text or "`" in text):
             st["bad"] = True
 
+    def arith(k):
+        # N1-810: legacy `$[ .. ]` arithmetic (also inside "..." and "${..}"). bash ends it at the first `]` when the content has no
+        # nested `[`, quote or substitution, so a `<<` inside is a shift, not a heredoc. Other content, or no `]`, fails closed
+        j = cmd.find("]", k + 2)
+        if j < 0 or not _ARITH_BRACKET_RE.fullmatch(cmd, k + 2, j):
+            st["bad"] = True
+        return n if j < 0 else j + 1
+
     def brace(k, subs):
         depth = 1
         while k < n:
@@ -676,6 +684,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 k += 2
             elif cmd.startswith("$$", k):
                 k += 2  # N1-810: bash reads `$$` (PID) as one token, so a `$` after it opens no construct
+            elif cmd.startswith("$[", k):
+                k = arith(k)
             elif c == "'" or c == "`" or cmd.startswith("$'", k):
                 st["bad"] = True  # a literal quote in bash inside "${..}": cannot be tracked as a span (CR-3)
                 return n
@@ -707,6 +717,8 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 st["bad"] = True
             elif cmd.startswith("$$", k):
                 k += 2  # N1-810: `$$` pair, see brace()
+            elif cmd.startswith("$[", k):
+                k = arith(k)
             elif cmd.startswith("$(", k):
                 e = code(k + 2, True)
                 subs.append((k, e))
@@ -788,12 +800,7 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 depth += 1 if c == "(" else -1
                 i += 1
             elif cmd.startswith("$[", i):
-                # N1-810: legacy `$[ .. ]` arithmetic. bash ends it at the first `]` when the content has no nested `[`, quote or
-                # substitution, so a `<<` inside is a shift, not a heredoc. Other content, or no `]`, fails closed
-                j = cmd.find("]", i + 2)
-                if j < 0 or not _ARITH_BRACKET_RE.fullmatch(cmd, i + 2, j):
-                    st["bad"] = True
-                i = n if j < 0 else j + 1
+                i = arith(i)
             elif cmd.startswith("<<<", i):
                 i += 3
             elif cmd.startswith("<<", i):
