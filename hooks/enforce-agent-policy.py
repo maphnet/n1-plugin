@@ -936,7 +936,7 @@ def _worker_sink(masked: str, spans=None) -> int:
         prev_empty = k == len(words)
         if prev_empty:
             continue
-        base = [re.sub(r"[\"'\\]", "", w.strip("()")).rsplit("/", 1)[-1].lower() for w in words[k:]]
+        base = [_base(w.strip("()")) for w in words[k:]]
         cw = base[0]
         names = set(base) if cw in _SINK_WRAPPERS else {cw}
         heredoc = "<<" in stage or "<(" in stage
@@ -997,7 +997,8 @@ _REBIND_RE = re.compile(
 
 
 def _base(w: str) -> str:
-    return re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1]
+    w = re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1].lower()
+    return w[:-4] if w.endswith(".exe") else w  # N1-809: as _commands, `bash.exe` is `bash`
 
 
 # N1-792: the only source/dot operand exempt from the heredoc source check (unquoted `~` or `$HOME`, or "$HOME" where `$` is masked to \x01)
