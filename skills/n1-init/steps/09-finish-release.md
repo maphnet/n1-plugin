@@ -32,7 +32,7 @@ Ask: "Deploy workflow name to watch? (enter = watch all runs on the merge commit
 
 Dev-environment access and post-deploy verification are configured with `/n1:n1-config`.
 
-Write the block (omit `deployWatch` when the workflow name is empty). `mergeOnFinish` is a JSON boolean (`true` for **2**, `false` for **1**), never a quoted string: n1-finish treats any non-boolean value as off. `postDeployVerification` is owned by `/n1:n1-config`: keep an existing `postDeployVerification` member unchanged. When the config has none, write `{ "enabled": false }` on a fresh setup only; on reconfiguration omit the member, so the absent key keeps the legacy smoke fallback (AC6).
+Write the block (omit `deployWatch` when the workflow name is empty). `mergeOnFinish` is a JSON boolean (`true` for **2**, `false` for **1**), never a quoted string: n1-finish treats any non-boolean value as off. `postDeployVerification` is owned by `/n1:n1-config`: keep an existing `postDeployVerification` member unchanged. When the config has none, write `{ "enabled": false }` on a fresh setup only; on reconfiguration omit the member, so the absent key keeps the legacy smoke fallback (AC6). `mergeAdmin` (JSON boolean, default absent = off; N1-845) is not asked: keep an existing member unchanged and never add it. A user who sets it to `true` makes N1's PR merges add `--admin` (bypasses required review and required checks on rulesets that list the user as bypass actor; N1 then posts an audit comment on the PR).
 ```json
 {
   "finishWork": {

@@ -28,6 +28,7 @@ Create all files:
   },
   "finishWork": {
     "mergeOnFinish": false,
+    "mergeAdmin": false,
     "postDeployVerification": {
       "enabled": false
     }
