@@ -434,6 +434,23 @@ for w in n1:pr-worker n1:tail-worker; do
         eq "n1-810: $w allows: ${c:0:40}" 0 "$(polx $w Bash "$c")"
     done
 done
+# N1-812 (SEC-4 of N1-737): a newline inside `<(..)`/`>(..)` after a pending heredoc operator is not the end of the command line
+# (bash runs the procsub body, then reads the heredoc), and `<<E<(..)` is one delimiter word in bash. The lexer fails closed
+for w in n1:pr-worker n1:tail-worker; do
+    x='n1_review_pin y --confirmed'; [ "$w" = n1:tail-worker ] && x='git push origin x'
+    eq "n1-812: $w denies heredoc then <( newline" 2 "$(polx $w Bash "$(printf "cat <<E <(echo a\n%s)\nbody\nE" "$x")")"
+    eq "n1-812: $w allows procsub before heredoc" 0 "$(polx $w Bash "$(printf 'cat <(echo a) <<E\nbody\nE\necho ok')")"
+done
+# The deny case above guards the deny path end to end, not the lexer fix (other views also deny it); the verdicts below pin the lexer fix
+eq "n1-812: lexer verdicts" "False False False False False False True True" "$(python3 - hooks/enforce-agent-policy.py <<'PY'
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(s); s.loader.exec_module(p)
+x = "git push origin x"
+print(*(p._lex(c)[1] for c in (f"cat <<E <(echo a\n{x})\nbody\nE", f"cat <<E >(echo a\n{x})\nbody\nE",
+    f"cat <<E<(echo p)\nbody\nE\n{x}", f"cat <<E>(echo p)\nbody\nE\n{x}", f"cat <<E $(true\n{x})\nbody\nE", f"cat <<'E' ${{y:-\n$({x})}}\nbody\nE",
+    "cat <(echo a) <<E\nbody\nE\necho ok", "echo $(date) <<E\nbody\nE\necho ok")))
+PY
+)"
 # N1-774: a heredoc (or `<<<`) inside a top-level backtick substitution fails closed. bash scopes backtick text by the
 # first unescaped inner backtick, so a body the lexer skips can hold code bash runs at top level. D hides behind quotes with
 # spaces, so only the masked view sees it (each worker denies one half: tail git push, pr worktree remove)
