@@ -373,7 +373,7 @@ cd "$REPO_ROOT"
 eq "W1b (N1-307): handoff failure rule checks for an existing workspace" "1" "$(grep -c 'handoff:failed.*n1_find_workspace' skills/n1-start/procedures/workspace-ownership.md)"
 has "W1c (N1-307): handoff-launch failures other than input validation trigger the guard" "any reason except an input-validation one" "$(cat skills/n1-start/procedures/workspace-ownership.md)"
 has "W1d (N1-307): stop path clears the active run and closes the ticket step" "handoff_unconfirmed" "$(cat skills/n1-start/procedures/workspace-ownership.md)"
-eq "W1e (N1-307): active run cleared on both handoff stop paths" "2" "$(grep -c 'n1_active_run_clear' skills/n1-start/procedures/workspace-ownership.md)"
+eq "W1e (N1-307, N1-841): active run cleared on both handoff stop paths and the misplaced-worker stop" "3" "$(grep -c 'n1_active_run_clear' skills/n1-start/procedures/workspace-ownership.md)"
 eq "W1 (AC4): only n1-start decides or hands off workspaces" "" "$(grep -rlE 'n1_workspace_decide|n1_orca_handoff' skills agents | grep -v '^skills/n1-start/' || true)"
 has "W2 (AC1): ticket step runs the workspace decision" "Workspace Decision" "$(cat skills/n1-start/steps/ticket.md)"
 TK=skills/n1-start/steps/ticket.md
@@ -389,6 +389,12 @@ has "W5 (AC5): n1-finish marks only this ticket's card completed" '[ -n "$HR" ] 
 has "W6 (AC3): ownership prompt carries the no-recommendation sentence" \
     "No recommendation. The options are equivalent given the available evidence; select based on team preference." "$(cat skills/n1-start/procedures/workspace-ownership.md 2>/dev/null)"
 hasnt "W6b: ownership prompt has no (Recommended) option" "(Recommended)" "$(cat skills/n1-start/procedures/workspace-ownership.md 2>/dev/null)"
+WOWN=$(cat skills/n1-start/procedures/workspace-ownership.md)
+has "W7 (N1-841): misplaced-worker section escalates" 'n1_orca_misplaced_escalate "$ID"' "$WOWN"
+has "W7b (N1-841): misplaced-worker stop closes the ticket step" '{"skip_reason":"worker_misplaced"}' "$WOWN"
+has "W7c (N1-841): handoff-create never means a bare worktree create" "never run a bare workspace-manager worktree create" "$WOWN"
+has "W7d (N1-841): decision table routes worker-misplaced" '| `worker-misplaced` | `procedures/workspace-ownership.md § Dispatched Worker` |' "$(cat skills/n1-start/procedures/workspace-isolation.md)"
+has "W7e (N1-841): ticket step stops on worker-misplaced" 'A successful handoff, `worker-misplaced` or Stop closes the ticket step itself' "$(cat skills/n1-start/steps/ticket.md)"
 cd - >/dev/null
 
 # ---- end ----
