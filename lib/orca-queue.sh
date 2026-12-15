@@ -475,6 +475,24 @@ n1_orca_worker_done() {
     return 0
 }
 
+n1_orca_misplaced_escalate() {
+    # Usage: n1_orca_misplaced_escalate <ID> — N1-841: this coordinator-dispatched worker was started outside <ID>'s
+    # workspace (n1_workspace_decide printed worker-misplaced). Send one escalation to the coordinator naming the
+    # dispatch form that runs n1-start in the ticket's own workspace. Task/dispatch ids come from the worker-list row
+    # (a plain worker has no N1_ORCA_* env); missing ids are omitted. Prints escalated | escalation:failed. Always returns 0.
+    local id="${1:-}" w t d top a
+    w=$(n1_orca_worker_of) || { echo "escalation:failed"; return 0; }
+    t=${w%%$'\t'*}; d=${w#*$'\t'}
+    top=$(git rev-parse --show-toplevel 2>/dev/null)
+    a=(orchestration send --type escalation --subject "$id dispatched in the wrong workspace"
+       --body "Re-dispatch with: orca orchestration worker-start --worktree new-top-level --repo path:$top --name $id (or use n1-queue); never --worktree current. This worker was started in $top, so n1-start cannot hand off without breaking worker_done; it stopped.")
+    _n1_orca_id "$t" && a+=(--task-id "$t")
+    _n1_orca_id "$d" && a+=(--dispatch-id "$d")
+    a+=(--from "$ORCA_TERMINAL_HANDLE")
+    if n1_orca "${a[@]}" >/dev/null 2>&1; then echo escalated; else echo "escalation:failed"; fi
+    return 0
+}
+
 n1_orca_beacon() {
     # Usage: n1_orca_beacon <start|stop|tick> [agent_type] — N1-315, hooks only (never skill text), after
     # n1_orca_child_env loaded: send this queue child's phase to its coordinator as a heartbeat. Phase = overview.md

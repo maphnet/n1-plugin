@@ -232,6 +232,20 @@ reset; (cd "$M" && n1_workspace_decide Z-2 >/dev/null)
 hasnt "G8 (N1-841): no handle -> no worker-list call" "worker-list" "$(calls)"
 eq "G9 (N1-841): worker_of prints task and dispatch ids" "task-1	d-1" "$(ORCA_TERMINAL_HANDLE=term-w n1_orca_worker_of)"
 eq "G9b (N1-841): no handle -> rc 1" no "$(yn n1_orca_worker_of)"
+source "$REPO_ROOT/lib/orca-queue.sh"
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+reset; eq "E1 (N1-841): escalation sent" escalated "$(cd "$M" && ORCA_TERMINAL_HANDLE=term-w n1_orca_misplaced_escalate Z-2)"
+has "E1 (N1-841): escalation type and subject" "orchestration send --type escalation --subject Z-2 dispatched in the wrong workspace" "$(calls)"
+has "E1 (N1-841): body names the dispatch form" "worker-start --worktree new-top-level --repo path:$M --name Z-2 (or use n1-queue); never --worktree current" "$(calls)"
+has "E1 (N1-841): ids from the worker row and sender handle" "--task-id task-1 --dispatch-id d-1 --from term-w" "$(calls)"
+wl '{"resource":{"terminalHandle":"term-w"}}'
+reset; eq "E2 (N1-841): row without ids still escalates" escalated "$(cd "$M" && ORCA_TERMINAL_HANDLE=term-w n1_orca_misplaced_escalate Z-2)"
+hasnt "E2 (N1-841): no --task-id without a task id" "--task-id" "$(calls)"
+hasnt "E2 (N1-841): no --dispatch-id without a dispatch id" "--dispatch-id" "$(calls)"
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+eq "E3 (N1-841): send failure reported" "escalation:failed" "$(cd "$M" && FAKE_ORCA_SEND_FAIL=1 ORCA_TERMINAL_HANDLE=term-w n1_orca_misplaced_escalate Z-2)"
+reset; eq "E4 (N1-841): not a worker -> failed" "escalation:failed" "$(cd "$M" && ORCA_TERMINAL_HANDLE=term-other n1_orca_misplaced_escalate Z-2)"
+hasnt "E4 (N1-841): not a worker -> no send" "orchestration send" "$(calls)"
 
 # ---- start flags (lib/validation.sh) ----
 source "$REPO_ROOT/lib/validation.sh"
@@ -379,6 +393,7 @@ cd - >/dev/null
 
 # ---- end ----
 if [ -e "$FAKE/bare" ]; then no "never bare orca" "$(cat "$FAKE/bare")"; else ok "never bare orca: no call reached an orca on PATH"; fi
-hasnt "selector current is never used" "--worktree current" "$(cat "$FAKE/all")"
+# N1-841 (ticket.md l.30): the escalation body names the form to avoid; only real selector uses count.
+hasnt "selector current is never used" "--worktree current" "$(grep -v 'orchestration send --type escalation' "$FAKE/all")"
 [ "$FAIL" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit $FAIL
