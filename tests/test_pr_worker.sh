@@ -438,13 +438,10 @@ done
 # (bash runs the procsub body, then reads the heredoc), and `<<E<(..)` is one delimiter word in bash. The lexer fails closed
 for w in n1:pr-worker n1:tail-worker; do
     x='n1_review_pin y --confirmed'; [ "$w" = n1:tail-worker ] && x='git push origin x'
-    for o in '<' '>'; do
-        eq "n1-812: $w denies heredoc then ${o}( newline" 2 "$(polx $w Bash "$(printf "cat <<E %s(echo a\n%s)\nbody\nE" "$o" "$x")")"
-        eq "n1-812: $w denies <<E${o}( adjacent" 2 "$(polx $w Bash "$(printf "cat <<E%s(echo p)\nbody\nE\n%s" "$o" "$x")")"
-    done
+    eq "n1-812: $w denies heredoc then <( newline" 2 "$(polx $w Bash "$(printf "cat <<E <(echo a\n%s)\nbody\nE" "$x")")"
     eq "n1-812: $w allows procsub before heredoc" 0 "$(polx $w Bash "$(printf 'cat <(echo a) <<E\nbody\nE\necho ok')")"
 done
-# The cases above are also denied by other views; the lexer verdict itself is what changed (it read the procsub code as body)
+# The deny case above guards the deny path end to end, not the lexer fix (other views also deny it); the verdicts below pin the lexer fix
 eq "n1-812: lexer verdicts" "False False False False True" "$(python3 - hooks/enforce-agent-policy.py <<'PY'
 import importlib.util, sys
 s = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(s); s.loader.exec_module(p)
