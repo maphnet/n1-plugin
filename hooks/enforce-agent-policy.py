@@ -412,6 +412,11 @@ def _is_merge(tokens, api_hit, default, cwd, push_ok=False):
     return bool(branch) and branch.lower() == default.lower()
 
 
+def _leaf(w):
+    """Last path segment; a Windows drive path (`C:\\x\\bash.exe`) splits on backslash too (N1-809)."""
+    return w.rsplit("\\" if re.match(r"[A-Za-z]:\\", w) else "/", 1)[-1]
+
+
 def _commands(command, programs=PROGRAMS):
     """Token lists, one per `programs` word in command position (outer + latest nested; linear, SEC-22)."""
     command = REDIR_RE.sub(" ", command)
@@ -432,7 +437,7 @@ def _commands(command, programs=PROGRAMS):
                 continue
             if at_cmd:
                 # an option (incl. attached `--chdir=/x/nice`, `-C/x/env`) is never a program or wrapper
-                name = "" if tok.startswith(("-", "+")) else tok.rsplit("/", 1)[-1].lower()
+                name = "" if tok.startswith(("-", "+")) else _leaf(tok).lower()
                 name = name[:-4] if name.endswith(".exe") else name
                 if skip or (lead and not tok.startswith("-")):
                     if skip:
@@ -997,6 +1002,8 @@ _REBIND_RE = re.compile(
 
 
 def _base(w: str) -> str:
+    w = w.strip("\"'")
+    w = _leaf(w) if re.match(r"[A-Za-z]:\\", w) else w
     w = re.sub(r"[\"'\\]", "", w).rsplit("/", 1)[-1].lower()
     return w[:-4] if w.endswith(".exe") else w  # N1-809: as _commands, `bash.exe` is `bash`
 

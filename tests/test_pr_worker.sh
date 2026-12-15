@@ -131,7 +131,7 @@ eq "fc2: main session in run | bash merge text is not read as a command (as befo
 # restricted workers: forms that hand text to another interpreter or delete the pointer indirectly (SEC-2/SEC-3/CR-4)
 for w in n1:pr-worker n1:tail-worker n1:tech-writer; do
     for c in "echo '$MRG' | sudo bash" "echo '$MRG' | env bash" "echo '$MRG' | bash -" "echo '$MRG' | bash /dev/stdin" "bash < <(echo $MRG)" \
-        "echo '$MRG' | ksh" "echo '$MRG' | rbash" "echo '$MRG' | bash.exe" "echo '$MRG' | rbash.exe" "echo '$MRG' | BASH.EXE" \
+        "echo '$MRG' | ksh" "echo '$MRG' | rbash" \
         "python3.exe -c 'import os; os.system(\"$MRG\")'" "claude -p 'do it'" "python3 -c 'import os; os.system(\"$MRG\")'" "perl -e 'system \"$MRG\"'" \
         "awk 'BEGIN{system(\"$MRG\")}'" "find . -maxdepth 0 -exec $MRG \\;" "git -c alias.m='!$MRG' m" "case x in a) $MRG;; esac" \
         "echo 'git push origin HEAD:main' | bash" \
@@ -882,8 +882,7 @@ done
 # a shell through another chain
 for pre in "cat() { bash; }; cat <<'E'" "function tee { sh; }; tee f <<'E'" "alias cat=bash; cat <<'E'" \
     "PATH=/tmp:\$PATH cat <<'E'" "ln -s /bin/bash cat; PATH=.:\$PATH cat <<'E'" "B=bash; \$B <<'E'" \
-    "cat <<'E' > f; bash f" "cat <<'E' > f; sh < f" "cat <<'E' | tee f | bash" "bash <(cat <<'E')" \
-    "cat() { bash.exe; }; cat <<'E'" "alias cat=rbash.exe; cat <<'E'" "cat <<'E' > f; BASH.EXE f" "tee rbash.exe <<'E'" "cat BASH.EXE <<'E'"; do
+    "cat <<'E' > f; bash f" "cat <<'E' > f; sh < f" "cat <<'E' | tee f | bash" "bash <(cat <<'E')"; do
     c="$(printf "%s\n%s\nE" "$pre" "$pl")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-792 AC1: $w denies rebound or chained shell: $pre" 2 "$(polx $w Bash "$c")"; done
 done

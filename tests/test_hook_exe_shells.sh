@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # N1-809: .exe shell names (bash.exe, rbash.exe, BASH.EXE) are shells in the worker sink and in receiver rebinding.
-# Standalone copy of the cases in test_pr_worker.sh. HOOK overrides the hook path (break-check against an older copy).
+# The single home of the N1-809 cases, including Windows drive paths. HOOK overrides the hook path (break-check against an older copy).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
@@ -20,9 +20,12 @@ for w in n1:pr-worker n1:tail-worker n1:tech-writer; do
     for sh in bash.exe rbash.exe BASH.EXE; do
         eq "worker sink $sh: $w denies piped merge" 2 "$(polx $w "echo '$MRG' | $sh")"
     done
+    for sh in '"C:\Windows\System32\bash.exe"' '"C:\Program Files\Git\bin\bash.exe"' 'C:\Git\bin\BASH.EXE'; do
+        eq "worker sink drive path $sh: $w denies piped merge" 2 "$(polx $w "echo '$MRG' | $sh")"
+    done
 done
 pl="git -C 'a b' push # it's; x"
-for pre in "tee rbash.exe <<'E'" "cat BASH.EXE <<'E'"; do
+for pre in "cat() { bash.exe; }; cat <<'E'" "alias cat=rbash.exe; cat <<'E'" "cat <<'E' > f; BASH.EXE f" "tee rbash.exe <<'E'" "cat BASH.EXE <<'E'"; do
     c="$(printf "%s\n%s\nE" "$pre" "$pl")"
     for w in n1:pr-worker n1:tail-worker; do eq "rebind .exe: $w denies: $pre" 2 "$(polx $w "$c")"; done
 done
