@@ -891,6 +891,11 @@ assert_eq "host.json written (claude, configured)" "claude-code" "$(jq -r .host 
 case "$CTX" in *"HOST ROUTING (authoritative for how N1 skills reach Claude Code)"*"subagent_type"*) assert_eq "claude routing block (configured)" ok ok;; *) assert_eq "claude routing block (configured)" ok "$CTX";; esac
 case "$CTX" in *"A bare \`procedures/...\` or \`steps/...\`"*"never to \`<N1_ROOT>\`"*) assert_eq "skill-relative path rule (configured)" ok ok;; *) assert_eq "skill-relative path rule (configured)" ok "$CTX";; esac
 case "$CTX" in *"that is their explicit request to commit, push the feature branch, and create the PR"*"does not authorize merge (unless the fullAuto chain applies), release, or pushing the default branch"*) assert_eq "session context pre-authorizes push/PR (N1-57)" ok ok;; *) assert_eq "session context pre-authorizes push/PR (N1-57)" ok "$CTX";; esac
+# N1-841: Orca sessions get the coordinator dispatch form; other sessions pay zero tokens
+CTX_ORCA=$(echo "$PAYLOAD" | ORCA_CLI_COMMAND=/nonexistent/orca CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" | jq -r .hookSpecificOutput.additionalContext)
+case "$CTX_ORCA" in *"COORDINATOR NOTE"*"worker-start --worktree new-top-level --repo path:<repo> --name <ID>"*"never --worktree current"*) assert_eq "coordinator dispatch note with Orca (N1-841)" ok ok;; *) assert_eq "coordinator dispatch note with Orca (N1-841)" ok "$CTX_ORCA";; esac
+CTX_NO=$(echo "$PAYLOAD" | env -u ORCA_CLI_COMMAND CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" | jq -r .hookSpecificOutput.additionalContext)
+case "$CTX_NO" in *"COORDINATOR NOTE"*) assert_eq "no coordinator note without Orca (N1-841)" ok "$CTX_NO";; *) assert_eq "no coordinator note without Orca (N1-841)" ok ok;; esac
 # compaction restore fires on source=compact
 cat > "$N1_HOME/active-run.json" <<'AREOF'
 {"ticketId":"T-30","runId":"n1-run-c","worktreePath":null,"branch":"T-30"}
