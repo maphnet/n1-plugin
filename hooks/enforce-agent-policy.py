@@ -83,6 +83,13 @@ SEGMENT_RE = re.compile(r"[;&|\n]")
 MERGE_API = (r"mergepullrequest|enablepullrequestautomerge|mergebranch|enqueuepullrequest"
              r"|\brepos/[^/\s]+/[^/\s]+/merges\b|/pulls/[^/\s]+/merge\b")
 _U_ESC_RE = re.compile(r"\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA-F]{1,2})|0?([0-7]{1,3}))")
+# N1-808: an incomplete \u/\U hex run broken by backslashes (`\u00\x36d`, `\u00\6d`, `\u\006d`).
+_U_GAP_RE = re.compile(r"(\\[uU][0-9a-fA-F]{0,3})\\+(?:x([0-9a-fA-F]{1,2})|([0-9a-fA-F]))")
+
+
+def _rejoin_u(m: re.Match) -> str:
+    d = m.group(3) or chr(int(m.group(2), 16))
+    return m.group(1) + d if d in "0123456789abcdefABCDEF" else m.group(0)
 
 
 def _unescape_esc(m: re.Match) -> str:
@@ -100,8 +107,9 @@ def _unescape_u(s: str) -> str:
     # backslash (`\x5c`, `\134`) followed by `u006d` cannot survive as `m` for the later strip.
     # Each pass shrinks the text and is linear (bounded alternatives), so the total stays linear.
     # A lone surrogate decodes without raising; an out-of-range code point is left as is.
+    # N1-808: first rejoin hex digits split from their \u by backslashes (fail closed: only adds matches).
     for _ in range(4):
-        t = _U_ESC_RE.sub(_unescape_esc, s)
+        t = _U_ESC_RE.sub(_unescape_esc, _U_GAP_RE.sub(_rejoin_u, s))
         if t == s:
             break
         s = t
