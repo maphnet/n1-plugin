@@ -14,6 +14,7 @@ n1_workspace_decide "<ID>" <--no-handoff, or nothing>
 | `ask <path> <branch>` | `procedures/workspace-ownership.md § Ask` |
 | `reuse <path>` | `USE_WORKTREE=true`; **Adopt Checkout** `<path>` |
 | `handoff-create`, `handoff-launch <path>` | `procedures/workspace-ownership.md § Handoff` |
+| `worker-misplaced` | `workspace-ownership.md § Dispatched Worker` |
 | `create-local` | `USE_WORKTREE=true`; **Ensure Worktree** |
 
 **Adopt Checkout** (`<path>`; idempotent):

@@ -224,6 +224,14 @@ context="N1 is configured for this project. For task work, PR creation, and code
 
 ${HOST_BLOCK}"
 
+# N1-841: a coordinator that dispatches n1-start with --worktree current runs it outside the ticket workspace; the
+# worker then stops with worker-misplaced. Only sessions with the Orca CLI get this line.
+if [ -n "${ORCA_CLI_COMMAND:-}" ]; then
+    context="${context}
+
+COORDINATOR NOTE: to run /n1:n1-start <ID> in an orchestration worker, start it with orca orchestration worker-start --worktree new-top-level --repo path:<repo> --name <ID> (or use n1-queue), never --worktree current. The worker then runs in the ticket's own workspace; a worker started elsewhere stops and escalates instead of handing off."
+fi
+
 tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")
 case "$tracker_mcp" in
     "") ;;

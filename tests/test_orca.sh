@@ -60,6 +60,8 @@ case "$1 $2" in
       c=$(cd "$p" && cd "$(git rev-parse --git-common-dir)" && pwd -P) || err "no repo"
       (cd / && git --git-dir="$c" worktree remove --force "$p") || err "git remove failed"
       ok '{}' ;;
+  "orchestration worker-list") [ -n "${FAKE_ORCA_WL_FAIL:-}" ] && err "list down"; cat "$FAKE/workers.json" 2>/dev/null || err "no list" ;;
+  "orchestration send") [ -n "${FAKE_ORCA_SEND_FAIL:-}" ] && err "send failed"; ok '{}' ;;
   *) err "unknown command" ;;
 esac
 EOF
@@ -70,7 +72,7 @@ export PATH="$FAKE/bin:$PATH" ORCA_CLI_COMMAND="$FAKE/bin/fake-orca"
 export N1_HOME="$T/home"; mkdir -p "$N1_HOME/memory"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-unset N1_HEADLESS N1_QUEUE_RUN_ID N1_UNATTENDED N1_SESSION_ID CLAUDE_CODE_SESSION_ID N1_RUN_ID
+unset N1_HEADLESS N1_QUEUE_RUN_ID N1_UNATTENDED N1_SESSION_ID CLAUDE_CODE_SESSION_ID N1_RUN_ID ORCA_TERMINAL_HANDLE
 source "$REPO_ROOT/lib/config.sh"
 
 calls() { cat "$FAKE/calls"; }
@@ -210,6 +212,40 @@ eq "D9b: overview workspace_path found from main -> reuse" "reuse $W6" "$(noorca
 M2="$T/m2"; git init -q -b main "$M2"; git -C "$M2" commit -q --allow-empty -m init; git -C "$M2" worktree add -q -b b10 "$T/w10" main
 eq "D10: no origin ref -> local default fallback" "stay $T/w10" "$(noorca dec "$T/w10" Y-10)"
 eq "D11: --elsewhere skips the ownership check" create-local "$(noorca dec "$W6" Y-7 --elsewhere)"
+# ---- N1-841: a coordinator-dispatched worker never hands off ----
+wl() { printf '{"ok":true,"result":{"workers":[%s]}}\n' "$1" > "$FAKE/workers.json"; }
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+eq "G1 (N1-841): worker in main, no workspace -> worker-misplaced" worker-misplaced "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+eq "G2 (N1-841): worker in main, Orca workspace exists -> worker-misplaced" worker-misplaced "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" X-4)"
+eq "G3 (N1-841): terminal not in the worker list -> handoff-create" handoff-create "$(ORCA_TERMINAL_HANDLE=term-other dec "$M" Z-2)"
+eq "G4 (N1-841): worker list down -> fail open" handoff-create "$(FAKE_ORCA_WL_FAIL=1 ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+printf 'not json\n' > "$FAKE/workers.json"
+eq "G4b (N1-841): unreadable worker list -> fail open" handoff-create "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+printf '{"ok":false,"error":{"code":"x"}}\n' > "$FAKE/workers.json"
+eq "G4c (N1-841): non-ok receipt -> fail open" handoff-create "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+eq "G5 (N1-841): worker inside the ticket workspace -> stay" "stay $WO" "$(ORCA_TERMINAL_HANDLE=term-w dec "$WO" X-4)"
+eq "G6 (N1-841): non-Orca found workspace -> reuse unchanged" "reuse $W3" "$(ORCA_TERMINAL_HANDLE=term-w dec "$M" X-3)"
+reset; eq "G7 (N1-841): headless worker -> create-local" create-local "$(N1_HEADLESS=1 ORCA_TERMINAL_HANDLE=term-w dec "$M" Z-2)"
+hasnt "G7 (N1-841): headless never lists workers" "worker-list" "$(calls)"
+reset; (cd "$M" && n1_workspace_decide Z-2 >/dev/null)
+hasnt "G8 (N1-841): no handle -> no worker-list call" "worker-list" "$(calls)"
+eq "G9 (N1-841): worker_of prints task and dispatch ids" "task-1	d-1" "$(ORCA_TERMINAL_HANDLE=term-w n1_orca_worker_of)"
+eq "G9b (N1-841): no handle -> rc 1" no "$(yn n1_orca_worker_of)"
+source "$REPO_ROOT/lib/orca-queue.sh"
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+reset; eq "E1 (N1-841): escalation sent" escalated "$(cd "$M" && ORCA_TERMINAL_HANDLE=term-w n1_orca_misplaced_escalate Z-2)"
+has "E1 (N1-841): escalation type and subject" "orchestration send --type escalation --subject Z-2 dispatched in the wrong workspace" "$(calls)"
+has "E1 (N1-841): body names the dispatch form" "worker-start --worktree new-top-level --repo path:$M --name Z-2 (or use n1-queue); never into the coordinator checkout" "$(calls)"
+has "E1 (N1-841): ids from the worker row and sender handle" "--task-id task-1 --dispatch-id d-1 --from term-w" "$(calls)"
+wl '{"resource":{"terminalHandle":"term-w"}}'
+reset; eq "E2 (N1-841): row without ids still escalates" escalated "$(cd "$M" && ORCA_TERMINAL_HANDLE=term-w n1_orca_misplaced_escalate Z-2)"
+hasnt "E2 (N1-841): no --task-id without a task id" "--task-id" "$(calls)"
+hasnt "E2 (N1-841): no --dispatch-id without a dispatch id" "--dispatch-id" "$(calls)"
+wl '{"dispatchId":"d-1","taskId":"task-1","resource":{"terminalHandle":"term-w"}}'
+eq "E3 (N1-841): send failure reported" "escalation:failed" "$(cd "$M" && FAKE_ORCA_SEND_FAIL=1 ORCA_TERMINAL_HANDLE=term-w n1_orca_misplaced_escalate Z-2)"
+reset; eq "E4 (N1-841): not a worker -> failed" "escalation:failed" "$(cd "$M" && ORCA_TERMINAL_HANDLE=term-other n1_orca_misplaced_escalate Z-2)"
+hasnt "E4 (N1-841): not a worker -> no send" "orchestration send" "$(calls)"
 
 # ---- start flags (lib/validation.sh) ----
 source "$REPO_ROOT/lib/validation.sh"
@@ -337,7 +373,7 @@ cd "$REPO_ROOT"
 eq "W1b (N1-307): handoff failure rule checks for an existing workspace" "1" "$(grep -c 'handoff:failed.*n1_find_workspace' skills/n1-start/procedures/workspace-ownership.md)"
 has "W1c (N1-307): handoff-launch failures other than input validation trigger the guard" "any reason except an input-validation one" "$(cat skills/n1-start/procedures/workspace-ownership.md)"
 has "W1d (N1-307): stop path clears the active run and closes the ticket step" "handoff_unconfirmed" "$(cat skills/n1-start/procedures/workspace-ownership.md)"
-eq "W1e (N1-307): active run cleared on both handoff stop paths" "2" "$(grep -c 'n1_active_run_clear' skills/n1-start/procedures/workspace-ownership.md)"
+eq "W1e (N1-307, N1-841): active run cleared on both handoff stop paths and the misplaced-worker stop" "3" "$(grep -c 'n1_active_run_clear' skills/n1-start/procedures/workspace-ownership.md)"
 eq "W1 (AC4): only n1-start decides or hands off workspaces" "" "$(grep -rlE 'n1_workspace_decide|n1_orca_handoff' skills agents | grep -v '^skills/n1-start/' || true)"
 has "W2 (AC1): ticket step runs the workspace decision" "Workspace Decision" "$(cat skills/n1-start/steps/ticket.md)"
 TK=skills/n1-start/steps/ticket.md
@@ -353,10 +389,17 @@ has "W5 (AC5): n1-finish marks only this ticket's card completed" '[ -n "$HR" ] 
 has "W6 (AC3): ownership prompt carries the no-recommendation sentence" \
     "No recommendation. The options are equivalent given the available evidence; select based on team preference." "$(cat skills/n1-start/procedures/workspace-ownership.md 2>/dev/null)"
 hasnt "W6b: ownership prompt has no (Recommended) option" "(Recommended)" "$(cat skills/n1-start/procedures/workspace-ownership.md 2>/dev/null)"
+WOWN=$(cat skills/n1-start/procedures/workspace-ownership.md)
+has "W7 (N1-841): misplaced-worker section escalates" 'n1_orca_misplaced_escalate "$ID"' "$WOWN"
+has "W7b (N1-841): misplaced-worker stop closes the ticket step" '{"skip_reason":"worker_misplaced"}' "$WOWN"
+has "W7c (N1-841): handoff-create never means a bare worktree create" "never run a bare workspace-manager worktree create" "$WOWN"
+has "W7d (N1-841): decision table routes worker-misplaced" '| `worker-misplaced` | `workspace-ownership.md § Dispatched Worker` |' "$(cat skills/n1-start/procedures/workspace-isolation.md)"
+has "W7e (N1-841): ticket step stops on worker-misplaced" 'A successful handoff, `worker-misplaced` or Stop ends the step' "$(cat skills/n1-start/steps/ticket.md)"
 cd - >/dev/null
 
 # ---- end ----
 if [ -e "$FAKE/bare" ]; then no "never bare orca" "$(cat "$FAKE/bare")"; else ok "never bare orca: no call reached an orca on PATH"; fi
+# N1-841 (ticket.md l.30): the escalation body names the form to avoid; only real selector uses count.
 hasnt "selector current is never used" "--worktree current" "$(cat "$FAKE/all")"
 [ "$FAIL" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit $FAIL

@@ -1212,12 +1212,14 @@ n1_find_workspace() {
 }
 
 # N1-224 workspace decision for n1-start. Prints exactly one token:
-#   stay <path> | ask <path> <branch> | reuse <path> | handoff-launch <path> | handoff-create | create-local
+#   stay <path> | ask <path> <branch> | reuse <path> | handoff-launch <path> | handoff-create | create-local | worker-misplaced
 # Handoff only when: Orca active, not headless, not a queue child, no --no-handoff; handoff-launch only for an
 # Orca-registered path. --elsewhere skips the ownership check (the user chose a separate workspace).
+# N1-841: worker-misplaced replaces handoff-* when this terminal is a coordinator-dispatched worker (n1_orca_worker_of):
+# a handoff would start a second agent and end the worker's run without its worker_done.
 # Usage: n1_workspace_decide <ID> [--no-handoff] [--elsewhere]
 n1_workspace_decide() {
-    local id="${1:-}" nh="" el="" a rc=0 top found can=""
+    local id="${1:-}" nh="" el="" a rc=0 top found can="" tok
     [ $# -gt 0 ] && shift
     for a in "$@"; do case "$a" in --no-handoff) nh=1 ;; --elsewhere) el=1 ;; esac; done
     if [ -z "$el" ]; then
@@ -1231,9 +1233,11 @@ n1_workspace_decide() {
     [ -z "$nh" ] && [ "${N1_HEADLESS:-}" != 1 ] && [ -z "${N1_QUEUE_RUN_ID:-}" ] && n1_orca_active && can=1
     found=$(n1_find_workspace "$id")
     if [ -n "$found" ]; then
-        if [ -n "$can" ] && n1_orca_owns "$found"; then echo "handoff-launch $found"; else echo "reuse $found"; fi
-    elif [ -n "$can" ]; then echo handoff-create
-    else echo create-local; fi
+        if [ -n "$can" ] && n1_orca_owns "$found"; then tok="handoff-launch $found"; else tok="reuse $found"; fi
+    elif [ -n "$can" ]; then tok=handoff-create
+    else tok=create-local; fi
+    case "$tok" in handoff-*) n1_orca_worker_of >/dev/null && tok=worker-misplaced ;; esac
+    echo "$tok"
     return 0
 }
 

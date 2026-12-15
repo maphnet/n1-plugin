@@ -22,6 +22,8 @@ No recommendation. The options are equivalent given the available evidence; sele
 
 ## Handoff (`handoff-create` | `handoff-launch <path>`)
 
+`handoff-create` always means `n1_orca_handoff` below; never run a bare workspace-manager worktree create (it starts no agent and links no ticket).
+
 Intake is already persisted (ticket.md, overview.md, In Progress). Fresh run (`FRESH=1`): record the ticket step first. Resume (`FRESH=0`): leave `step:` untouched (it is past `ticket`) and do not close the ticket step. Then hand off:
 ```bash
 source ~/.n1/preamble.sh
@@ -34,6 +36,18 @@ n1_orca_handoff "$ID" "<TYPE_OVERRIDE, empty if none>" <create for handoff-creat
   - `handoff-launch` with any reason except an input-validation one (invalid ticket id / type / path), which never started an agent
 
   Then tell the user "Workspace handoff reported (<reason>), but an agent may already be running in that workspace" and ask: stop here or continue in this session (No recommendation. The options are equivalent given the available evidence; select based on team preference.). On stop, run `source ~/.n1/preamble.sh; n1_active_run_clear`, on a fresh run first `n1_step_end "ticket" 1 skipped '{"skip_reason":"handoff_unconfirmed"}'`, then STOP without further steps. Otherwise say once "Workspace handoff failed (<reason>); continuing in this session." `handoff-launch <path>` → act as `reuse <path>`; `handoff-create` → act as `create-local`. Then continue the calling step.
+
+## Dispatched Worker (`worker-misplaced`)
+
+This session is a coordinator-dispatched worker started outside `<ID>`'s workspace. A handoff would start a second agent and end this worker's run without its result, so do not hand off and do not create a workspace. Intake is already persisted (ticket.md, overview.md, In Progress); a correctly dispatched worker resumes from it.
+```bash
+source ~/.n1/preamble.sh
+ID="<ID>"; FRESH=<1|0>
+n1_orca_misplaced_escalate "$ID"
+[ "$FRESH" = 1 ] && n1_step_end "ticket" 1 skipped '{"skip_reason":"worker_misplaced"}'
+n1_active_run_clear
+```
+Append one line under `## Escalations` in `$N1_HOME/memory/<ID>/overview.md` (add the heading if missing): `- worker-misplaced: dispatched outside the ticket workspace; coordinator <escalated | escalation:failed>`. Tell the user: "`<ID>` was dispatched into the wrong workspace. Re-dispatch it with the workspace manager's worker-start `--worktree new-top-level --repo path:<repo> --name <ID>` (or n1-queue), never `--worktree current`." Then STOP: no further pipeline steps in this session. Resume (`FRESH=0`): same, the step is not closed.
 
 ## Mail from the Handed-off Run (`mail:yes`)
 
