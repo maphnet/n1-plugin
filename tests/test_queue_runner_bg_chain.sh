@@ -490,6 +490,13 @@ test_story_merge_admin() {
         "pr merge https://github.com/o/r/pull/1 --squash --match-head-commit $SM_PIN" "$(cat "$tmp/fake/gh-merge" 2>/dev/null)"
     assert_eq "story-admin: string \"true\" posts no comment" no "$([ -e "$tmp/fake/gh-comment" ] && echo yes || echo no)"
     rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    story_merge_fixture "$tmp" "T-A:working done"
+    cfg_set "$tmp" '.finishWork.mergeAdmin = true'
+    echo CLOSED > "$tmp/fake/gh-merge-state"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "story-admin: a non-MERGED re-read posts no comment" no "$([ -e "$tmp/fake/gh-comment" ] && echo yes || echo no)"
+    rm -rf "$tmp"
 }
 
 # N1-292 AC2: wrong base, moved head, gh view error, foreign repo, no pin or a non-OPEN PR merge nothing.

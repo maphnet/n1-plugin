@@ -813,7 +813,7 @@ story_merge() {
     IFS=$'\t' read -r st base _ <<< "$(n1_queue_pr_view "$url")"
     # A queued merge can leave the PR OPEN: record nothing and let a --run resume re-evaluate (marker removed).
     if [ "$st" = OPEN ]; then sm_retry merge-pending; return 0; fi
-    if [ "$adm" = true ]; then admin_note "$url"; fi   # N1-845: the PR left OPEN, so the admin merge happened
+    if [ "$adm" = true ] && [ "$st" = MERGED ]; then admin_note "$url"; fi   # N1-845: audit only a PR that reads MERGED
     if [ -z "$base" ]; then   # SEC-2: an unreadable base is not a clean merge (the re-read already retried 3 times)
         ev escalated ticket="$TICKET" reason="runner merge base unverified"
         chain_note "$NUM" "$TICKET" merge-base-unverified

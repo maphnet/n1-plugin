@@ -126,6 +126,7 @@ case "$1 $2" in
         IFS=$'\t' read -r _ b h < "$v"
         [ -f "$(mf gh-view-after)" ] && b=$(cat "$(mf gh-view-after)")
         st=MERGED; [ -f "$(mf gh-merge-queued)" ] && st=OPEN   # a merge queue leaves the PR OPEN
+        [ -f "$(mf gh-merge-state)" ] && st=$(cat "$(mf gh-merge-state)")   # N1-845: any other post-merge state
         printf '%s\t%s\t%s\n' "$st" "$b" "$h" > "$v"
         printf 'MERGED %s\n' "$b" > "$FAKE_DIR/gh-state"
         if [ -f "$FAKE_DIR/gh-view-gone-after" ]; then rm -f "$v"; fi ;;   # the post-merge base re-read then fails
