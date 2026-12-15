@@ -83,6 +83,9 @@ SEGMENT_RE = re.compile(r"[;&|\n]")
 MERGE_API = (r"mergepullrequest|enablepullrequestautomerge|mergebranch|enqueuepullrequest"
              r"|\brepos/[^/\s]+/[^/\s]+/merges\b|/pulls/[^/\s]+/merge\b")
 _U_ESC_RE = re.compile(r"\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA-F]{1,2})|0?([0-7]{1,3}))")
+# N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
+# digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
+_U_TRUNC_RE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})\$?\\")
 
 
 def _unescape_esc(m: re.Match) -> str:
@@ -93,19 +96,26 @@ def _unescape_esc(m: re.Match) -> str:
         return m.group(0)
 
 
-def _unescape_u(s: str) -> str:
-    # N1-787/N1-807 (CWE-180): decode JSON, ANSI-C $'..' and printf escapes (\u 1-4 hex, \U 1-8 hex,
-    # \x 1-2 hex, octal \0?NNN) so an escaped merge mutation in a `--input -` body matches MERGE_API;
-    # decoding only adds matches (fail closed). Decode to a fixed point (max 4 passes) so an escaped
-    # backslash (`\x5c`, `\134`) followed by `u006d` cannot survive as `m` for the later strip.
-    # Each pass shrinks the text and is linear (bounded alternatives), so the total stays linear.
+def _decode_u(s: str) -> str:
+    # Decode to a fixed point (max 4 passes) so an escaped backslash (`\x5c`, `\134`) followed by
+    # `u006d` cannot survive as `m` for the later strip. Each pass shrinks the text and is linear.
     # A lone surrogate decodes without raising; an out-of-range code point is left as is.
     for _ in range(4):
+        if _U_TRUNC_RE.search(s):  # fail closed on every pass; only reached inside the merge-guard decode
+            return s + " ; mergePullRequest"
         t = _U_ESC_RE.sub(_unescape_esc, s)
         if t == s:
             break
         s = t
     return s
+
+
+def _unescape_u(s: str) -> str:
+    # N1-787/N1-807 (CWE-180): decode JSON, ANSI-C $'..' and printf escapes (\u 1-4 hex, \U 1-8 hex,
+    # \x 1-2 hex, octal \0?NNN) so an escaped merge mutation in a `--input -` body matches MERGE_API.
+    # N1-808: a \u/\U run split by a backslash fails closed in _decode_u (_U_TRUNC_RE). Callers strip and
+    # regex-search the decoded text.
+    return _decode_u(s)
 
 
 SUBST = "\x00"  # command-position marker for $( <( >( and backticks

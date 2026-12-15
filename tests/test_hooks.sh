@@ -346,10 +346,25 @@ DENY_CMDS=(
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\U5cu006dergePullRequest(input:{}) { x } }\"}'"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\x5c\\x5cu006dergePullRequest(input:{}) { x } }\"}'"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\x5c\\x75006dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u00\\x36dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u00\\66dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u00\\066dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u00\\u0036dergePullRequest(input:{}) { x } }\"}'"
+    "echo -e '{\"query\":\"mutation { \\u00\\0066dergePullRequest(input:{}) { x } }\"}' | gh api graphql --input -"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\U0000\\x30\\x30\\x36dergePullRequest(input:{}) { x } }\"}'"
+    "printf '{\"query\":\"mutation { \\u9\\x65nablePullRequestAutoMerge(input:{}) { x } }\"}' | gh api graphql --input -"
+    "printf '{\"query\":\"mutation { \\ua\\x65nablePullRequestAutoMerge(input:{}) { x } }\"}' | gh api graphql --input -"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u\\006dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u00\\\\6dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u0\\x30\\x36dergePullRequest(input:{}) { x } }\"}'"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\U0000006dergePullRequest(input:{}) { x } }\"}'"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u65nablePullRequestAutoMerge(input:{}) { x } }\"}'"
     "echo -e '{\"query\":\"mutation { \\x65nablePullRequestAutoMerge(input:{}) { x } }\"}' | gh api graphql --input -"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\UFFFFFFFF \\x6dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\\\u0\\0606dergePullRequest(input:{}) { x } }\"}'"
+    "printf '{\"query\":\"mutation { \\u0\\0606dergePullRequest(input:{}) { x } }\"}' | gh api graphql --input -"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\\\u0\\060'\\6'dergePullRequest(input:{}) { x } }\"}'"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\\\u0\\060'\\65'nablePullRequestAutoMerge(input:{}) { x } }\"}'"
     "git push --mir origin" "git push --al origin" "git push --branches origin" "git push origin 'refs/heads/*:refs/heads/*'"
     "git push origin :" "git push origin \$(git rev-parse HEAD):main" "git push origin HEAD@{0}:main" "gh -R {owner}/{repo} pr merge 1"
     "git push --repo=origin HEAD:main" "git push --repo origin HEAD:main" "git push --repo=origin main"
@@ -384,7 +399,8 @@ for c in "${DENY_CMDS[@]}"; do
     assert_eq "queue headless: denied: $c" 2 "$(policy_rc "${Q[@]}" -- "$c")"
     assert_eq "interactive: denied: $c" 2 "$(policy_rc -- "$c")"
 done
-for c in "git merge-base HEAD origin/main" "git merge origin/main" "git push origin maphskiy/feature" \
+for c in "gh api graphql -f query='{ viewer { login } }' --input - <<< '{\"note\":\"caf\\u00e9 \\u0041 C:\\users\\dad\"}'" \
+         "git merge-base HEAD origin/main" "git merge origin/main" "git push origin maphskiy/feature" \
          "git push -u origin HEAD" "gh pr view 12" "gh pr create --title 'merge main into x'" "gh api repos/o/r/pulls/12" \
          'grep -rn "gh pr merge" skills/' 'git commit -m "Drop gh pr merge from finish"' \
          'git commit -m "document git push origin main"' "git push gh feature" "grep -rn mergePullRequest lib/" \
