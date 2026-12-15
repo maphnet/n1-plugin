@@ -814,6 +814,10 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 else:
                     st["bad"] = True  # no parsable delimiter (`<<$X`, `<<` at end) or `<<` in a substitution
                 i = m.end() if m else i + 2
+            elif pending and c in "<>" and cmd[i + 1:i + 2] == "(":
+                # N1-812: a `\n` inside `<(..)`/`>(..)` is not the end of the line that holds the pending heredoc, and bash reads
+                # `<<E<(a)` as the one delimiter word `E<(a)`
+                st["bad"] = True
             elif c == "\n" and pending:
                 if close >= 0:
                     st["bad"] = True  # a heredoc body starting inside an open top-level span is never a body in bash (CR-1, SEC-3)
