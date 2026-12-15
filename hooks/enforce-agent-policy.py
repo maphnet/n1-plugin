@@ -89,6 +89,9 @@ _U_GAP_RE = re.compile(_U_GAP + r"(?:x([0-9a-fA-F]{1,2})|([0-9a-fA-F]))")  # rea
 # reading 2 (shell/printf/echo -e produce the digit): \xNN, \uHHHH, \UHHHHHHHH, octal \0?NNN
 _U_GAP_SH_RE = re.compile(_U_GAP + r"(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|0?([0-7]{1,3}))")
 _HEXD = "0123456789abcdefABCDEF"
+# N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
+# digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
+_U_TRUNC_RE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})\$?\\")
 
 
 def _rejoin_u(m: re.Match) -> str:
@@ -115,6 +118,8 @@ def _decode_u(s: str, gap=None, rejoin=None) -> str:
     # `u006d` cannot survive as `m` for the later strip. Each pass shrinks the text and is linear.
     # A lone surrogate decodes without raising; an out-of-range code point is left as is.
     for _ in range(4):
+        if _U_TRUNC_RE.search(s):  # fail closed on every pass; only reached inside the merge-guard decode
+            return s + " ; mergePullRequest"
         t = s
         if gap:
             for _ in range(8):  # a \u/\U run takes at most 8 hex digits, each rejoin folds one
