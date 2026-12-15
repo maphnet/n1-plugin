@@ -814,9 +814,9 @@ def _lex(cmd: str, sep: str = ";", bodies=None, names=_POINTER_NAMES, nojoin=Non
                 else:
                     st["bad"] = True  # no parsable delimiter (`<<$X`, `<<` at end) or `<<` in a substitution
                 i = m.end() if m else i + 2
-            elif pending and c in "<>" and cmd[i + 1:i + 2] == "(":
-                # N1-812: a `\n` inside `<(..)`/`>(..)` is not the end of the line that holds the pending heredoc, and bash reads
-                # `<<E<(a)` as the one delimiter word `E<(a)`
+            elif pending and cmd[i:i + 2] in ("<(", ">(", "$(", "${"):
+                # N1-812: a `\n` inside `<(..)`/`>(..)`/`$(..)`/`${..}` is not the end of the line that holds the pending heredoc
+                # (bash starts the body after the closing bracket), and bash reads `<<E<(a)` as the one delimiter word `E<(a)`
                 st["bad"] = True
             elif c == "\n" and pending:
                 if close >= 0:

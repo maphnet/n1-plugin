@@ -442,12 +442,13 @@ for w in n1:pr-worker n1:tail-worker; do
     eq "n1-812: $w allows procsub before heredoc" 0 "$(polx $w Bash "$(printf 'cat <(echo a) <<E\nbody\nE\necho ok')")"
 done
 # The deny case above guards the deny path end to end, not the lexer fix (other views also deny it); the verdicts below pin the lexer fix
-eq "n1-812: lexer verdicts" "False False False False True" "$(python3 - hooks/enforce-agent-policy.py <<'PY'
+eq "n1-812: lexer verdicts" "False False False False False False True True" "$(python3 - hooks/enforce-agent-policy.py <<'PY'
 import importlib.util, sys
 s = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(s); s.loader.exec_module(p)
 x = "git push origin x"
 print(*(p._lex(c)[1] for c in (f"cat <<E <(echo a\n{x})\nbody\nE", f"cat <<E >(echo a\n{x})\nbody\nE",
-    f"cat <<E<(echo p)\nbody\nE\n{x}", f"cat <<E>(echo p)\nbody\nE\n{x}", "cat <(echo a) <<E\nbody\nE\necho ok")))
+    f"cat <<E<(echo p)\nbody\nE\n{x}", f"cat <<E>(echo p)\nbody\nE\n{x}", f"cat <<E $(true\n{x})\nbody\nE", f"cat <<'E' ${{y:-\n$({x})}}\nbody\nE",
+    "cat <(echo a) <<E\nbody\nE\necho ok", "echo $(date) <<E\nbody\nE\necho ok")))
 PY
 )"
 # N1-774: a heredoc (or `<<<`) inside a top-level backtick substitution fails closed. bash scopes backtick text by the
