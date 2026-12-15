@@ -109,7 +109,13 @@ def _unescape_u(s: str) -> str:
     # A lone surrogate decodes without raising; an out-of-range code point is left as is.
     # N1-808: first rejoin hex digits split from their \u by backslashes (fail closed: only adds matches).
     for _ in range(4):
-        t = _U_ESC_RE.sub(_unescape_esc, _U_GAP_RE.sub(_rejoin_u, s))
+        t = s
+        for _ in range(8):  # a \u/\U run takes at most 8 hex digits, each rejoin folds one
+            g = _U_GAP_RE.sub(_rejoin_u, t)
+            if g == t:
+                break
+            t = g
+        t = _U_ESC_RE.sub(_unescape_esc, t)
         if t == s:
             break
         s = t
