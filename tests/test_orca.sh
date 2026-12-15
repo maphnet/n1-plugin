@@ -394,7 +394,7 @@ has "W7 (N1-841): misplaced-worker section escalates" 'n1_orca_misplaced_escalat
 has "W7b (N1-841): misplaced-worker stop closes the ticket step" '{"skip_reason":"worker_misplaced"}' "$WOWN"
 has "W7c (N1-841): handoff-create never means a bare worktree create" "never run a bare workspace-manager worktree create" "$WOWN"
 has "W7d (N1-841): decision table routes worker-misplaced" '| `worker-misplaced` | `workspace-ownership.md § Dispatched Worker` |' "$(cat skills/n1-start/procedures/workspace-isolation.md)"
-has "W7e (N1-841): ticket step stops on worker-misplaced" 'A handoff, `worker-misplaced` or Stop closes the ticket step' "$(cat skills/n1-start/steps/ticket.md)"
+has "W7e (N1-841): ticket step stops on worker-misplaced" 'A successful handoff, `worker-misplaced` or Stop ends the step' "$(cat skills/n1-start/steps/ticket.md)"
 cd - >/dev/null
 
 # ---- end ----
