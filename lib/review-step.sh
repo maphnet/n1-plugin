@@ -100,6 +100,10 @@ n1_review_collect() {
     # review.md and review_c0_blocking read the file.
     { _n1_review_cx_untag < "$MEM/review-hdr.md" > "$MEM/review-hdr.md.tmp" && mv -f "$MEM/review-hdr.md.tmp" "$MEM/review-hdr.md"; } \
         || { rm -f "$MEM/review-hdr.md.tmp"; echo "PARTIAL: review-hdr.md not writable" >&2; return 1; }
+    # N1-520 SEC-1: fail closed when the stripped Index still has a blocking finding under a PASS verdict (a routing tag hid it).
+    if grep -qx '### Verdict: PASS' "$MEM/review-hdr.md" && [ "$(n1_review_blocking_index_count "$MEM/review-hdr.md")" -gt 0 ]; then
+        echo "VERDICT_MISMATCH: PASS verdict with a blocking Index finding" >&2; return 1
+    fi
     ( cd "$MEM" && cat "${FILES[@]}" ) > "$MEM/review.md"
     [ "$CYCLE" -eq 0 ] && [ -s "$MEM/review-codex.md" ] && n1_review_codex_section "$MEM/review-codex.md" >> "$MEM/review.md"
     FP_FILE="$N1_HOME/memory/$ID/fingerprints.jsonl"

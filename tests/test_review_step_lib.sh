@@ -77,6 +77,14 @@ for m in review-hdr.md review-cr.md review-sec.md; do
     if [ "$rc" = 1 ] && [[ "$OUT" == *"PARTIAL: $m missing/empty"* ]] && [ ! -e "$MEM/review.md" ]; then ok "collect: missing $m is PARTIAL"; else no "collect: missing $m is PARTIAL"; fi
     put_reviews
 done
+# N1-520 SEC-1: a tagged pre-existing CX High under PASS fails closed (tag stripped, blocker visible)
+printf '### Verdict: PASS\n- [CX-1] High a.sh:1 — x (security) (pre-existing)\n' > "$MEM/review-hdr.md"
+OUT=$(n1_review_collect true 2>&1); rc=$?
+eq "collect: PASS with a blocking CX Index line returns 1" "1" "$rc"
+has "collect: prints VERDICT_MISMATCH" "$OUT" "VERDICT_MISMATCH"
+printf '### Verdict: FAIL\n- [CX-1] High a.sh:1 — x (security) (pre-existing)\n' > "$MEM/review-hdr.md"
+n1_review_collect true >/dev/null 2>&1; eq "collect: FAIL with the same line passes" "0" "$?"
+put_reviews
 printf 'CR-1\tHigh\ta.sh\tone\nCR-2\tCritical\tb.sh\ttwo\n' > "$MEM/fp-new.tsv"
 n1_review_collect false >/dev/null 2>&1
 eq "collect: records cycle-0 fingerprints" "2" "$(n1_fingerprint_blocking_count_for_cycle "$MEM/fingerprints.jsonl" 0)"

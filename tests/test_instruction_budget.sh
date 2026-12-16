@@ -42,7 +42,7 @@ INVESTIGATION_PATH_FILES=(
   "$SKILL_DIR/steps/investigation-deliverable.md"
   "$SKILL_DIR/procedures/spike.md"
 )
-MAX_INVESTIGATION_BYTES=122981  # 120 KB + 101 bytes for [CX-N] routing clauses (N1-520)
+MAX_INVESTIGATION_BYTES=122880  # 120 KB
 
 check_budget() {
   local label="$1" limit="$2"

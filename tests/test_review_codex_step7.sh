@@ -151,7 +151,7 @@ lacks "collect: cycle >= 1 leaves review-codex.md out" "$(cat "$MEM/review.md")"
 rm -f "$MEM/review-codex.md"; printf -- '---\nreview_fix_cycle: 0\n---\n' > "$MEM/overview.md"
 n1_review_collect false >/dev/null 2>&1; rc=$?
 eq "collect: absent review-codex.md is not PARTIAL" "0" "$rc"
-printf '%s\n' '### Verdict: PASS' \
+printf '%s\n' '### Verdict: FAIL' \
   '- [CX-1] Medium lib/a.sh:1 — tagged by orchestrator (correctness)' \
   '- [CX-2] Medium lib/a.sh:2 — sec tagged (security) (pre-existing)' \
   '- [CR-1] Medium lib/b.sh:1 — real cr (correctness)' \
