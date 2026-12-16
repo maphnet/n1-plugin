@@ -107,8 +107,9 @@ eq "I8 PR diff: header and instruction inside the fence, real END last" "2:3:===
 WANT=$(printf '%s\n' lib/validation.sh scripts/codex-pr-review.sh skills/n1-ci/steps/02-fix.md \
     skills/n1-pr/procedures/codex-triage-worker-core.md skills/n1-pr/procedures/codex-triage-worker-fix.md skills/n1-release/steps/03b-release-notes.md \
     skills/n1-review-response/steps/02-resolve.md skills/n1-refine/steps/01-fetch.md \
-    references/followup-filing.md skills/n1-review/steps/01-analyze.md | sort)
-eq "W17 helper users are exactly the helper and the nine call sites (refine fences related-ticket text, N1-515; follow-up detail, N1-535; advisory review, N1-705)" "$WANT" \
+    references/followup-filing.md skills/n1-review/steps/01-analyze.md \
+    references/architecture.md skills/n1-finish/steps/03-deploy.md skills/n1-release/steps/04-report.md | sort)
+eq "W17 helper users are exactly the helper, the eleven call sites and the architecture doc mention (refine fences related-ticket text, N1-515; follow-up detail, N1-535; advisory review, N1-705; deploy watch and release report, N1-732)" "$WANT" \
     "$(grep -rlF n1_fence_untrusted lib skills references hooks scripts agents 2>/dev/null | sort)"
 
 echo "fence_untrusted: $PASS passed, $FAIL failed"
