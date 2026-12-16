@@ -988,10 +988,14 @@ done
 # file the git/gh stage then starts; deny for every target shape
 for pre in "cat <<'E' > .git/config; git add x" "cat <<'E' >> .git/config; git add x" "cat <<'E' | tee .git/config; git add x" \
     "cat <<'E' > ~/.config/gh/config.yml; gh pr create --fill" "cat <<'E' > .gitattributes; git add x" "cat <<'E' > .git/hooks/pre-commit; git add x" \
-    "git add x; cat <<'E' > .git/config" "cat <<'E' > f; gh issue edit 1 --body-file -" "cat <<'E' > notes.txt; git add notes.txt"; do
+    "git add x; cat <<'E' > .git/config" "cat <<'E' > f; gh issue edit 1 --body-file -" "cat <<'E' > notes.txt; git add notes.txt" \
+    "git>cfg commit -F- <<'E'" "git>>cfg commit -F- <<'E'" "gh>cfg pr create --body-file - <<'E'" "git<f commit -F- <<'E' > x"; do
     c="$(printf "%s\nit's\nE" "$pre")"
     for w in n1:pr-worker n1:tail-worker; do eq "n1-792 SEC-7: $w denies config-writing receiver with git/gh stage: $pre" 2 "$(polx $w Bash "$c")"; done
 done
+# control: the same heredoc commit with no file-writing receiver stays allowed
+c="$(printf "%s\nit's\nE" "git commit -F- <<'E'")"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-825: $w allows git commit -F- heredoc without a writer" 0 "$(polx $w Bash "$c")"; done
 # CR-3: a 200KB digit-only word in a stage of an unlexable-body command is decided (no quadratic regex), 20 s CPU bound
 { printf "cat <<'E' > f; echo "; head -c 200000 /dev/zero | tr '\0' 1; printf "\nit's; x\nE\n"; } > "$T/big.sh"
 for w in n1:pr-worker n1:tail-worker; do
