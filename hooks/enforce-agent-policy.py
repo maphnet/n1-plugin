@@ -1158,11 +1158,13 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     if c[0] in _POINTER_MUTATORS:
         if "active-run" in j or "preamble.sh" in j:  # N1-824: covers --target-directory= and $N1_HOME/.. spellings
             return True
+        # N1-824 SEC-7: option-attached target directory (`--target-directory=D`, `-tD`) is an operand too
+        ops += [re.sub(r"^(?:--target-directory=|-t)", "", w) for w in c[1:] if re.match(r"--target-directory=|-t.", w)]
         return any(_names_home(o, names) for o in ops)
     if c[0] == "sed":
         if "preamble.sh" in j:  # N1-824: no worker sed over the trampoline (-i, --in-place, w command)
             return True
-        return "active-run" in j and re.search(r"\s(?:-\w*i|--in-place)|\bw\s*\S*active-run", j) is not None
+        return "active-run" in j and re.search(r"\s(?:-\w*i|--in-place)|[wW]\s", j) is not None  # SEC-6: linear, no overlapping quantifiers; "active-run" gate ties it to the pointer
     if c[0] == "find":
         if _FIND_WRITE_RE.search(j) is None:
             return False
@@ -1539,7 +1541,12 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     stripped = re.sub(r"[\"'\\]", "", cmd)
     if any(_names_home(t) for t in _REDIR_TARGET_RE.findall(re.sub(r"[\"'\\]", "", masked))):
         return True
-    if any("preamble.sh" in st and _PREAMBLE_WRITER_RE.search(st) for st in _SEP_KEEP_RE.split(stripped)):
+    # N1-824 CR-4: split on the masked text (separators inside quotes are masked, offsets align), test the quote-stripped stage
+    pos, stages = 0, []
+    for part in _SEP_KEEP_RE.split(masked):
+        stages.append(re.sub(r"[\"'\\]", "", cmd[pos:pos + len(part)]))
+        pos += len(part)
+    if any("preamble.sh" in st and _PREAMBLE_WRITER_RE.search(st) for st in stages):
         return True
     cd_n1 = _CD_N1_RE.search(stripped) is not None or any(_names_home(m) for m in _CD_OPERAND_RE.findall(stripped))  # after `cd ~/.n1/x` (or `cd ~/.[n]1`, SEC-7) a relative rm/mv names the pointer dir's files
     views = (cmd, stripped, masked, _lex(cmd, " ")[0], *docs)
