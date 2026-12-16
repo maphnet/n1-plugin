@@ -25,7 +25,7 @@ Call `mcp__<mcp>__jcm_searchIssues` with JQL `project = <project> AND labels = "
 
 With a non-empty `service_clause`, run a second search with the same JQL, `labels = "<service_label>"` in place of the service clause, and the same maxResults and paging; its failure after retries also **STOPs**. Its keys from all pages form LABEL_KEYS. Then keep a result only if its title starts with `<service_name> |` (case-insensitive, any whitespace around `|`) or its key is in LABEL_KEYS: the Service filter of `<N1_ROOT>/skills/n1-queue/steps/goal.md` § Pool, because `summary ~` matches loosely.
 
-**Batch mode** (a return from Step 7; `run.txt` exists; never re-run Step 1, it wipes `run.txt`): first re-derive the Step 1 values and the Input step flags with the first fence below (the Step 1 echo lines without the pick-dir wipe; `all=` and `investigate=` are `ALL` and `INVESTIGATE`). Then run the second fence and drop every key it prints from the results, after the key-format and service filters. Then skip Steps 3-5 and go to Step 6. No result left in batch mode: go to Step 7 § End. A **STOP** in this step in batch mode first prints `Refined so far: <refined keys of run.txt>` and deletes `run.txt` (`rm -f "$N1_HOME/refine/pick/run.txt"`).
+**Batch mode** (a return from Step 7 of this run; never re-run Step 1, it wipes `run.txt`): first re-derive the Step 1 values and the Input step flags with the first fence below (the Step 1 echo lines without the pick-dir wipe; `all=` and `investigate=` are `ALL` and `INVESTIGATE`). Then run the second fence and drop every key it prints from the results, after the key-format and service filters. Then skip Steps 3-5 and go to Step 6. No result left in batch mode: go to Step 7 § End. A **STOP** in this step in batch mode first prints `Refined so far: <refined keys of run.txt>` and deletes `run.txt` (`rm -f "$N1_HOME/refine/pick/run.txt"`).
 
 ```bash
 source ~/.n1/preamble.sh
@@ -102,7 +102,7 @@ printf 'flags all=%s investigate=%s\n' <ALL: true|false> <INVESTIGATE: true|fals
 
 The chosen keys, in table order, form `IDS`. `INVESTIGATE` from the Input step applies to each ticket. Refine removes `need-refine` in the same update that sets the readiness label (`<N1_ROOT>/references/ticket-tagging.md` § Readiness label).
 
-**Batch mode** (`run.txt` exists): `IDS` = the first 5 keys (table order on the first batch, Step 2 search order later; both are key order). Run the fence below with those keys as arguments, then read `<N1_ROOT>/skills/n1-refine/steps/00-list.md` and follow it with `IDS`, also when `IDS` holds one key. `00-list.md` Step 10 returns to Step 7.
+**Batch mode** (the "All <N>" choice of this run, or a return from Step 7): `IDS` = the first 5 keys (table order on the first batch, Step 2 search order later; both are key order). Run the fence below with those keys as arguments, then read `<N1_ROOT>/skills/n1-refine/steps/00-list.md` and follow it with `IDS` and the words "batch mode", also when `IDS` holds one key. `00-list.md` Step 10 returns to Step 7.
 
 ```bash
 source ~/.n1/preamble.sh
