@@ -1,6 +1,6 @@
 # Retry (`--retry <ticket>`)
 
-Resets one `failed` or `escalated` Plan row to `pending` so the next `--run` relaunches it. A ticket whose overview.md `workspace_path` is its workspace-manager worktree resumes there with its branch and memory. Every other row stays unchanged. The runner is not started here.
+Resets one `failed`, `escalated` or `stopped` Plan row to `pending` so the next `--run` relaunches it. A ticket whose overview.md `workspace_path` is its workspace-manager worktree resumes there with its branch and memory. Every other row stays unchanged. The runner is not started here.
 
 `<ticket>` is the `--retry` argument. If it does not match `^[A-Za-z][A-Za-z0-9_]*-[0-9]+$`, print "Invalid ticket id: <ticket>." **STOP.**
 
@@ -24,6 +24,6 @@ Relay the output line to the user as is.
   - another retry is in progress
   - the queue step cannot be retried
   - no row for the ticket
-  - the row is in another status
+  - the row is in another status (not `failed`, `escalated` or `stopped`)
 
 **STOP.**
