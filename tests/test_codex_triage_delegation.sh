@@ -62,4 +62,8 @@ has "validator rejects branch-authored evidence"   "$CW" 'added or changed by th
 has "branch-only support is UNVERIFIED"            "$CW" 'branch-authored, answer UNVERIFIED, not INVALID'
 has "evidence line must exist in the workspace"    "$CW" 'never a pr\.diff line number'
 has "INVALID past EOF routes to human review"      "$CW" 'INVALID` verdict whose cited line is beyond the file.s line count'
+has "branch-added guards still count"              "$CW" 'guard in branch-added production code still counts'
+has "line check is a fixed allowlist snippet"      "$CW" 'evidence:reject'
+lacks "ticket text/plan not named as evidence"     "$CW" 'the ticket text or the plan counts'
+has "past-EOF INVALID listed for human review"     "$CW" 'whose evidence is malformed or whose cited line is beyond'
 exit $FAIL
