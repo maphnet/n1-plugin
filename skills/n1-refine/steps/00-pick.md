@@ -126,7 +126,7 @@ set -- <REFINED IDs of this batch>
 for k in "$@"; do [[ $k =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] && printf 'refined %s\n' "$k" >> "$N1_HOME/refine/pick/run.txt"; done
 ```
 
-**After a compaction inside a batch:** the current batch is the `attempted` keys after the last `batch` line of `run.txt`; the `flags` line holds `ALL` and `INVESTIGATE` and Step 2 re-derives the config values. Continue it with `00-list.md`; answers given before the compaction may be lost and are asked again (analyses stay in `memory/<ID>/refine/analysis.md`).
+**After a compaction inside a batch:** the current batch is the `attempted` keys after the last `batch` line of `run.txt`; the `flags` line holds `ALL` and `INVESTIGATE` and Step 2 re-derives the config values. Record the keys of that batch already written before the compaction with the Step 7 fence (so the final queue offer includes them), then read `<N1_ROOT>/skills/n1-refine/steps/00-list.md` and follow it with the keys not yet written as `IDS` and the words "batch mode" (the compaction line exists only for an active batch run, so this is batch mode); answers given before the compaction may be lost and are asked again (analyses stay in `memory/<ID>/refine/analysis.md`).
 
 ### End
 

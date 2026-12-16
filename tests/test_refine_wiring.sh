@@ -679,6 +679,8 @@ before "N1-849: batch return precedes the Queue offer" 'return to `00-pick.md` S
 has "N1-849: list batch mode comes from the pick step" '**Batch mode** (only when `00-pick.md` Step 6 told you "batch mode" in this invocation; never inferred from `$N1_HOME/refine/pick/run.txt`' skills/n1-refine/steps/00-list.md
 has "N1-849: explicit-ID run ignores a stale run.txt" 'an explicit-ID run ignores any existing `run.txt`' skills/n1-refine/steps/00-list.md
 has "N1-849: pick Step 6 hands batch mode to the list" 'follow it with `IDS` and the words "batch mode"' "$PK"
+line_has "N1-849: compaction recovery hands batch mode to the list" 'After a compaction inside a batch' 'the words "batch mode"' "$PK"
+line_has "N1-849: compaction recovery records written keys" 'After a compaction inside a batch' 'already written before the compaction with the Step 7 fence' "$PK"
 lacks "N1-849: no step branches on run.txt existence" '`run.txt` exists' skills/n1-refine
 has "N1-849: list stop reply is not an answer" 'A reply of exactly "stop" to any question of the batch is not an answer' skills/n1-refine/steps/00-list.md
 has "N1-849: Step 2 batch mode re-derives config without Step 1" 'never re-run Step 1, it wipes `run.txt`' "$PK"
