@@ -1921,7 +1921,7 @@ n1_queue_note_interrupt() {
 
 n1_queue_retry() {
     # Usage: n1_queue_retry <queue.md> <ticket> — N1-271 (n1-queue --retry): reset the ticket's last Plan row from
-    # failed/escalated to pending (Reason cleared) in a planned, halted, done or interrupted queue; drop the previous
+    # failed/escalated/stopped (N1-847) to pending (Reason cleared) in a planned, halted, done or interrupted queue; drop the previous
     # attempt's markers and Orca identity (the next launch writes a fresh one); set a halted/done queue to step: run so
     # `--run <id>` resumes it through the interrupted-run path under the same run_id. Never starts the runner.
     # Refuses (stderr, exit 1, nothing changed): invalid ticket id, no queue, closing queue, another retry in progress,
@@ -1979,7 +1979,8 @@ _n1_queue_retry_claimed() {
     row=$(n1_queue_pending_rows "$q" '.*' | awk -F'\t' -v t="$t" '$2 == t { r = $0 } END { print r }')
     [ -n "$row" ] || { echo "n1-queue: no row for $t" >&2; return 1; }
     IFS=$'\t' read -r num _ _ n1h _ st <<< "$row"
-    case "$st" in failed|escalated) ;; *) echo "n1-queue: $t is ${st:-empty}, not failed or escalated" >&2; return 1 ;; esac
+    # N1-847: stopped (n1_orca_stop_worker, after the worker terminal is closed or proven gone) retries like failed.
+    case "$st" in failed|escalated|stopped) ;; *) echo "n1-queue: $t is ${st:-empty}, not failed, escalated or stopped" >&2; return 1 ;; esac
     # SEC-1: the identity file, not the Runs row, says whether a worker may be live (launch keeps it on a worker-start
     # timeout, with an empty Runs Session). Retry drops that identity and its session pins, so refuse unless a readable
     # worker list shows no worker for its task still running (none listed = never started, as the runner decides).

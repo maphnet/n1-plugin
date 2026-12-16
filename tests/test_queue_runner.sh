@@ -329,6 +329,70 @@ EOF
     assert_eq "retry: no queue" "1|No queue runs found." "$rc|$out"
 }
 
+# N1-847: --retry accepts a stopped row (--stop records it after closing the worker and removing its identity).
+# Bugs caught: a stopped row refused; a stopped row whose identity shows a live worker retried; the dependents a
+# stopped row held back (gated_expire / held_expire Reasons) never released by the --run re-read after the retry;
+# a pr row accepted by the widened gate.
+test_queue_retry_stopped() {
+    local tmp q h rc out; source "$REPO_ROOT/lib/orca-queue.sh"   # before the RETURN trap: sourcing fires it
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    q="$tmp/queue/q1/queue.md"; h="$tmp/h"; mkdir -p "${q%/*}" "$h/queue/sentinels"
+    cat > "$q" <<EOQ
+---
+queue_id: q1
+run_id: R1
+step: halted
+orca_run_id: run-1
+---
+## Plan
+| # | Ticket | Title | Repo | N1 Home | Model | Status | Reason |
+|---|--------|-------|------|---------|-------|--------|--------|
+| 1 | T-1 | A | /r | $h | sonnet | stopped | stopped by user |
+| 2 | T-2 | B | /r | $h | sonnet | pending | |
+| 3 | T-3 | C | /r | $h | sonnet | held | blocked_on T-1 |
+| 4 | T-4 | D | /r | $h | sonnet | stopped | stopped by user |
+| 5 | T-5 | E | /r | $h | sonnet | pr | |
+
+## Schedule
+| Ticket | After |
+|--------|-------|
+| T-2 | T-1 |
+EOQ
+    _st() { local n s=""; for n in "$@"; do s+="$(plan_cell "$q" "$n" 8),"; done; printf '%s' "${s%,}"; }
+    # The runner's own writers skip the rows the stopped T-1 holds back.
+    n1_queue_gated_expire "$q"; n1_queue_held_expire "$q"
+    assert_eq "retry-stopped: writers produced the dependent Reasons" \
+        "predecessor T-1 not released (not at PR or not merged)|blocked by T-1 (not merged)" "$(plan_cell "$q" 2 9)|$(plan_cell "$q" 3 9)"
+    out=$(printf '' | n1_queue_rerun_release "$q") || true
+    assert_eq "retry-stopped: dependents stay skipped while the predecessor is stopped" "|skip,skip" "$out|$(_st 2 3)"
+    cp "$q" "$tmp/orig.md"
+    _same() { cmp -s "$q" "$tmp/orig.md" && echo same || echo changed; }
+    # A pr row is still refused, with the widened message.
+    rc=0; out=$(HOME="$tmp" n1_queue_retry "$q" T-5 2>&1) || rc=$?
+    assert_eq "retry-stopped: pr row refused, statuses named" "1|yes|same" \
+        "$rc|$(grep -qF 'T-5 is pr, not failed, escalated or stopped' <<< "$out" && echo yes || echo no)|$(_same)"
+    # A stopped row whose identity names a worker the list shows live is refused by the identity guard.
+    printf 'N1_ORCA_TASK=task-4\nN1_ORCA_RUN=run-1\n' > "$h/queue/sentinels/T-4.env"
+    n1_orca_liveness() { printf 'd-4\ttask-4\tlive\t\n'; }
+    rc=0; out=$(HOME="$tmp" n1_queue_retry "$q" T-4 2>&1) || rc=$?
+    assert_eq "retry-stopped: live worker refused, nothing changed" "1|yes|same|yes" \
+        "$rc|$(grep -qF 'may still be running' <<< "$out" && echo yes || echo no)|$(_same)|$([ -e "$h/queue/sentinels/T-4.env" ] && echo yes || echo no)"
+    # Success: a stopped row (no identity, as --stop leaves it) goes pending; markers go; the halted queue goes to step run.
+    n1_orca_liveness() { :; }
+    : > "${q%/*}/.launch-1"; : > "${q%/*}/.ask-T-1"
+    rc=0; out=$(HOME="$tmp" n1_queue_retry "$q" T-1 2>&1) || rc=$?
+    assert_eq "retry-stopped: prints the resume command" "0|Retry queued: /n1:n1-queue --run q1" "$rc|$out"
+    assert_eq "retry-stopped: row pending, Reason cleared, step run" "pending||run" \
+        "$(plan_cell "$q" 1 8)|$(plan_cell "$q" 1 9)|$(n1_read_frontmatter "$q" step)"
+    assert_eq "retry-stopped: markers removed" "0" "$(ls -A "${q%/*}" | grep -cE '^\.(launch-1|ask-T-1)$' || true)"
+    assert_eq "retry-stopped: other rows unchanged" "stopped,pr" "$(_st 4 5)"
+    # The --run re-read (run.md § Re-read step 3, no done keys) releases the dependents of the now-pending row.
+    out=$(printf '' | n1_queue_rerun_release "$q") || true
+    assert_eq "retry-stopped: re-read releases the held-back dependents" "$(printf 'released\t2\tT-2\nreleased\t3\tT-3')" "$out"
+    assert_eq "retry-stopped: released rows pending, Reasons cleared" "pending,pending||" "$(_st 2 3)|$(plan_cell "$q" 2 9)|$(plan_cell "$q" 3 9)"
+    unset -f n1_orca_liveness; source "$REPO_ROOT/lib/orca-queue.sh"   # restore the real helper (last line: fires the RETURN trap)
+}
+
 # N1-344 (SEC-5): retry holds <queue dir>/.retrying from its runner-alive check through its last write.
 # Bugs caught: a retry writes while another retry holds the claim; a stale claim (killed retry) wedges retries forever;
 # a runner that starts during the slow Orca guard (seen only in $q.lock) is missed and queue.md is written under it;
@@ -3533,6 +3597,7 @@ test_story_base
 test_story_bg_settings
 test_row_status
 test_queue_retry
+test_queue_retry_stopped
 test_queue_retry_claim
 test_add_gate
 test_add_active_ids

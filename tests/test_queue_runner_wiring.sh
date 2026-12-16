@@ -466,6 +466,10 @@ test_retry_wiring() {
     assert_eq "retry-wiring: resume makes the step reset the first overview.md write" "yes" "$(_hasF 'The step reset is the first overview.md write' "$REPO_ROOT/skills/n1-start/procedures/resume.md")"
     assert_eq "retry-wiring: resume never resets to a runner-terminal step" "yes" "$(_hasF 'If that step is `pr`, `ci` or `done` (terminal for the queue runner poll' "$REPO_ROOT/skills/n1-start/procedures/resume.md")"
     assert_eq "retry-wiring: architecture documents the resumable exception" "yes" "$(_hasF 'n1_orca_worktree_resumable' "$REPO_ROOT/references/architecture.md")"
+    assert_eq "retry-wiring: retry step accepts stopped rows (N1-847)" "yes" "$(_hasF 'Resets one `failed`, `escalated` or `stopped` Plan row' "$s/steps/retry.md")"
+    assert_eq "retry-wiring: stop question names the retry (N1-847)" "yes" "$(_hasF 'A stopped row can be retried with `/n1:n1-queue --retry <ticket>`.' "$s/steps/stop.md")"
+    assert_eq "retry-wiring: stop result names the retry and relaunch (N1-847)" "yes" "$(_hasF 'Each `stopped` row can be retried with `/n1:n1-queue --retry <ticket>`; then `/n1:n1-queue --run <queue_id>`' "$s/steps/stop.md")"
+    assert_eq "retry-wiring: stop keeps the no-recommendation sentence" "yes" "$(_hasF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$s/steps/stop.md")"
 }
 
 # N1-536: --run on a done/halted/interrupted queue re-reads the tracker before launching. Bugs caught: done/halted
