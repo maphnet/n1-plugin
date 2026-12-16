@@ -1925,7 +1925,7 @@ n1_queue_retry() {
     # runner checks the claim right after taking $q.lock (scripts/n1-queue-run.sh), so either it sees the claim and exits,
     # or the re-check before the first write sees its lock/pid and refuses (same Dekker shape as SEC-2 .closing).
     # ponytail: a claim older than 10 minutes counts as stale; a retry stuck that long in the Orca guard can lose it, and
-    # the pre-write claim check then refuses.
+    # the pre-write claim check then refuses only while the claim dir still exists.
     local q="$1" t="$2" dir rc
     [[ "$t" =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]] || { echo "n1-queue: invalid ticket id: $t" >&2; return 1; }
     [ -n "$q" ] && [ -f "$q" ] || { echo "No queue runs found." >&2; return 1; }
@@ -1940,7 +1940,11 @@ n1_queue_retry() {
         return 1
     fi
     rc=0; _n1_queue_retry_claimed "$q" "$t" "$dir" || rc=$?
-    rmdir -- "$dir/.retrying" 2>/dev/null || true
+    # A claim that stays blocks --run for up to 10 minutes: report it (a gone claim is fine) and fail a successful retry.
+    if ! rmdir -- "$dir/.retrying" 2>/dev/null && [ -d "$dir/.retrying" ]; then
+        echo "n1-queue: could not release $dir/.retrying; --run is blocked until it goes stale (10 minutes) or is removed" >&2
+        [ "$rc" -ne 0 ] || rc=1
+    fi
     return "$rc"
 }
 

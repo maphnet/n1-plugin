@@ -20,6 +20,8 @@ Relay the output line to the user as is.
   - invalid id
   - "No queue runs found."
   - the queue is running
+  - the queue is closing
+  - another retry is in progress
   - the queue step cannot be retried
   - no row for the ticket
   - the row is in another status
