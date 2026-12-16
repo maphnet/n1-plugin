@@ -404,9 +404,11 @@ EOF
     rc=0; HOME="$tmp" n1_queue_retry "$q" T-2 >/dev/null 2>&1 || rc=$?
     assert_eq "retry-claim: refusal releases claim" "1|free" "$rc|$(_claim)"
     # Claim that cannot be released: success is not reported as success.
+    sed -i 's/^\(| 1 | T-1 .*\)| pending |.*$/\1| failed | boom |/' "$q"
+    assert_eq "retry-claim: T-1 reset to failed" "failed" "$(plan_cell "$q" 1 8)"
     rc=0; out=$( rmdir() { return 1; }; HOME="$tmp" n1_queue_retry "$q" T-1 2>&1 ) || rc=$?
-    assert_eq "retry-claim: unreleasable claim fails the retry" "1|yes|held" \
-        "$rc|$(grep -qF 'could not release' <<< "$out" && echo yes || echo no)|$(_claim)"
+    assert_eq "retry-claim: unreleasable claim fails a successful retry" "1|yes|held|pending" \
+        "$rc|$(grep -qF 'could not release' <<< "$out" && echo yes || echo no)|$(_claim)|$(plan_cell "$q" 1 8)"
     command rmdir "$d/.retrying"
     unset -f n1_orca_liveness; source "$REPO_ROOT/lib/orca-queue.sh"
 }
