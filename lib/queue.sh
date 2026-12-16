@@ -512,6 +512,8 @@ n1_queue_repo_nwo() {
     # N1-419: the checkout's remotes are child-editable. With <queue.md>, the owner/name the runner recorded for <repo-dir>
     # in ## Story Branches before any child launched is compared with the fresh read: a difference (or an unreadable
     # table) prints nothing on stdout, names both values on stderr and returns 2. No recorded value: the fresh read.
+    # N1-827: this live read is the setup/compare read only (setup records it, story_merge compares). The final PR stage,
+    # n1_queue_chain_pred_find and scripts/n1-queue-chain.sh never call it; they use the recorded cell.
     [ -d "$1" ] || return 0
     local attempt out="" rec=""
     for attempt in 1 2 3; do
@@ -1241,7 +1243,7 @@ n1_queue_preds_invalid() {
 }
 
 n1_queue_chain_pred_find() {
-    # Usage: n1_queue_chain_pred_find <repo> <default-branch> <own-id> <registry-dir>
+    # Usage: n1_queue_chain_pred_find <repo> <default-branch> <own-id> <registry-dir> <nwo>
     # N1-447: the predecessor of a new queue branch in <repo>. Candidates: the ## Story Branches branch for <repo> of every
     # <registry-dir>/*/queue.md with integration: queue, named queue/<base>-<YYYYMMDDTHHMMSSZ> (own id excluded), most
     # recent stamp first (user decision). The first whose final PR into <default> is OPEN wins; its PR is re-derived
@@ -1249,8 +1251,9 @@ n1_queue_chain_pred_find() {
     # running, interrupted, merged or closed) is skipped: no chaining (user decision, N1-446 behaviour). The branch is
     # fetched to refs/remotes/origin/<branch>; a tip that differs from the PR headRefOid means no chaining.
     # Prints "<queue>\t<branch>\t<pr>\t<tip>" or nothing; always status 0.
-    local repo="$1" def="$2" own="$3" reg="$4" nwo b id found url tip st head
-    nwo=$(cd "$repo" 2>/dev/null && timeout -k 30 30 gh repo view --json nameWithOwner -q .nameWithOwner </dev/null 2>/dev/null)
+    # N1-827 SEC-1: <nwo> is the owner/name setup read and compared with ## Story Branches (SB_NWO), never a read of the
+    # child-editable remote here. Empty means no chaining (fail closed).
+    local repo="$1" def="$2" own="$3" reg="$4" nwo="${5:-}" b id found url tip st head
     [ -n "$nwo" ] || return 0
     while IFS= read -r b; do
         id=${b#queue/}

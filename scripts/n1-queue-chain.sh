@@ -94,8 +94,10 @@ sync_row() {
     N1H=$(n1_queue_pending_rows "$Q" '.*' | awk -F'\t' -v r="$REPO" '$3 == r { print $4; exit }')
     def=$(N1_HOME="${N1H:-$N1_HOME}" n1_config_val '.git.defaultBranch' 2>/dev/null); def="${def:-main}"
     _n1_queue_valid_branch "$def" || { record stopped queue_chain_stopped "invalid default branch" "fix git.defaultBranch"; return; }
-    nwo=$(cd "$REPO" 2>/dev/null && timeout -k 30 30 gh repo view --json nameWithOwner -q .nameWithOwner </dev/null 2>/dev/null)
-    [ -n "$nwo" ] || { echo "queue chain: $REPO repo unreadable; a later trigger retries"; return; }
+    # N1-827 SEC-1: repo identity is the owner/name setup recorded in ## Story Branches, never gh repo view on the
+    # child-editable remote. A missing cell (queue set up before N1-419) or a duplicate heading stops: a retry cannot fill it.
+    nwo=$(n1_queue_story_nwo_get "$Q" "$REPO" 2>/dev/null) || nwo=""
+    [ -n "$nwo" ] || { record stopped queue_chain_stopped "repo nwo not recorded in ## Story Branches" "fill the Repo nwo cell in queue.md ## Story Branches"; return; }
     [[ "$PU" =~ ^https://github\.com/"$nwo"/pull/[0-9]+$ ]] \
         || { record stopped queue_chain_stopped "predecessor PR outside $nwo" "fix ## Predecessor in queue.md"; return; }
     IFS=$'\t' read -r st pbase phead <<< "$(n1_queue_pr_view "$PU")"

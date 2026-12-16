@@ -547,6 +547,38 @@ test_final_pr_merged_resume() {
     done
 }
 
+# N1-827 SEC-1: the final PR stage takes repo identity from the ## Story Branches cell recorded at setup, never from gh
+# repo view on the child-editable remote. Resume with the child already merged (row pr, marker done): setup and
+# story_merge do not read the remote, so the final PR stage is the only reader. Bugs caught: a remote changed (or
+# unreadable) after recording steering or blocking the final PR; an unrecorded cell falling back to the live read.
+test_final_pr_recorded_nwo() {
+    local tmp c
+    for c in changed unreadable; do
+        tmp=$(mktemp -d); story_restart_setup "$tmp" done MERGED
+        n1_queue_runs_outcome "$tmp/queue.md" T-A merged
+        touch "$tmp/fake/final-create"; printf 'UNKNOWN\t\nMERGEABLE\tCLEAN\n' > "$tmp/fake/gh-mergeable-seq"
+        n1_queue_story_branch_set "$tmp/queue.md" "$tmp/repo" story/S-1 o/r
+        case "$c" in
+            changed) echo x/y > "$tmp/fake/gh-repo" ;;
+            unreadable) echo 99 > "$tmp/fake/gh-repo-fail" ;;
+        esac
+        run_bg_queue "$tmp" >/dev/null
+        assert_eq "final-nwo-$c: final PR recorded in the recorded repo" https://github.com/o/r/pull/9 \
+            "$(fin_row "$tmp" "$tmp/repo" | cut -f1)"
+        rm -rf "$tmp"
+    done
+    # No recorded cell (queue set up before N1-419, repo not revisited by setup): fail closed, no live fallback.
+    tmp=$(mktemp -d); story_restart_setup "$tmp" done MERGED
+    n1_queue_runs_outcome "$tmp/queue.md" T-A merged
+    touch "$tmp/fake/final-create"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "final-nwo-none: no final session" 0 "$(count_x "$tmp/fake/events" 'launch n1-sq-S-1-final-1')"
+    assert_eq "final-nwo-none: row says repo-unrecorded" $'-\t-\t-\trepo-unrecorded' "$(fin_row "$tmp" "$tmp/repo")"
+    assert_eq "final-nwo-none: failed event" repo-unrecorded \
+        "$(jq -r 'select(.event == "final_pr_failed") | .reason' "$tmp/events.jsonl")"
+    rm -rf "$tmp"
+}
+
 # N1-293: tag mode is unchanged: no lookup, no final session, no table.
 test_final_pr_tag_mode() {
     local tmp; tmp=$(mktemp -d)
@@ -587,6 +619,7 @@ test_final_pr_codex_skip_allowlist
 test_final_pr_instruction_files
 test_final_pr_merge_refused
 test_final_pr_merged_resume
+test_final_pr_recorded_nwo
 test_final_pr_tag_mode
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"

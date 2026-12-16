@@ -938,6 +938,31 @@ test_queue_chain_stops() {
     done
 }
 
+# N1-827 SEC-1: the chain takes repo identity from the ## Story Branches cell recorded at setup, never from gh repo view
+# on the child-editable remote. Bugs caught: a remote changed after recording rejecting (or steering) the predecessor PR;
+# an unrecorded cell falling back to the live read.
+test_queue_chain_recorded_nwo() {
+    local tmp q2; tmp=$(mktemp -d)
+    qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
+    echo '| T-A | 2026-01-01T00:00:00Z | | merged | https://github.com/o/r/pull/1 | 00000009 |' >> "$tmp/queue.md"
+    echo x/y > "$tmp/fake/gh-repo"
+    assert_eq "chain-nwo changed: exit 0" 0 "$(run_chain "$tmp")"
+    assert_eq "chain-nwo changed: rebased against the recorded o/r" rebased "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
+    rm -rf "$tmp"
+    tmp=$(mktemp -d)
+    qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
+    sed -i "s#^| $tmp/repo | $QB | o/r |\$#| $tmp/repo | $QB |#" "$tmp/queue.md"
+    assert_eq "chain-nwo none: cell removed" "" "$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")"
+    q2=$(git -C "$tmp/origin" rev-parse "$QB")
+    assert_eq "chain-nwo none: exit 0" 0 "$(run_chain "$tmp")"
+    assert_eq "chain-nwo none: not pushed" "$q2" "$(git -C "$tmp/origin" rev-parse "$QB")"
+    assert_eq "chain-nwo none: row stopped" stopped "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
+    assert_eq "chain-nwo none: notice names the missing cell" yes \
+        "$(grep -qF 'repo nwo not recorded in ## Story Branches' "$tmp/chain.txt" && echo yes || echo no)"
+    assert_eq "chain-nwo none: stopped event" 1 "$(grep -c queue_chain_stopped "$tmp/events.jsonl" || true)"
+    rm -rf "$tmp"
+}
+
 # N1-447 chain of 3: rebasing Q2 moves the Head of every queue waiting on Q2 to Q2's new tip; Base stays the old tip,
 # so Q3's later --onto drops exactly the commits it inherited from Q2.
 test_queue_chain_three() {
@@ -1247,6 +1272,7 @@ test_queue_held_released_after_runner_merge
 test_queue_integration_snapshot
 test_queue_chain_rebase
 test_queue_chain_stops
+test_queue_chain_recorded_nwo
 test_queue_chain_three
 test_queue_chain_resume
 test_queue_chain_bound
