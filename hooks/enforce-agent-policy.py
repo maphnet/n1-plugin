@@ -1158,15 +1158,14 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     if c[0] in _POINTER_MUTATORS:
         if "active-run" in j or "preamble.sh" in j:  # N1-824: covers --target-directory= and $N1_HOME/.. spellings
             return True
-        # N1-824 SEC-7: option-attached target directory (`--target-directory=D`, `-tD`) is an operand too
-        ops += [re.sub(r"^(?:--target-directory=|-t)", "", w) for w in c[1:] if re.match(r"--target-directory=|-t.", w)]
-        return any(_names_home(o, names) for o in ops)
+        # N1-824 SEC-7/CR-5: option-attached target dirs (`-tD`, `-vtD`, `--target=D`, `--t=D`) are not parsed; test every word
+        return any(_names_home(o, names) for o in c[1:])
     if c[0] == "sed":
         if "preamble.sh" in j:  # N1-824: no worker sed over the trampoline (-i, --in-place, w command)
             return True
         if any(re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], ("preamble.sh",)) for o in ops):  # glob-spelled target
             return True
-        return "active-run" in j and re.search(r"\s(?:-\w*i|--in-place)|[wW]\s", j) is not None  # SEC-6: linear, no overlapping quantifiers; "active-run" gate ties it to the pointer
+        return "active-run" in j and re.search(r"\s(?:-\w*i|--i)|[wW](?![\w-])|[wW]active-run", j) is not None  # SEC-6/SEC-9: linear, fixed-width alternatives (w<file>, 1w<file>, --i prefixes of --in-place); "active-run" gate ties it to the pointer
     if c[0] == "find":
         if _FIND_WRITE_RE.search(j) is None:
             return False

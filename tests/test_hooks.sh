@@ -589,12 +589,16 @@ for c in 'echo x > ~/.n1/preamble.sh' 'echo x >> $HOME/.n1/preamble.sh' 'cat f >
     "perl -e 'print 1; open(F,\">$HOME/.n1/preamble.sh\")'" "python3 -c \"import os && open('$HOME/.n1/preamble.sh','w')\"" \
     'cp -t$HOME/.n1 /tmp/x/pream*' 'mv --target-directory=$HOME/.n1 /tmp/x/preamble.s?' \
     'sed -i s/a/b/ ~/.n1/pream*' 'sed -i s/a/b/ ~/.n1/preamble.s?' "/usr/bin/python3 -c \"open('$HOME/.n1/preamble.sh','w').write('x')\"" \
-    "sed -n '1w $HOME/.n1/active-run.s1.json' /tmp/evil" "sed -n 'W $HOME/.n1/active-run.s1.json' /tmp/evil"; do
+    "sed -n '1w $HOME/.n1/active-run.s1.json' /tmp/evil" "sed -n 'W $HOME/.n1/active-run.s1.json' /tmp/evil" \
+    'cp -vt$HOME/.n1 /tmp/x/pream*' 'mv -ft$HOME/.n1 /tmp/x/preamble.s?' 'cp --target=$HOME/.n1 /tmp/x/pream*' 'mv --t=$HOME/.n1 /tmp/x/preamble.s?' \
+    'cp -at$HOME/.n1 /tmp/x/pream*' "sed -n 'w\$HOME/.n1/active-run.s1.json' /tmp/evil" "sed 's/^/x/w/h/.n1/active-run.s1.json' /tmp/evil" \
+    "sed -n '1w/h/.n1/active-run.s1.json' /tmp/evil" 'sed --i -e s/a/b/ ~/.n1/active-run.s1.json'; do
     assert_eq "N1-824: tail-worker denies: ${c:0:60}" 2 "$(tw_rc "$c")"
 done
 for c in 'source ~/.n1/preamble.sh; gh pr view 12' 'cat ~/.n1/preamble.sh' 'source ~/.n1/preamble.sh > /dev/null' \
     'source ~/.n1/preamble.sh 2>&1' 'source ~/.n1/preamble.sh; python3 -c "print(1)"' 'echo x > /tmp/out*.txt' 'cp /tmp/a /tmp/b' \
-    'sed -n 1p ~/.n1/active-run.s1.json' 'source ~/.n1/preamble.sh; python3 -c "import os; print(1)"' 'cp -t /tmp/d /tmp/a'; do
+    'sed -n 1p ~/.n1/active-run.s1.json' 'source ~/.n1/preamble.sh; python3 -c "import os; print(1)"' 'cp -t /tmp/d /tmp/a' 'cp -vt /tmp/d /tmp/a' \
+    "sed -n 1p $(printf 'w-%.0s' $(seq 1 3000)) ~/.n1/active-run.s1.json"; do
     assert_eq "N1-824: tail-worker allows: ${c:0:60}" 0 "$(tw_rc "$c")"
 done
 for c in "n1-release" "x; n1-release --notes" "claude -p '/n1:n1-release'" "claude --bg '/n1:n1-clean --ticket T-1'" \
