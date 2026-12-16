@@ -162,6 +162,11 @@ if grep -qF 'and any other `review:` value (`REVIEW_REQUIRED`, empty) continues'
 ADMIN_KEY=true MSS=BLOCKED RD=CHANGES_REQUESTED pre
 has "pre: review decision printed" "review:CHANGES_REQUESTED"
 if grep -qF 'has a changes-requested review; N1 does not admin-merge over it.' <<<"$BL" && grep -qF '`review:CHANGES_REQUESTED`' <<<"$BL"; then ok "3.1: BLOCKED + admin:yes + CHANGES_REQUESTED stops"; else no "3.1: CHANGES_REQUESTED stop text"; fi
+# N1-848: the CHANGES_REQUESTED stop applies in any state: the inputs it keys on reach the model for non-BLOCKED states.
+ADMIN_KEY=true MSS=CLEAN RD=CHANGES_REQUESTED pre
+has "pre: CLEAN + CHANGES_REQUESTED prints state" "state:CLEAN"
+has "pre: CLEAN + CHANGES_REQUESTED prints review" "review:CHANGES_REQUESTED"
+if grep -qF '`review:CHANGES_REQUESTED` with `admin:yes`, in any `state:` → "PR #<n> has a changes-requested review' "$MF" && ! grep -qF '`state:BLOCKED` with `admin:yes` and `review:CHANGES_REQUESTED`' "$MF"; then ok "3.1: CHANGES_REQUESTED stop is state-independent"; else no "3.1: CHANGES_REQUESTED stop is state-independent"; fi
 mkdir -p "$T/wf/.github/workflows" "$T/nowf"; echo "on: pull_request" > "$T/wf/.github/workflows/ci.yml"
 mkdir -p "$T/pu/.github/workflows"; echo "on: push" > "$T/pu/.github/workflows/ci.yml"
 for d in wf pu nowf; do git init -q "$T/$d"; done
