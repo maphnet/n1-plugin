@@ -588,6 +588,7 @@ for c in 'echo x > ~/.n1/preamble.sh' 'echo x >> $HOME/.n1/preamble.sh' 'cat f >
     "python3 -c \"import os; open(os.path.expanduser('~/.n1/preamble.sh'),'w').write('x')\"" \
     "perl -e 'print 1; open(F,\">$HOME/.n1/preamble.sh\")'" "python3 -c \"import os && open('$HOME/.n1/preamble.sh','w')\"" \
     'cp -t$HOME/.n1 /tmp/x/pream*' 'mv --target-directory=$HOME/.n1 /tmp/x/preamble.s?' \
+    'sed -i s/a/b/ ~/.n1/pream*' 'sed -i s/a/b/ ~/.n1/preamble.s?' "/usr/bin/python3 -c \"open('$HOME/.n1/preamble.sh','w').write('x')\"" \
     "sed -n '1w $HOME/.n1/active-run.s1.json' /tmp/evil" "sed -n 'W $HOME/.n1/active-run.s1.json' /tmp/evil"; do
     assert_eq "N1-824: tail-worker denies: ${c:0:60}" 2 "$(tw_rc "$c")"
 done

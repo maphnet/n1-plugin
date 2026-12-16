@@ -571,7 +571,7 @@ WORKER_PROGRAMS = frozenset(_PR_N1_DENIED | _POINTER_MUTATORS | {"n1_review_pin"
 _WORKTREE_RM_RE = re.compile(r"git\s+(?:(?:-[cC]\s+\S+|--[\w-]+=\S+)\s+)*(?:worktree\s+(?:rm|remove)|branch\s+(?:-\w*[dD]\w*|--delete))\b")
 _POINTER_REDIR_RE = re.compile(r">[|&]?\s*[^\s;&|>]*(?:active-run|preamble\.sh)")  # pointer or preamble trampoline (N1-824); no overlapping quantifiers: linear (SEC-6)
 _REDIR_TARGET_RE = re.compile(r">[|&]?\s*([^\s;&|>]*[*?\[][^\s;&|>]*)")  # N1-824 CR-1: glob-spelled redirect target
-_PREAMBLE_WRITER_RE = re.compile(r"(?:^|\s)(?:python[\w.]*|perl|ruby|node(?:js)?|[gm]?awk|curl|wget)\s")  # N1-824 CR-2: stage that can write a file
+_PREAMBLE_WRITER_RE = re.compile(r"(?:^|[\s/])(?:python[\w.]*|perl|ruby|node(?:js)?|[gm]?awk|curl|wget)\s")  # N1-824 CR-2: stage that can write a file
 _SEP_KEEP_RE = re.compile(r"([;&|\n])")
 _SHELLS = {"sh", "bash", "rbash", "dash", "zsh", "ksh", "source", "."}
 _INTERPS = {"perl", "ruby", "node", "nodejs", "awk", "gawk", "mawk", "claude"}
@@ -1163,6 +1163,8 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
         return any(_names_home(o, names) for o in ops)
     if c[0] == "sed":
         if "preamble.sh" in j:  # N1-824: no worker sed over the trampoline (-i, --in-place, w command)
+            return True
+        if any(re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], ("preamble.sh",)) for o in ops):  # glob-spelled target
             return True
         return "active-run" in j and re.search(r"\s(?:-\w*i|--in-place)|[wW]\s", j) is not None  # SEC-6: linear, no overlapping quantifiers; "active-run" gate ties it to the pointer
     if c[0] == "find":
