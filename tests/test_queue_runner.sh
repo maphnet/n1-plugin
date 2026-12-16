@@ -329,6 +329,83 @@ EOF
     assert_eq "retry: no queue" "1|No queue runs found." "$rc|$out"
 }
 
+# N1-344 (SEC-5): retry holds <queue dir>/.retrying from its runner-alive check through its last write.
+# Bugs caught: a retry writes while another retry holds the claim; a stale claim (killed retry) wedges retries forever;
+# a runner that starts during the slow Orca guard (seen only in $q.lock) is missed and queue.md is written under it;
+# the claim leaks on success or refusal; a closing queue is retried; the helper ignores the 10-minute stale rule.
+test_queue_retry_claim() {
+    local tmp q h d rc out rp _g; source "$REPO_ROOT/lib/orca-queue.sh"   # before the RETURN trap: sourcing fires it
+    _g=$(declare -f n1_orca_identity_guard)   # restored by eval below: re-sourcing mid-test would fire the RETURN trap
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    q="$tmp/queue/q1/queue.md"; h="$tmp/h"; d="${q%/*}"; mkdir -p "$d" "$h/queue/sentinels"
+    cat > "$q" <<EOF
+---
+queue_id: q1
+run_id: R1
+step: halted
+---
+## Plan
+| # | Ticket | Title | Repo | N1 Home | Model | Status | Reason |
+|---|--------|-------|------|---------|-------|--------|--------|
+| 1 | T-1 | Fix A | /r | $h | opus | failed | boom |
+| 2 | T-2 | Fix B | /r | $h | opus | failed | boom |
+EOF
+    cp "$q" "$tmp/orig.md"
+    _same() { cmp -s "$q" "$tmp/orig.md" && echo same || echo changed; }
+    _claim() { [ -d "$d/.retrying" ] && echo held || echo free; }
+    n1_orca_liveness() { :; }
+    : > "$d/.ask-T-1"
+    # Helper: fresh marker counts, stale or missing does not.
+    assert_eq "retrying: missing" "1" "$(n1_queue_retrying "$d"; echo $?)"
+    mkdir "$d/.retrying"
+    assert_eq "retrying: fresh" "0" "$(n1_queue_retrying "$d"; echo $?)"
+    touch -d '11 minutes ago' "$d/.retrying"
+    assert_eq "retrying: stale" "1" "$(n1_queue_retrying "$d"; echo $?)"
+    # AC2: a fresh claim held by another process: refused, nothing written, the other claim kept.
+    touch "$d/.retrying"
+    rc=0; out=$(HOME="$tmp" n1_queue_retry "$q" T-1 2>&1) || rc=$?
+    assert_eq "retry-claim: held claim refused, nothing written" "1|yes|same|yes|held" \
+        "$rc|$(grep -qF 'another retry' <<< "$out" && echo yes || echo no)|$(_same)|$([ -e "$d/.ask-T-1" ] && echo yes || echo no)|$(_claim)"
+    # Closing queue: refused before any claim.
+    rmdir "$d/.retrying"; mkdir "$d/.closing"
+    rc=0; out=$(HOME="$tmp" n1_queue_retry "$q" T-1 2>&1) || rc=$?
+    assert_eq "retry-claim: closing queue refused" "1|yes|same|free" \
+        "$rc|$(grep -qF 'is closing' <<< "$out" && echo yes || echo no)|$(_same)|$(_claim)"
+    rmdir "$d/.closing"
+    # Runner seen only in $q.lock (frontmatter pid empty) before the first check: refused, claim released.
+    bash -c 'sleep 30; :' "$REPO_ROOT/scripts/n1-queue-run.sh" "$q" >/dev/null 2>&1 & rp=$!
+    printf '%s\n' "$rp" > "$q.lock"
+    rc=0; HOME="$tmp" n1_queue_retry "$q" T-1 >/dev/null 2>&1 || rc=$?
+    assert_eq "retry-claim: lock-only runner refused, claim released" "1|same|free" "$rc|$(_same)|$(_claim)"
+    kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null || true; rm -f "$q.lock"
+    # Race: a runner takes $q.lock during the Orca guard (inside the check-to-write window). Retry refuses, writes nothing.
+    n1_orca_identity_guard() {
+        bash -c 'sleep 30; :' "$REPO_ROOT/scripts/n1-queue-run.sh" "$q" >/dev/null 2>&1 &
+        printf '%s\n' "$!" > "$q.lock"; echo task-1
+    }
+    rc=0; out=$(HOME="$tmp" n1_queue_retry "$q" T-1 2>&1) || rc=$?
+    assert_eq "retry-claim: runner started mid-retry refused, nothing written" "1|yes|same|yes|free" \
+        "$rc|$(grep -qF 'started running' <<< "$out" && echo yes || echo no)|$(_same)|$([ -e "$d/.ask-T-1" ] && echo yes || echo no)|$(_claim)"
+    kill "$(cat "$q.lock")" 2>/dev/null; rm -f "$q.lock"
+    # Claim lost during the guard (another party removed it as stale): refused, nothing written.
+    n1_orca_identity_guard() { rmdir "$d/.retrying"; echo task-1; }
+    rc=0; out=$(HOME="$tmp" n1_queue_retry "$q" T-1 2>&1) || rc=$?
+    assert_eq "retry-claim: lost claim refused, nothing written" "1|yes|same" \
+        "$rc|$(grep -qF 'claim' <<< "$out" && echo yes || echo no)|$(_same)"
+    eval "$_g"   # real guard back, worker list still stubbed empty
+    # Stale claim (killed retry): taken over, retry succeeds, claim released.
+    mkdir "$d/.retrying"; touch -d '11 minutes ago' "$d/.retrying"
+    rc=0; HOME="$tmp" n1_queue_retry "$q" T-1 >/dev/null 2>&1 || rc=$?
+    assert_eq "retry-claim: stale claim taken over, success, released" "0|pending|free" "$rc|$(plan_cell "$q" 1 8)|$(_claim)"
+    # Plain success releases the claim too.
+    rc=0; HOME="$tmp" n1_queue_retry "$q" T-2 >/dev/null 2>&1 || rc=$?
+    assert_eq "retry-claim: success releases claim" "0|pending|free" "$rc|$(plan_cell "$q" 2 8)|$(_claim)"
+    # Refusal after the claim (row not failed) releases it.
+    rc=0; HOME="$tmp" n1_queue_retry "$q" T-2 >/dev/null 2>&1 || rc=$?
+    assert_eq "retry-claim: refusal releases claim" "1|free" "$rc|$(_claim)"
+    unset -f n1_orca_liveness; source "$REPO_ROOT/lib/orca-queue.sh"
+}
+
 # N1-617 AC1/AC5: --add gate. Bugs caught: a planned/done/halted/interrupted/story/closing/stopping/draining queue
 # accepted; a live list queue refused.
 test_add_gate() {
@@ -3441,6 +3518,7 @@ test_story_base
 test_story_bg_settings
 test_row_status
 test_queue_retry
+test_queue_retry_claim
 test_add_gate
 test_add_active_ids
 test_add_stage
