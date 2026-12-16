@@ -25,14 +25,24 @@ Call `mcp__<mcp>__jcm_searchIssues` with JQL `project = <project> AND labels = "
 
 With a non-empty `service_clause`, run a second search with the same JQL, `labels = "<service_label>"` in place of the service clause, and the same maxResults and paging; its failure after retries also **STOPs**. Its keys from all pages form LABEL_KEYS. Then keep a result only if its title starts with `<service_name> |` (case-insensitive, any whitespace around `|`) or its key is in LABEL_KEYS: the Service filter of `<N1_ROOT>/skills/n1-queue/steps/goal.md` § Pool, because `summary ~` matches loosely.
 
-**Batch mode** (a return from Step 7; `run.txt` exists): run the fence below and drop every key it prints from the results, after the key-format and service filters. Then skip Steps 3-5 and go to Step 6. No result left in batch mode: go to Step 7 § End. A **STOP** in this step in batch mode first prints `Refined so far: <refined keys of run.txt>` and deletes `run.txt` (`rm -f "$N1_HOME/refine/pick/run.txt"`).
+**Batch mode** (a return from Step 7; `run.txt` exists; never re-run Step 1, it wipes `run.txt`): first re-derive the Step 1 values and the Input step flags with the first fence below (the Step 1 echo lines without the pick-dir wipe; `all=` and `investigate=` are `ALL` and `INVESTIGATE`). Then run the second fence and drop every key it prints from the results, after the key-format and service filters. Then skip Steps 3-5 and go to Step 6. No result left in batch mode: go to Step 7 § End. A **STOP** in this step in batch mode first prints `Refined so far: <refined keys of run.txt>` and deletes `run.txt` (`rm -f "$N1_HOME/refine/pick/run.txt"`).
+
+```bash
+source ~/.n1/preamble.sh
+source "$N1_ROOT/lib/groom.sh"
+echo "mcp=$(n1_config_val '.tracker.mcp') project=$(n1_config_val '.tracker.projectKey')"
+echo "service_name=$(n1_config_val '.ticketTagging.service' | tr -d '\000-\037') service_label=$(n1_tag_label)"
+echo "todo_status=$(n1_config_val '.tracker.statuses.todo' | tr -d '\000-\037')"
+echo "service_clause=$(n1_groom_service_clause)"
+grep '^flags ' "$N1_HOME/refine/pick/run.txt"
+```
 
 ```bash
 source ~/.n1/preamble.sh
 grep '^attempted ' "$N1_HOME/refine/pick/run.txt" 2>/dev/null | cut -d' ' -f2
 ```
 
-No result left: say "No open tickets labeled need-refine. Pass --all to include in-progress tickets, run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]."; with `ALL=true`: "No non-Done tickets labeled need-refine. Run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]." **STOP.**
+Outside batch mode: no result left: say "No open tickets labeled need-refine. Pass --all to include in-progress tickets, run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]."; with `ALL=true`: "No non-Done tickets labeled need-refine. Run /n1:n1-groom to label REFINE tickets, or pass ticket IDs: /n1:n1-refine <ID> [<ID>...]." **STOP.**
 
 ## Step 3: Rows
 
@@ -65,7 +75,7 @@ Headless (`N1_HEADLESS=1`): print "Headless run: nothing was refined." **STOP.**
 `<B>` = the first 5 keys of the table, or all of them when the table has 5 or fewer. Ask the user one question, following `<N1_ROOT>/references/question-format.md`. More than 5 rows:
 
     Refine which tickets?
-    1 — All <N>, in batches of 5 (Recommended): refine every ticket in the table, 5 at a time, without asking between batches; list refines of 5-8 tickets peaked at 235K-265K context against an autocompact trigger near 287K, and 2-5 tickets stay below that peak (ticket N1-651, audit 2026-11-26); `run.txt` keeps the batch state across a compaction
+    1 — All <N>, in batches of 5 (Recommended): refine every ticket in the table, 5 at a time, without asking between batches; list refines of 5-8 tickets peaked at 235K-265K context against an autocompact trigger near 287K, and 2-5 tickets stay below that peak (ticket N1-651, audit 2026-11-26); `run.txt` keeps the batch state across a compaction; reply stop to any question to end after the current batch
     2 — First 5: refine <B keys> now, then the queue question; works when one batch is enough for this session
     3 — Choose: works when other tickets in the table matter more; reply with up to 10 keys from the table
     4 — Cancel: works when nothing should be refined now
@@ -85,6 +95,7 @@ Headless (`N1_HEADLESS=1`): print "Headless run: nothing was refined." **STOP.**
 ```bash
 source ~/.n1/preamble.sh
 : > "$N1_HOME/refine/pick/run.txt"
+printf 'flags all=%s investigate=%s\n' <ALL: true|false> <INVESTIGATE: true|false> >> "$N1_HOME/refine/pick/run.txt"
 ```
 
 ## Step 6: Hand-off
@@ -115,7 +126,7 @@ set -- <REFINED IDs of this batch>
 for k in "$@"; do [[ $k =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] && printf 'refined %s\n' "$k" >> "$N1_HOME/refine/pick/run.txt"; done
 ```
 
-**After a compaction inside a batch:** the current batch is the `attempted` keys after the last `batch` line of `run.txt`. Continue it with `00-list.md`; answers given before the compaction may be lost and are asked again (analyses stay in `memory/<ID>/refine/analysis.md`).
+**After a compaction inside a batch:** the current batch is the `attempted` keys after the last `batch` line of `run.txt`; the `flags` line holds `ALL` and `INVESTIGATE` and Step 2 re-derives the config values. Continue it with `00-list.md`; answers given before the compaction may be lost and are asked again (analyses stay in `memory/<ID>/refine/analysis.md`).
 
 ### End
 

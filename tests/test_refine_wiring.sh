@@ -677,6 +677,13 @@ before "N1-849: headless STOP precedes the question" 'Headless run: nothing was 
 has "N1-849: list Step 10 returns to pick Step 7 in batch mode" 'return to `00-pick.md` Step 7' skills/n1-refine/steps/00-list.md
 before "N1-849: batch return precedes the Queue offer" 'return to `00-pick.md` Step 7' '**Queue offer:**' skills/n1-refine/steps/00-list.md
 has "N1-849: list header names batch mode" '**Batch mode** (`$N1_HOME/refine/pick/run.txt` exists' skills/n1-refine/steps/00-list.md
+has "N1-849: Step 2 batch mode re-derives config without Step 1" 'never re-run Step 1, it wipes `run.txt`' "$PK"
+has "N1-849: flags line recorded" "printf 'flags all=%s investigate=%s" "$PK"
+has "N1-849: Step 2 reads flags line" "grep '^flags ' \"\$N1_HOME/refine/pick/run.txt\"" "$PK"
+has "N1-849: generic no-result text is outside batch mode" 'Outside batch mode: no result left: say' "$PK"
+has "N1-849: option 1 names the stop reply" 'reply stop to any question to end after the current batch' "$PK"
+has "N1-849: list STOP prints refined so far" 'first prints `Refined so far: <refined keys of run.txt>`' skills/n1-refine/steps/00-list.md
+has "N1-849: list Cancel prints refined so far" 'batch mode: print `Refined so far: <refined keys of run.txt>`' skills/n1-refine/steps/00-list.md
 
 line_has "N1-711: readiness write drops need-refine" '§ Readiness label' 'need-refine' skills/n1-refine/steps/03-write.md
 

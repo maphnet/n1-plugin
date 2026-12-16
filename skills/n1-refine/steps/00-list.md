@@ -1,6 +1,6 @@
 <!-- Purpose: list mode (2+ tickets): order by links among the listed tickets, show the order, analyze every ticket first (solution-architects parallel per wave), triage stale tickets for drop, ask shared questions once, write each block, report (Steps 1-10). -->
 
-List mode runs when the Input step resolved two or more IDs into `IDS` (user order, duplicates dropped). More than 10: say "n1-refine takes at most 10 tickets per run; split the list." **STOP.** Hold `IDS`, `AFTER`, `ORDER` and `OUTCOMES` in this session; write no file for them. **Scope of a stop:** a **STOP**, "refine ends here", a Redirect or a failed check (`exit 1`) inside `01-fetch.md`, `02-loop.md` or `03-write.md` ends only the current ticket. Record its outcome, take it out of the run and go on with the other tickets: one skipped or failed ticket does not stop the rest. **Batch mode** (`$N1_HOME/refine/pick/run.txt` exists, started by `00-pick.md`): `IDS`, `ORDER` and `OUTCOMES` hold one batch of 1 to 5 tickets; the run's refined list lives in `run.txt`. A **STOP** that ends the whole list also deletes `run.txt` (`rm -f "$N1_HOME/refine/pick/run.txt"`).
+List mode runs when the Input step resolved two or more IDs into `IDS` (user order, duplicates dropped). More than 10: say "n1-refine takes at most 10 tickets per run; split the list." **STOP.** Hold `IDS`, `AFTER`, `ORDER` and `OUTCOMES` in this session; write no file for them. **Scope of a stop:** a **STOP**, "refine ends here", a Redirect or a failed check (`exit 1`) inside `01-fetch.md`, `02-loop.md` or `03-write.md` ends only the current ticket. Record its outcome, take it out of the run and go on with the other tickets: one skipped or failed ticket does not stop the rest. **Batch mode** (`$N1_HOME/refine/pick/run.txt` exists, started by `00-pick.md`): `IDS`, `ORDER` and `OUTCOMES` hold one batch of 1 to 5 tickets; the run's refined list lives in `run.txt`. A **STOP** that ends the whole list first prints `Refined so far: <refined keys of run.txt>`, then deletes `run.txt` (`rm -f "$N1_HOME/refine/pick/run.txt"`).
 
 ## Step 1: Tracker Gate
 
@@ -38,7 +38,7 @@ No recommendation. The options are equivalent given the available evidence; sele
 2 — Enter an order: type every key of `IDS` once, in order; works when you know the right sequence
 3 — Cancel: refine nothing; works when the links should be fixed first
 
-Cancel: say "Nothing refined." **STOP.**
+Cancel: say "Nothing refined." **STOP.** (batch mode: print `Refined so far: <refined keys of run.txt>` and delete `run.txt` first, as in Scope of a stop)
 
 ## Step 4: Order
 
