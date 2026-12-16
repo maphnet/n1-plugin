@@ -6,7 +6,7 @@ Read from `steps/fix.md` (**Cap gate**, the FAIL contract fence, **Exhausted**) 
 
 `n1_review_fix_gate` (lib/config.sh) decides every FAIL cycle; never override it. Budget: `review.maxFixAttempts` FAIL fix cycles (default 3; a configured value is the upper bound). Cycle 1 always runs. Cycle N+1 runs only when the re-review after cycle N resolved at least one blocking finding (a `resolved`, `withdrawn`, `downgraded` or `oos` row in bucket N of `fingerprints.jsonl`), no blocking finding is `carried` with age 2 or more (open after two fix cycles), and the developer met § Contract. The rule is the same in interactive, headless and queue runs: an allowed cycle never asks. Each gate call appends `{"cycle":N,"decision":"allow|deny","reason":"..."}` to `memory/<ID>/fix-gate.jsonl`. Reasons: `first`, `progress`, `cap`, `no-progress`, `carried`, `contract`, `no-data` (no state rows: unknown progress never buys a cycle), `counter`. The fix step's last block passes `n1_review_fix_outcome` (gate log plus per-round finding states) to `n1_step_end`; never write either file yourself.
 
-**Blocking set** (`n1_review_blocking_ids`, lib/fingerprints.sh; equal to the FAIL dispatch scope): Critical/High; every `[RULE-N]`; every non-TQ Medium except ` (pre-existing)`; every non-Low `[SEC-N]` (and `[CX-N]` titled ` (security)`) except ` (pre-existing)`.
+**Blocking set** (`n1_review_blocking_ids`, lib/fingerprints.sh; equal to the FAIL dispatch scope): Critical/High; every `[RULE-N]`; every non-TQ Medium except ` (pre-existing)`; every non-Low `[SEC-N]` (and `[CX-N]` titled ` (security)`) except ` (pre-existing)`. A `[CX-N]` is never ` (pre-existing)` (N1-520).
 
 ## Contract
 
