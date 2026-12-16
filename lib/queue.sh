@@ -1938,7 +1938,10 @@ n1_queue_retry() {
     if [ -d "$dir/.retrying" ] && ! n1_queue_retrying "$dir"; then
         if mv -T -- "$dir/.retrying" "$dir/.retrying.stale.$$" 2>/dev/null; then
             if [ -n "$(find "$dir/.retrying.stale.$$" -maxdepth 0 -type d -mmin -10 2>/dev/null)" ]; then
-                mv -T -- "$dir/.retrying.stale.$$" "$dir/.retrying" 2>/dev/null || rmdir -- "$dir/.retrying.stale.$$" 2>/dev/null || true
+                # ponytail: the -e check narrows but does not close the window where a third concurrent retry creates a claim; upgrade path flock on $dir/.retrying.lock like _n1_queue_mail_locked
+                # best-effort: a leftover renamed claim only makes a later retry's mkdir fail and report
+                { [ ! -e "$dir/.retrying" ] && mv -T -- "$dir/.retrying.stale.$$" "$dir/.retrying" 2>/dev/null; } || rmdir -- "$dir/.retrying.stale.$$" 2>/dev/null || true
+            # best-effort: a leftover renamed claim only makes a later retry's mkdir fail and report
             else rmdir -- "$dir/.retrying.stale.$$" 2>/dev/null || true; fi
         fi
     fi
