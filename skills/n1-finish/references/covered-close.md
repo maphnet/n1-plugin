@@ -2,7 +2,7 @@
 
 A pending, `not needed (repo-only paths)` or n/a delivery never runs it. It never changes this ticket's close.
 
-Read from Step 4 only after this run's delivery gate recorded `- **Delivery:** succeeded (`. That happens only in the interactive Execute branch, after the user confirmed the deploy. `<ID>` is this ticket, `<SHA>` is the delivered merge SHA (03b's `<SHA>`), and `<verified | not verified>` is this run's verify result. The delivery of `<SHA>` shipped the whole tree at `<SHA>`, so every earlier merge that is an ancestor of it is deployed too. This procedure closes those other deploy-pending tickets. It never changes this ticket's own close.
+Read from Step 4 only after this run's delivery gate recorded `- **Delivery:** succeeded (`. That happens only in the interactive Execute branch, after the user confirmed the deploy. `<ID>` is this ticket, `<SHA>` is the delivered merge SHA (03b's `<SHA>`), and `<verified | not verified>` is this run's verify result. The delivery command ships `<SHA>~1..<SHA>` by default (base `HEAD~1`), so only a merge whose SHA is in that range is deployed too; older ancestors stay pending (N1-857). This procedure closes those other deploy-pending tickets. It never changes this ticket's own close.
 
 ## 1. Scan
 
@@ -11,7 +11,8 @@ source ~/.n1/preamble.sh
 ID="<ID>"; case "$ID" in ""|*[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
 X="<SHA>"; case "$X" in ""|*[!0-9a-f]*) echo sha:invalid; exit 1;; esac
 echo "fullauto:$(n1_fullauto_enabled)"
-n1_delivery_covered "$X" "$ID"
+B=$(git rev-parse --verify "$X~1^{commit}" 2>/dev/null)   # empty for a root commit: nothing is covered
+n1_delivery_covered "$X" "$ID" "$B"
 ```
 
 Each `<C> <merge-sha> ok` line is a covered ticket. Each `<C> <merge-sha> actions` line is excluded: its runbook still has unticked Deployment Actions, so it is reported and never closed here (resume it with `/n1:n1-finish <C>`). No `ok` and no `actions` line → print nothing, and record `Covered: none` for the Step 6 Report. Return to Step 4.

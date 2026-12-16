@@ -211,10 +211,11 @@ test_runbook_never_executes() {
 
 # --- N1-528: covered deploy_pending tickets ---------------------------------------
 test_covered() {
-    local repo="$TMP/cov-repo" home="$TMP/cov-home" a b c14 c15 x side out exp before after nf_before nf_after
+    local repo="$TMP/cov-repo" home="$TMP/cov-home" r0 a b c14 c15 x side out exp before after nf_before nf_after
     export GIT_CEILING_DIRECTORIES="$TMP"
     g() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
     git init -q -b main "$repo"
+    g commit -q --allow-empty -m 'R0 root'; r0=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'A [T-1] [T-8] [T-9] [T-16] [T-7-old] bad.id T-130 [T-6]'; a=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'B (OWN) T-2 [T-4]'; b=$(g rev-parse HEAD)
     g commit -q --allow-empty -m 'T-14 id at the start of the message'; c14=$(g rev-parse HEAD)
@@ -253,7 +254,7 @@ test_covered() {
 
     before=$(cat "$home"/memory/*/overview.md "$home"/memory/*/runbook.md | cksum)
     nf_before=$(find "$home" | wc -l)
-    out=$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN | LC_ALL=C sort)
+    out=$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN "$r0" | LC_ALL=C sort)
     exp=$(printf '%s\n' "T-1 $a ok" "T-10 $x ok" "T-14 $c14 ok" "T-15 $c15 ok" "T-16 $a actions" "T-2 ${b:0:7} ok" "T-8 $a actions" "T-9 $a ok" | LC_ALL=C sort)
     assert_eq "covered: exact candidate set" "$exp" "$out"
     after=$(cat "$home"/memory/*/overview.md "$home"/memory/*/runbook.md | cksum)
@@ -262,15 +263,23 @@ test_covered() {
     assert_eq "covered: pure (no files created)" "$nf_before" "$nf_after"
 
     assert_eq "covered: own ID is listed when not excluded" "yes" \
-        "$(grep -q '^OWN ' <<<"$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x")" && echo yes || echo no)"
-    assert_eq "covered: malformed X -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x;rm" OWN)"
+        "$(grep -q '^OWN ' <<<"$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" "" "$r0")" && echo yes || echo no)"
+    assert_eq "covered: malformed X -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x;rm" OWN "$r0")"
     assert_eq "covered: unknown X -> nothing" "" \
-        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered 0123456789abcdef0123 OWN)"
-    assert_eq "covered: empty X -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered '' OWN)"
-    assert_eq "covered: outside a git repo -> nothing" "" "$(cd "$home" && N1_HOME="$home" n1_delivery_covered "$x" OWN)"
-    assert_eq "covered: empty N1_HOME -> nothing" "" "$(cd "$repo" && N1_HOME='' n1_delivery_covered "$x" OWN)"
+        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered 0123456789abcdef0123 OWN "$r0")"
+    assert_eq "covered: empty X -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered '' OWN "$r0")"
+    assert_eq "covered: outside a git repo -> nothing" "" "$(cd "$home" && N1_HOME="$home" n1_delivery_covered "$x" OWN "$r0")"
+    assert_eq "covered: empty N1_HOME -> nothing" "" "$(cd "$repo" && N1_HOME='' n1_delivery_covered "$x" OWN "$r0")"
     assert_eq "covered: earlier X covers fewer tickets" "T-1 $a ok" \
-        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$a" OWN | grep -v -e '^T-8 ' -e '^T-9 ' -e '^T-16 ')"
+        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$a" OWN "$r0" | grep -v -e '^T-8 ' -e '^T-9 ' -e '^T-16 ')"
+    # N1-857: the shipped range is base..X; older pending ancestors are not covered.
+    assert_eq "covered: base X~1 lists only the delivered commit (H1-172/H1-173 shape)" "T-10 $x ok" \
+        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN "$c15")"
+    assert_eq "covered: empty base -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN '')"
+    assert_eq "covered: missing base -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN)"
+    assert_eq "covered: malformed base -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN 'x;rm')"
+    assert_eq "covered: unknown base -> nothing" "" \
+        "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN 0123456789abcdef0123)"
     unset GIT_CEILING_DIRECTORIES
 }
 
@@ -643,7 +652,7 @@ test_wiring_covered() {
     assert_eq "covered wiring: Step 4 runs it only after a succeeded delivery" "yes" \
         "$(grep -qF 'recorded `- **Delivery:** succeeded (`' "$c4" && echo yes || echo no)"
     assert_eq "covered wiring: scan uses the helper with own ID excluded" "yes" \
-        "$(grep -qF 'n1_delivery_covered "$X" "$ID"' "$cc" && echo yes || echo no)"
+        "$(grep -qF 'n1_delivery_covered "$X" "$ID" "$B"' "$cc" && echo yes || echo no)"
     assert_eq "covered wiring: batch prompt skipped only under fullAuto" "yes" \
         "$(grep -qF 'n1_fullauto_enabled' "$cc" && echo yes || echo no)"
     assert_eq "covered wiring: skipped delivery steps disable the auto close" "yes" \

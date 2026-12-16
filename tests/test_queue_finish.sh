@@ -217,10 +217,11 @@ eq "K5: traversal refused" "|2" "$out|$rc"
 
 # C (N1-462): a queue-keyed pending delivery is never a covered ticket
 G="$T/g"; git init -q "$G"
+git -C "$G" -c user.email=t@t -c user.name=t -c commit.gpgSign=false commit -q --allow-empty -m "root"
 git -C "$G" -c user.email=t@t -c user.name=t -c commit.gpgSign=false commit -q --allow-empty -m "Queue q1-x: queued tickets (queue-q1-x, N1-9)"
 S=$(git -C "$G" rev-parse HEAD)
 for d in queue-q1-x N1-9; do mkdir -p "$N1_HOME/memory/$d"; printf -- '---\ndeploy_pending: true\ndeploy_merge_sha: %s\n---\n' "$S" > "$N1_HOME/memory/$d/overview.md"; done
-eq "C1: only the ticket is covered, never the queue key" "N1-9 $S ok" "$(cd "$G" && n1_delivery_covered "$S")"
+eq "C1: only the ticket is covered, never the queue key" "N1-9 $S ok" "$(cd "$G" && n1_delivery_covered "$S" "" "$(git rev-parse "$S~1")")"
 rm -rf "$N1_HOME/memory/queue-q1-x" "$N1_HOME/memory/N1-9"
 
 # F5 (N1-462): the deploy result reaches the child's ## Finish; default and one-line sanitizing
