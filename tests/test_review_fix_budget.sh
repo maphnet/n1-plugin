@@ -33,6 +33,17 @@ ids() { cut -f1 | tr '\n' ' ' | sed 's/ $//'; }
 eq "B1 blocking set: Critical/High, non-TQ Medium, non-Low SEC, any RULE, security CX; deduped" "CR-1 CR-2 SEC-1 RULE-1 CX-1" "$(n1_review_blocking_ids "$T/r.md" | ids)"
 eq "B2 row is id, severity, file, title" "CR-1|High|lib/a.sh|null deref" "$(n1_review_blocking_ids "$T/r.md" | head -1 | tr '\t' '|')"
 eq "B3 unreadable file returns 1" "1" "$(n1_review_blocking_ids "$T/none.md" >/dev/null; echo $?)"
+cat > "$T/r2.md" <<'EOF'
+### Verdict: FAIL
+- [CX-1] Medium lib/f.sh:5 — tagged (pre-existing)
+- [CX-2] High lib/g.sh:1 — sec tagged (security) (pre-existing)
+- [CX-3] Low lib/h.sh:1 — low tagged (pre-existing)
+- [SEC-1] Medium lib/d.sh:7 — old (pre-existing)
+- [CR-1] Medium lib/a.sh:1 — old (pre-existing)
+EOF
+eq "B4 a [CX-N] is never pre-existing: Medium and High stay blocking; SEC/CR pre-existing still excluded" "CX-1 CX-2" "$(n1_review_blocking_ids "$T/r2.md" | ids)"
+printf '%s\n' '### Verdict: FAIL' '- [CX-1] Medium a.sh:1 — x (security) (pre-existing)' '- [SEC-1] Medium a.sh:1 — y (pre-existing)' > "$T/h2.md"
+eq "B5 index count: (pre-existing) after (security) on a CX is not exempt" "1" "$(n1_review_blocking_index_count "$T/h2.md")"
 
 # ---- open statuses and age (D9) ----
 FPJ="$M/fingerprints.jsonl"; : > "$FPJ"
