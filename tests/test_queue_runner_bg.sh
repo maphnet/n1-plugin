@@ -1039,6 +1039,29 @@ EOF
     stop_fake_runner
 }
 
+# N1-344: a runner that takes its lock while n1_queue_retry holds a fresh .retrying claim must exit 3, release its lock
+# and not touch queue.md. Bugs caught: the runner ignores the claim (retry writes under a live runner); the exit leaves a
+# lock that blocks the next --run until it is judged stale.
+test_busy_retrying() {
+    local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/queue.md" <<EOF
+---
+step: planned
+run_id: R1
+queue_id: test-qr
+---
+## Plan
+| # | Ticket | Title | Repo | N1 Home | Model | Status | Reason |
+|---|--------|-------|------|---------|-------|--------|--------|
+EOF
+    cp "$tmp/queue.md" "$tmp/orig.md"
+    mkdir "$tmp/.retrying"
+    local exit_code=0
+    bash "$REPO_ROOT/scripts/n1-queue-run.sh" "$tmp/queue.md" > "$tmp/output.txt" 2>&1 || exit_code=$?
+    assert_eq "busy-retrying: exit 3, message, lock released, queue untouched" "3|yes|no|same" \
+        "$exit_code|$(grep -qF 'queue is being retried' "$tmp/output.txt" && echo yes || echo no)|$([ -e "$tmp/queue.md.lock" ] && echo yes || echo no)|$(cmp -s "$tmp/queue.md" "$tmp/orig.md" && echo same || echo changed)"
+}
+
 # N1-82 (a): an atomic lock, so two runners started together cannot both pass the busy guard.
 test_runner_lock() {
     local tmp; tmp=$(mktemp -d)
@@ -1406,6 +1429,7 @@ test_bg_relay_marker
 test_bg_timeout_race_terminal_overview
 test_bg_disclaimer
 test_busy_guard
+test_busy_retrying
 test_queue_interrupted
 test_queue_note_interrupt
 test_queue_digest_chain_states

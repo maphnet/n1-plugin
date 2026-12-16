@@ -1828,6 +1828,12 @@ n1_queue_relay_active() {
     [ -n "$(find "$1/.relay-$2" -mmin -2 2>/dev/null)" ]
 }
 
+n1_queue_retrying() {
+    # Usage: n1_queue_retrying <queue-dir> — N1-344: exit 0 while n1_queue_retry's claim <queue-dir>/.retrying is under
+    # 10 minutes old. Older claims belong to a killed retry and are ignored (and taken over by the next retry).
+    [ -n "$(find "$1/.retrying" -maxdepth 0 -type d -mmin -10 2>/dev/null)" ]
+}
+
 n1_queue_runner_alive() {
     # Usage: n1_queue_runner_alive <pid> [<queue.md>] — N1-183: exit 0 when <pid> is a live queue
     # runner. kill -0 alone trusts a recycled pid; where /proc exists the NUL-split cmdline must carry
@@ -1913,13 +1919,54 @@ n1_queue_retry() {
     # failed/escalated to pending (Reason cleared) in a planned, halted, done or interrupted queue; drop the previous
     # attempt's markers and Orca identity (the next launch writes a fresh one); set a halted/done queue to step: run so
     # `--run <id>` resumes it through the interrupted-run path under the same run_id. Never starts the runner.
-    # Refuses (stderr, exit 1, nothing changed): invalid ticket id, no queue, live runner, another step, no row, or
-    # a row in another status.
-    local q="$1" t="$2" dir step row num st n1h task
+    # Refuses (stderr, exit 1, nothing changed): invalid ticket id, no queue, closing queue, another retry in progress,
+    # live runner, another step, no row, or a row in another status.
+    # N1-344 (SEC-5): the liveness checks and all writes run under the claim <queue dir>/.retrying (atomic mkdir). The
+    # runner checks the claim right after taking $q.lock (scripts/n1-queue-run.sh), so either it sees the claim and exits,
+    # or the re-check before the first write sees its lock/pid and refuses (same Dekker shape as SEC-2 .closing).
+    # ponytail: a claim older than 10 minutes counts as stale; a retry stuck that long in the Orca guard can lose it, and
+    # the pre-write claim check then refuses only while the claim dir still exists.
+    local q="$1" t="$2" dir rc
     [[ "$t" =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]] || { echo "n1-queue: invalid ticket id: $t" >&2; return 1; }
     [ -n "$q" ] && [ -f "$q" ] || { echo "No queue runs found." >&2; return 1; }
     dir=$(dirname -- "$q")
-    if n1_queue_runner_alive "$(n1_read_frontmatter "$q" pid)" "$q"; then
+    # Loaded before the claim so nothing sourced later can interfere with it.
+    declare -F n1_orca_sentinel_rm >/dev/null || source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/orca-queue.sh" || return 1
+    [ ! -d "$dir/.closing" ] || { echo "n1-queue: queue $(n1_read_frontmatter "$q" queue_id) is closing" >&2; return 1; }
+    # Stale recovery and the claim mkdir run under one flock, so two retries cannot interleave a stale removal with a
+    # fresh claim. ponytail: without flock the removal is a plain rmdir and can race (rare; the claim goes stale in 10 minutes).
+    if ! _n1_queue_retry_claim "$dir"; then
+        if [ -d "$dir/.retrying" ]; then echo "n1-queue: another retry is in progress for $(n1_read_frontmatter "$q" queue_id)" >&2
+        else echo "n1-queue: could not mark $dir retrying" >&2; fi
+        return 1
+    fi
+    rc=0; _n1_queue_retry_claimed "$q" "$t" "$dir" || rc=$?
+    # A claim that stays blocks --run for up to 10 minutes: report it (a gone claim is fine) and fail a successful retry.
+    if ! rmdir -- "$dir/.retrying" 2>/dev/null && [ -d "$dir/.retrying" ]; then
+        echo "n1-queue: could not release $dir/.retrying; --run is blocked until it goes stale (10 minutes) or is removed" >&2
+        [ "$rc" -ne 0 ] || rc=1
+    fi
+    return "$rc"
+}
+
+_n1_queue_retry_claim_body() {
+    { [ ! -d "$1/.retrying" ] || n1_queue_retrying "$1" || rmdir -- "$1/.retrying" 2>/dev/null; } && mkdir -- "$1/.retrying" 2>/dev/null
+}
+
+_n1_queue_retry_claim() {
+    # Usage: _n1_queue_retry_claim <queue-dir> — drop a stale .retrying and mkdir a fresh one, atomically w.r.t. other retries.
+    if command -v flock >/dev/null 2>&1; then ( flock 9; _n1_queue_retry_claim_body "$1" ) 9>"$1/.retrying.lock"; else _n1_queue_retry_claim_body "$1"; fi
+}
+
+_n1_queue_retry_live() {
+    # Usage: _n1_queue_retry_live <queue.md> — exit 0 when a runner of this queue is live by frontmatter pid or $q.lock.
+    n1_queue_runner_alive "$(n1_read_frontmatter "$1" pid)" "$1" || n1_queue_runner_alive "$(cat "$1.lock" 2>/dev/null)" "$1"
+}
+
+_n1_queue_retry_claimed() {
+    # Usage: _n1_queue_retry_claimed <queue.md> <ticket> <queue-dir> — n1_queue_retry's body; caller holds .retrying.
+    local q="$1" t="$2" dir="$3" step row num st n1h task
+    if _n1_queue_retry_live "$q"; then
         echo "n1-queue: queue $(n1_read_frontmatter "$q" queue_id) is running; retry once it ends" >&2; return 1
     fi
     step=$(n1_read_frontmatter "$q" step)
@@ -1928,7 +1975,6 @@ n1_queue_retry() {
     [ -n "$row" ] || { echo "n1-queue: no row for $t" >&2; return 1; }
     IFS=$'\t' read -r num _ _ n1h _ st <<< "$row"
     case "$st" in failed|escalated) ;; *) echo "n1-queue: $t is ${st:-empty}, not failed or escalated" >&2; return 1 ;; esac
-    declare -F n1_orca_sentinel_rm >/dev/null || source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/orca-queue.sh" || return 1
     # SEC-1: the identity file, not the Runs row, says whether a worker may be live (launch keeps it on a worker-start
     # timeout, with an empty Runs Session). Retry drops that identity and its session pins, so refuse unless a readable
     # worker list shows no worker for its task still running (none listed = never started, as the runner decides).
@@ -1936,6 +1982,12 @@ n1_queue_retry() {
     task=$(n1_orca_identity_guard "$n1h" "$t" "$(n1_read_frontmatter "$q" orca_run_id)") || {
         echo "n1-queue: $t's previous worker may still be running; stop it first (/n1:n1-queue --stop)" >&2; return 1
     }
+    # N1-344: the guard calls the worker list (slow, external). Re-check here, with no external call before the first write:
+    # a runner that took its lock meanwhile is refused; one that takes it after this exits on the claim.
+    if _n1_queue_retry_live "$q"; then
+        echo "n1-queue: queue $(n1_read_frontmatter "$q" queue_id) started running; nothing changed" >&2; return 1
+    fi
+    [ -d "$dir/.retrying" ] || { echo "n1-queue: retry claim on $dir was lost (stale); nothing changed" >&2; return 1; }
     # Flip the step first so a failed write changes nothing; restore it if the row reset then fails.
     case "$step" in halted|done) n1_write_frontmatter "$q" step run || { echo "n1-queue: could not set step run on $q" >&2; return 1; } ;; esac
     n1_queue_row_status "$q" "$num" pending "" clear || { n1_write_frontmatter "$q" step "$step" || true; return 1; }

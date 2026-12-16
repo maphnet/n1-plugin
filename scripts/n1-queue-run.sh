@@ -59,6 +59,12 @@ if ! take_lock; then
 fi
 # n1_queue_close marks <queue dir>/.closing before its final liveness check; a runner that took the lock after that must not start.
 [ ! -d "$(dirname -- "$QUEUE")/.closing" ] || { echo "queue is being closed"; exit 3; }
+# N1-344: n1_queue_retry claims <queue dir>/.retrying before its liveness checks and holds it through its writes. A runner
+# that took the lock after that must not start; it drops its own lock (no EXIT trap yet) so the next --run is not blocked.
+if n1_queue_retrying "$(dirname -- "$QUEUE")"; then
+    [ "$(cat "$LOCK" 2>/dev/null)" != "$$" ] || rm -f "$LOCK"
+    echo "queue is being retried; start again in a moment"; exit 3
+fi
 # N1-333: exit trace. TERM/HUP/INT, or any exit while step is still run, leaves one runner.log line and one
 # queue_interrupted event (n1_queue_note_interrupt); halt_now and the normal end set step first and stay silent.
 # step and pid are kept for resume. nap() makes the poll sleeps interruptible; SIGKILL
