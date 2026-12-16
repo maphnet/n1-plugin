@@ -652,7 +652,45 @@ has "N1-711: YouTrack or no tickets names n1-groom" '/n1:n1-groom' "$PK"
 has "N1-711: cancel writes nothing" 'Cancelled. Nothing was refined or written.' "$PK"
 has "N1-711: two or more keys run through 00-list.md" 'skills/n1-refine/steps/00-list.md' "$PK"
 before "N1-711: question before hand-off" '## Step 5: Question' '## Step 6: Hand-off' "$PK"
-[ "$(grep -c '(Recommended)' "$PK" 2>/dev/null)" = 1 ] && echo "PASS: N1-711: exactly one Recommended option" || { echo "FAIL: N1-711: exactly one Recommended option"; FAIL=1; }
+# N1-849: two option lists (more than 5 rows; 5 or fewer), one (Recommended) each.
+[ "$(grep -c '(Recommended)' "$PK" 2>/dev/null)" = 2 ] && echo "PASS: N1-711/N1-849: one Recommended per option list" || { echo "FAIL: N1-711/N1-849: one Recommended per option list"; FAIL=1; }
+
+# --- N1-849: bare call with more than 5 tickets loops in batches of 5 until none are left
+has "N1-849: All option is option 1 and Recommended" '1 — All <N>, in batches of 5 (Recommended)' "$PK"
+has "N1-849: First 5 kept without label" '2 — First 5: refine <B keys> now' "$PK"
+has "N1-849: small table keeps First <B> Recommended" '1 — First <B> (Recommended)' "$PK"
+has "N1-849: All creates run.txt" ': > "$N1_HOME/refine/pick/run.txt"' "$PK"
+has "N1-849: Step 2 reads attempted keys" "grep '^attempted ' \"\$N1_HOME/refine/pick/run.txt\"" "$PK"
+has "N1-849: Step 2 empty in batch mode goes to End" 'No result left in batch mode: go to Step 7 § End' "$PK"
+has "N1-849: batch line printed" 'echo "Batch $n: $*"' "$PK"
+has "N1-849: batch keys key-format checked" '[[ $k =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]]' "$PK"
+has "N1-849: batch of one runs through 00-list.md" 'also when `IDS` holds one key' "$PK"
+before "N1-849: Step 7 follows Step 6" '## Step 6: Hand-off' '## Step 7: Batch Loop' "$PK"
+has "N1-849: loop returns to Step 2, never Step 1" 'go to Step 2 (never Step 1: it deletes `run.txt`)' "$PK"
+has "N1-849: refined lines appended" "printf 'refined %s\\n'" "$PK"
+has "N1-849: refined append is idempotent" 'grep -qxF "refined $k"' "$PK"
+has "N1-849: end summary line" 'Refined across <n> batches: <keys>' "$PK"
+has "N1-849: end uses the 00-list.md Queue offer" 'follow the **Queue offer** of `00-list.md` Step 10' "$PK"
+has "N1-849: run.txt deleted at end" 'rm -f "$N1_HOME/refine/pick/run.txt"' "$PK"
+has "N1-849: stop reply ends the loop" 'replied "stop"' "$PK"
+has "N1-849: headless STOP intact" 'Headless run: nothing was refined.' "$PK"
+before "N1-849: headless STOP precedes the question" 'Headless run: nothing was refined.' 'Refine which tickets?' "$PK"
+has "N1-849: list Step 10 returns to pick Step 7 in batch mode" 'return to `00-pick.md` Step 7' skills/n1-refine/steps/00-list.md
+before "N1-849: batch return precedes the Queue offer" 'return to `00-pick.md` Step 7' '**Queue offer:**' skills/n1-refine/steps/00-list.md
+has "N1-849: list batch mode comes from the pick step" '**Batch mode** (only when `00-pick.md` Step 6 told you "batch mode" in this invocation; never inferred from `$N1_HOME/refine/pick/run.txt`' skills/n1-refine/steps/00-list.md
+has "N1-849: explicit-ID run ignores a stale run.txt" 'an explicit-ID run ignores any existing `run.txt`' skills/n1-refine/steps/00-list.md
+has "N1-849: pick Step 6 hands batch mode to the list" 'follow it with `IDS` and the words "batch mode"' "$PK"
+line_has "N1-849: compaction recovery hands batch mode to the list" 'After a compaction inside a batch' 'the words "batch mode"' "$PK"
+line_has "N1-849: compaction recovery records written keys" 'After a compaction inside a batch' 'already written before the compaction with the Step 7 fence' "$PK"
+lacks "N1-849: no step branches on run.txt existence" '`run.txt` exists' skills/n1-refine
+has "N1-849: list stop reply is not an answer" 'A reply of exactly "stop" to any question of the batch is not an answer' skills/n1-refine/steps/00-list.md
+has "N1-849: Step 2 batch mode re-derives config without Step 1" 'never re-run Step 1, it wipes `run.txt`' "$PK"
+has "N1-849: flags line recorded" "printf 'flags all=%s investigate=%s" "$PK"
+has "N1-849: Step 2 reads flags line" "grep '^flags ' \"\$N1_HOME/refine/pick/run.txt\"" "$PK"
+has "N1-849: generic no-result text is outside batch mode" 'Outside batch mode: no result left: say' "$PK"
+has "N1-849: option 1 names the stop reply" 'reply stop to any question to end after the current batch' "$PK"
+has "N1-849: list STOP prints refined so far" 'first prints `Refined so far: <refined keys of run.txt>`' skills/n1-refine/steps/00-list.md
+has "N1-849: list Cancel prints refined so far" 'batch mode: print `Refined so far: <refined keys of run.txt>`' skills/n1-refine/steps/00-list.md
 
 line_has "N1-711: readiness write drops need-refine" '§ Readiness label' 'need-refine' skills/n1-refine/steps/03-write.md
 

@@ -1,6 +1,6 @@
 <!-- Purpose: list mode (2+ tickets): order by links among the listed tickets, show the order, analyze every ticket first (solution-architects parallel per wave), triage stale tickets for drop, ask shared questions once, write each block, report (Steps 1-10). -->
 
-List mode runs when the Input step resolved two or more IDs into `IDS` (user order, duplicates dropped). More than 10: say "n1-refine takes at most 10 tickets per run; split the list." **STOP.** Hold `IDS`, `AFTER`, `ORDER` and `OUTCOMES` in this session; write no file for them. **Scope of a stop:** a **STOP**, "refine ends here", a Redirect or a failed check (`exit 1`) inside `01-fetch.md`, `02-loop.md` or `03-write.md` ends only the current ticket. Record its outcome, take it out of the run and go on with the other tickets: one skipped or failed ticket does not stop the rest.
+List mode runs when the Input step resolved two or more IDs into `IDS` (user order, duplicates dropped). More than 10: say "n1-refine takes at most 10 tickets per run; split the list." **STOP.** Hold `IDS`, `AFTER`, `ORDER` and `OUTCOMES` in this session; write no file for them. **Scope of a stop:** a **STOP**, "refine ends here", a Redirect or a failed check (`exit 1`) inside `01-fetch.md`, `02-loop.md` or `03-write.md` ends only the current ticket. Record its outcome, take it out of the run and go on with the other tickets: one skipped or failed ticket does not stop the rest. **Batch mode** (only when `00-pick.md` Step 6 told you "batch mode" in this invocation; never inferred from `$N1_HOME/refine/pick/run.txt`, and an explicit-ID run ignores any existing `run.txt`, which may be stale or another session's): `IDS`, `ORDER` and `OUTCOMES` hold one batch of 1 to 5 tickets; the run's refined list lives in `run.txt`. A reply of exactly "stop" to any question of the batch is not an answer: record no Decision for it, park that question like "done", go on to Step 10 and report that the user replied "stop". A **STOP** that ends the whole list first prints `Refined so far: <refined keys of run.txt>`, then deletes `run.txt` (`rm -f "$N1_HOME/refine/pick/run.txt"`).
 
 ## Step 1: Tracker Gate
 
@@ -38,7 +38,7 @@ No recommendation. The options are equivalent given the available evidence; sele
 2 — Enter an order: type every key of `IDS` once, in order; works when you know the right sequence
 3 — Cancel: refine nothing; works when the links should be fixed first
 
-Cancel: say "Nothing refined." **STOP.**
+Cancel: say "Nothing refined." **STOP.** (batch mode: print `Refined so far: <refined keys of run.txt>` and delete `run.txt` first, as in Scope of a stop)
 
 ## Step 4: Order
 
@@ -136,6 +136,8 @@ Next: /n1:n1-start <first refined ID>
 ```
 
 One row per ticket in `ORDER`, showing only its own outcome. Omit the Ignored and Sub-tasks lines when empty and the Next line when no ticket was refined. An investigation-typed refined ticket uses the `--type task` form, as in `03-write.md` Step 4.
+
+Batch mode: skip the Queue offer below and return to `00-pick.md` Step 7 with this batch's `REFINED` IDs (computed as in the Queue offer) and whether the user replied "stop" to a question in this batch (a reply of exactly "stop" to any question asked in this batch).
 
 **Queue offer:** `REFINED` = the IDs in `ORDER` whose `OUTCOMES` row starts `refined`, in `ORDER` order; dropped, skipped and failed rows are excluded. Fewer than 2 IDs: no offer. Otherwise run the check below, then print `Queue: /n1:n1-queue <REFINED IDs> --plan` and ask nothing when it prints `queue-run:yes` or `headless:yes`.
 
