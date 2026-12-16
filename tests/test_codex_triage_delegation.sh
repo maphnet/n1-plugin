@@ -57,4 +57,9 @@ has "worker writes with the file-write mechanism"  "$CW" 'never through a shell 
 # (d) 03 passes the findings path and never reads the file
 lacks "03 no longer reads the findings file"       "$P3" 'read the `findings:file=` file'
 has "01 hands the path to the persona"             skills/n1-pr/steps/01-prepare.md 'never read that file yourself'
+# (e) validator evidence rules (N1-856)
+has "validator rejects branch-authored evidence"   "$CW" 'added or changed by the branch diff is not evidence that behavior is intended'
+has "branch-only support is UNVERIFIED"            "$CW" 'branch-authored, answer UNVERIFIED, not INVALID'
+has "evidence line must exist in the workspace"    "$CW" 'never a pr\.diff line number'
+has "INVALID past EOF routes to human review"      "$CW" 'INVALID` verdict whose cited line is beyond the file.s line count'
 exit $FAIL
