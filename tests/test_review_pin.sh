@@ -64,6 +64,13 @@ eq "advance: corrupt pin is never advanced" "pin:kept" "$(n1_review_pin advance 
 tip $C; eq "set: overwrites a corrupt pin" "pin:set 3333333" "$(HEADSHA=$C n1_review_pin set 7)"
 eq "no temp files left behind" "0" "$(find "$T/home/review-pins" -name '*.*' | wc -l | tr -d ' ')"
 n1_review_pin bogus 7 >/dev/null; eq "unknown op fails" "1" "$?"
+# N1-828: get <pr> <nwo> keys the pin on the given identity and never reads the remote (REPO_FAIL would make a
+# live read fail); an empty or unsafe nwo fails closed; two-arg get still reads the remote.
+eq "get <nwo>: no live read (repo view would fail)" "$C" "$(REPO_FAIL=1 n1_review_pin get 7 o/r)"
+eq "get <nwo>: given nwo wins over the live remote" "$C" "$(REPO=x/y n1_review_pin get 7 o/r)"
+eq "get <nwo>: empty nwo -> unavailable, no live read" "unavailable" "$(n1_review_pin get 7 '')"
+eq "get <nwo>: unsafe nwo -> unavailable" "unavailable" "$(n1_review_pin get 7 'o/r x')"
+eq "get: two args still read the live remote" "" "$(REPO=x/y n1_review_pin get 7)"
 
 # N1-182: set refuses without review artifacts for the active run; --confirmed, SKIP record and
 # review-cr.md pass; advance is never gated; no active-run ticket fails open.

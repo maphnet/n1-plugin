@@ -514,6 +514,8 @@ n1_queue_repo_nwo() {
     # table) prints nothing on stdout, names both values on stderr and returns 2. No recorded value: the fresh read.
     # N1-827: this live read is the setup/compare read only (setup records it, story_merge compares). The final PR stage,
     # n1_queue_chain_pred_find and scripts/n1-queue-chain.sh never call it; they use the recorded cell.
+    # N1-828: story_merge passes the value it compared to n1_review_pin get, so the pin key never comes from a second
+    # read. n1_queue_pr_in_repo (story_merged) still re-reads, but compares with the cell and only fails closed.
     [ -d "$1" ] || return 0
     local attempt out="" rec=""
     for attempt in 1 2 3; do
