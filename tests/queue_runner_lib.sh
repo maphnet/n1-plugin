@@ -131,13 +131,12 @@ case "$1 $2" in
         printf '%s\t%s\t%s\n' "$st" "$b" "$h" > "$v"
         printf 'MERGED %s\n' "$b" > "$FAKE_DIR/gh-state"
         if [ -f "$FAKE_DIR/gh-view-gone-after" ]; then rm -f "$v"; fi ;;   # the post-merge base re-read then fails
-    "repo view") # gh-repo-fail-from2: reads after the first N succeed fail (N = file content, default 1)
+    "repo view")
         # N1-609: gh-repo-fail holds a count of repo reads to fail before answering (like gh-fail for pr view)
         # N1-828: gh-repo-switch holds N; reads after the first N answer gh-repo-after (default x/y), i.e. the remote
         # changed after the identity check
         n=$(cat "$FAKE_DIR/gh-repo-n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DIR/gh-repo-n"
         if [ -s "$FAKE_DIR/gh-repo-fail" ]; then f=$(cat "$FAKE_DIR/gh-repo-fail"); if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$FAKE_DIR/gh-repo-fail"; exit 1; fi; fi
-        if [ -f "$FAKE_DIR/gh-repo-fail-from2" ]; then f2=$(cat "$FAKE_DIR/gh-repo-fail-from2"); [ "$n" -ge "${f2:-1}" ] && exit 1; fi
         if [ -f "$FAKE_DIR/gh-repo-switch" ] && [ "$n" -ge "$(cat "$FAKE_DIR/gh-repo-switch")" ]; then
             cat "$FAKE_DIR/gh-repo-after" 2>/dev/null || echo x/y; exit 0
         fi
