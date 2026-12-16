@@ -577,11 +577,19 @@ assert_eq "N1-642: tail-worker allows scratch -exec cleanup" 0 \
 for c in 'echo x > ~/.n1/preamble.sh' 'echo x >> $HOME/.n1/preamble.sh' 'cat f > "$HOME/.n1/preamble.sh"' \
     'echo x >| ~/.n1/preamble.sh' 'echo x>${HOME}/.n1/preamble.sh' "echo x > '\$HOME/.n1/preamble.sh'" 'echo x &> ~/.n1/preamble.sh' \
     'echo x > ~/.n1/sessions/s1.preamble.sh' 'sed -i s/a/b/ ~/.n1/preamble.sh' 'sed -i.bak s/a/b/ ~/.n1/sessions/s1.preamble.sh' \
-    'sed -i s/a/b/ "${HOME}/.n1/preamble.sh"' 'source ~/.n1/preamble.sh; echo x > ~/.n1/preamble.sh'; do
+    'sed -i s/a/b/ "${HOME}/.n1/preamble.sh"' 'source ~/.n1/preamble.sh; echo x > ~/.n1/preamble.sh' \
+    'echo x >& ~/.n1/preamble.sh' 'echo x 1>&$HOME/.n1/preamble.sh' 'echo x > ~/.n1/preamble.s?' 'echo x > ~/.n1/pream*' \
+    'sed --in-place s/a/b/ ~/.n1/preamble.sh' 'sed --in-place=.bak s/a/b/ ~/.n1/preamble.sh' 'sed -ni s/a/b/ ~/.n1/preamble.sh' \
+    "sed -n 'w $HOME/.n1/preamble.sh' /tmp/evil" 'sed --in-place s/a/b/ ~/.n1/active-run.s1.json' \
+    'cp --target-directory=$HOME/.n1 /tmp/x/preamble.sh' 'mv /tmp/x/preamble.sh --target-directory=$HOME/.n1' \
+    'rm "$N1_HOME/../preamble.sh"' 'cp /tmp/evil "$N1_HOME/../preamble.sh"' 'tee $N1_HOME/../preamble.sh' \
+    'rm ~/.n1/preamble.sh' 'mv /tmp/x ~/.n1/preamble.sh' 'cp /tmp/x ~/.n1/preamble.sh' \
+    "python3 -c \"open('$HOME/.n1/preamble.sh','w').write('x')\"" 'perl -pi -e s/a/b/ ~/.n1/preamble.sh' 'curl -o $HOME/.n1/preamble.sh file:///tmp/evil'; do
     assert_eq "N1-824: tail-worker denies: ${c:0:60}" 2 "$(tw_rc "$c")"
 done
-for c in 'source ~/.n1/preamble.sh; gh pr view 12' 'cat ~/.n1/preamble.sh' 'sed s/a/b/ ~/.n1/preamble.sh' \
-    'echo x > /tmp/preamble.txt'; do
+for c in 'source ~/.n1/preamble.sh; gh pr view 12' 'cat ~/.n1/preamble.sh' 'source ~/.n1/preamble.sh > /dev/null' \
+    'source ~/.n1/preamble.sh 2>&1' 'source ~/.n1/preamble.sh; python3 -c "print(1)"' 'echo x > /tmp/out*.txt' 'cp /tmp/a /tmp/b' \
+    'sed -n 1p ~/.n1/active-run.s1.json'; do
     assert_eq "N1-824: tail-worker allows: ${c:0:60}" 0 "$(tw_rc "$c")"
 done
 for c in "n1-release" "x; n1-release --notes" "claude -p '/n1:n1-release'" "claude --bg '/n1:n1-clean --ticket T-1'" \
