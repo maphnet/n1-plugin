@@ -703,10 +703,10 @@ final_list() {
     printf '[{"url":"https://github.com/o/r/pull/%s","isDraft":%s,"headRefName":"%s","baseRefName":"main","isCrossRepository":false,"headRepositoryOwner":{"login":"o"}}]\n' \
         "$3" "${4:-false}" "$2" > "$1/fake/gh-final-list.main.${2//\//_}"
 }
-# pred_queue <n1home> <dir> <repo> <branch> — an earlier queue's queue.md (integration: queue) recording <branch> for <repo>.
+# pred_queue <n1home> <dir> <repo> <branch> — an earlier queue's queue.md (integration: queue) recording <branch> and nwo o/r for <repo>.
 pred_queue() {
     mkdir -p "$1/queue/$2"
-    printf -- '---\nqueue_id: %s\nintegration: queue\n---\n## Story Branches\n| Repo | Branch |\n|------|--------|\n| %s | %s |\n\n## Runs\n| Ticket | Started | Exit | Outcome | PR | Session |\n|--------|---------|------|---------|----|---------|\n' \
+    printf -- '---\nqueue_id: %s\nintegration: queue\n---\n## Story Branches\n| Repo | Branch | Repo nwo |\n|------|--------|----------|\n| %s | %s | o/r |\n\n## Runs\n| Ticket | Started | Exit | Outcome | PR | Session |\n|--------|---------|------|---------|----|---------|\n' \
         "$2" "$3" "$4" > "$1/queue/$2/queue.md"
 }
 

@@ -2312,7 +2312,7 @@ if [ -n "$RUN_MODE" ]; then
         SB_BASE=""
         if [ "$RUN_MODE" = queue ]; then
             if [ "$SB_FRESH" = 1 ]; then
-                SB_PRED=$(n1_queue_chain_pred_find "$SB_REPO" "$SB_DEFAULT" "$STORY_ID" "${N1_HOME:-$SB_N1H}/queue")
+                SB_PRED=$(n1_queue_chain_pred_find "$SB_REPO" "$SB_DEFAULT" "$STORY_ID" "${N1_HOME:-$SB_N1H}/queue" "$SB_NWO")
                 if [ -n "$SB_PRED" ]; then
                     IFS=$'\t' read -r SB_PQ SB_PB SB_PU SB_BASE <<< "$SB_PRED"
                     n1_queue_pred_set "$QUEUE" "$SB_REPO" "$SB_PQ" "$SB_PB" "$SB_PU" "$SB_BASE" "$SB_BASE" waiting \

@@ -3369,6 +3369,7 @@ test_pred_table() {
 # N1-447: predecessor discovery: most recent queue/<id>-<stamp> of the same repo with an OPEN final PR (re-derived
 # through gh); no open PR (running, interrupted, merged, closed) skips it; own id, other integration and names without
 # a stamp are never candidates; a PR head that differs from the branch tip means no chaining.
+# N1-827: repo identity is the passed (setup-verified) nwo; a changed remote does not change it; empty means none.
 test_pred_find() {
     local tmp P1=queue/p1-20261104T000000Z P2=queue/p2-20261105T000000Z t1 t2 U=https://github.com/o/r/pull; tmp=$(mktemp -d)
     git init -q -b main "$tmp/origin"
@@ -3381,7 +3382,7 @@ test_pred_find() {
     mk_bg "$tmp" sq "T-A:done"; echo o/r > "$tmp/fake/gh-repo"
     pred_queue "$tmp/h" p1 "$tmp/repo" "$P1"; pred_queue "$tmp/h" p2 "$tmp/repo" "$P2"; pred_queue "$tmp/h" p3 "$tmp/repo" queue/evil
     final_list "$tmp" queue/evil 7; printf 'OPEN\tmain\t%s\n' "$t2" > "$tmp/fake/gh-view.7"
-    pf() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_chain_pred_find "$tmp/repo" main "${1:-own-20261106T000000Z}" "$tmp/h/queue"; }
+    pf() { FAKE_DIR="$tmp/fake" PATH="$tmp/bin:$PATH" n1_queue_chain_pred_find "$tmp/repo" main "${1:-own-20261106T000000Z}" "$tmp/h/queue" "${NWO-o/r}"; }
     assert_eq "pred-find: no open final PR -> none" "" "$(pf)"
     final_list "$tmp" "$P1" 5; printf 'OPEN\tmain\t%s\n' "$t1" > "$tmp/fake/gh-view.5"
     assert_eq "pred-find: newer without PR skipped, older open wins" "$(printf 'p1-20261104T000000Z\t%s\t%s/5\t%s' "$P1" "$U" "$t1")" "$(pf)"
@@ -3393,8 +3394,12 @@ test_pred_find() {
     assert_eq "pred-find: PR head != branch tip -> no chaining" "" "$(pf)"
     sed -i 's/^integration: queue/integration: none/' "$tmp/h/queue/p2/queue.md"
     assert_eq "pred-find: integration none is no candidate" "$(printf 'p1-20261104T000000Z\t%s\t%s/5\t%s' "$P1" "$U" "$t1")" "$(pf)"
+    # N1-827 SEC-1: the remote changed after setup recorded o/r; the recorded value is still the identity.
     echo x/y > "$tmp/fake/gh-repo"
-    assert_eq "pred-find: PR outside the repo -> none" "" "$(pf)"
+    assert_eq "pred-find: remote changed after recording -> recorded nwo used" \
+        "$(printf 'p1-20261104T000000Z\t%s\t%s/5\t%s' "$P1" "$U" "$t1")" "$(pf)"
+    assert_eq "pred-find: PR outside the recorded repo -> none" "" "$(NWO=x/y pf)"
+    assert_eq "pred-find: no recorded nwo -> none (fail closed)" "" "$(NWO= pf)"
     rm -rf "$tmp"
 }
 
