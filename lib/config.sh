@@ -470,7 +470,9 @@ n1_qa_outcome() {
 n1_review_pin() {
     # N1-141 (SEC-5). The PR head that passed N1 review: one 40-hex SHA per PR in
     # $(n1_home)/review-pins/<owner>_<repo>_<pr>. n1-finish merges only that head.
-    #   get <pr>                  print the bare pin; empty when missing; "unavailable" on any lookup failure
+    #   get <pr> [<owner/name>]   print the bare pin; empty when missing; "unavailable" on any lookup failure.
+    #                             With <owner/name> (story_merge passes its verified nwo, N1-828) the key uses it
+    #                             and no gh repo view runs; an empty or unsafe value prints "unavailable"
     #   set <pr> [--confirmed]    pin the PR's current head (n1-pr Step 9); refuses (rc 1, pin:refused)
     #                             when the active run has no review artifacts (N1-182) or the head is
     #                             not the reviewed SHA or a recorded post-review head (N1-184); --confirmed
@@ -504,7 +506,13 @@ n1_review_pin() {
             return 1
         fi
     fi
-    repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null | tr / _)
+    # N1-828: get <pr> <nwo> keys on the identity the caller already verified (story_merge) and never reads the
+    # remote again; the argument count selects the mode, so an empty <nwo> fails closed below instead of falling back.
+    if [ "$op" = get ] && [ $# -ge 3 ]; then
+        repo=$(printf '%s' "$3" | tr / _)
+    else
+        repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null | tr / _)
+    fi
     if [ -z "$home" ] || [[ ! "$pr" =~ ^[0-9]+$ ]]; then
         [ "$op" = get ] && echo unavailable || echo pin:unavailable
         return 0
