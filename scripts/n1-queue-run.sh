@@ -780,7 +780,8 @@ story_merge() {
         *) sm_final pr-not-open; return 0 ;;
     esac
     [ "$base" = "$SB" ] || { sm_final wrong-base; return 0; }
-    pin=$(cd "$REPO" 2>/dev/null && N1_HOME="$N1H" n1_review_pin get "${url##*/}")
+    # N1-828: key the pin on the nwo verified above (:760), never on another live read of the child-editable remote.
+    pin=$(cd "$REPO" 2>/dev/null && N1_HOME="$N1H" n1_review_pin get "${url##*/}" "$nwo")
     [ "$pin" = unavailable ] && { sm_retry pin-unavailable; return 0; }   # a failed pin lookup is not "no pin"
     if ! [[ "$pin" =~ ^[0-9a-f]{40}$ ]]; then
         # N1-612: name why the pin is missing. Only the [a-z-]+ token after `pin:refused ` in the child's

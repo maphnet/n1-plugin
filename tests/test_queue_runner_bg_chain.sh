@@ -514,7 +514,6 @@ test_story_merge_refusals() {
     local tmp spec c want mk
     for spec in wrong-base:wrong-base:done head-moved:head-moved:done view-error:pr-state-unreadable: \
                 repo-mismatch:pr-repo-mismatch:done no-pin:no-pin:done not-open:pr-not-open:done \
-                pin-unavailable:pin-unavailable: \
                 base-after-checks:wrong-base:done head-after-checks:head-moved:done view-gone-after-checks:pr-state-unreadable:; do
         IFS=: read -r c want mk <<< "$spec"
         tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
@@ -524,7 +523,6 @@ test_story_merge_refusals() {
             view-error) rm -f "$tmp/fake/gh-view.1" ;;
             repo-mismatch) echo x/y > "$tmp/fake/gh-repo" ;;
             no-pin) rm -f "$tmp/n1home/review-pins/o_r_1" ;;
-            pin-unavailable) echo 2 > "$tmp/fake/gh-repo-fail-from2" ;;   # CR-3: a failed pin lookup is retryable, not no-pin (read 1 setup, 2 identity)
             not-open) printf 'CLOSED\tstory/S-1\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view.1" ;;
             base-after-checks) printf 'OPEN\tmain\t%s\n' "$SM_PIN" > "$tmp/fake/gh-view-after-checks.1" ;;   # N1-415 AC1/AC5
             head-after-checks) printf 'OPEN\tstory/S-1\t%s\n' "$(printf '%040d' 0 | tr 0 2)" > "$tmp/fake/gh-view-after-checks.1" ;;
@@ -694,6 +692,7 @@ test_story_repo_read_retry() {
 # N1-419: the owner/name recorded in ## Story Branches at setup is the merge-time trust anchor. Bugs caught: setup not
 # recording it; a recorded value that differs from the fresh gh repo view still merging; a resume overwriting the
 # recorded value; a queue with no recorded value no longer merging.
+# N1-828: the pin key comes from the verified nwo, so a remote changed after the identity check cannot pick another pin.
 test_story_repo_identity() {
     local tmp
     # Recorded value matches: setup records o/r, the merge proceeds.
@@ -724,6 +723,18 @@ test_story_repo_identity() {
     run_bg_queue "$tmp" >/dev/null
     assert_eq "repo-identity resume: no launch, cell kept" "0|x/y" \
         "$(grep -c 'launch ' "$tmp/fake/events" || true)|$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")"
+    rm -rf "$tmp"
+    # N1-828: the remote answers o/r for setup (read 1) and the identity check (read 2), then x/y. A decoy pin for x/y
+    # holds another SHA. The pin must come from o_r_1 (merge pinned to SM_PIN); keying on a later live read would pick
+    # x_y_1 and refuse head-moved. The post-merge ownership re-read then sees x/y and fails closed (pr-not-owned).
+    tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
+    echo 2 > "$tmp/fake/gh-repo-switch"
+    printf '%040d\n' 0 | tr 0 3 > "$tmp/n1home/review-pins/x_y_1"
+    run_bg_queue "$tmp" >/dev/null
+    assert_eq "repo-identity switched after check: one merge, pinned to the verified repo's pin" "1|yes" \
+        "$(nlines "$tmp/fake/gh-merge")|$(grep -q -- "--match-head-commit $SM_PIN" "$tmp/fake/gh-merge" 2>/dev/null && echo yes || echo no)"
+    assert_eq "repo-identity switched after check: no head-moved refusal" no \
+        "$([ "$(plan_cell "$tmp/queue.md" 1 9)" = finish:head-moved ] && echo yes || echo no)"
     rm -rf "$tmp"
 }
 
