@@ -569,7 +569,9 @@ _FIND_WRITE_RE = re.compile(r"\s-(?:delete|exec|execdir|ok|okdir|fprint0?|fprint
 _POINTER_MUTATORS = {"rm", "mv", "unlink", "truncate", "ln", "shred", "cp", "tee", "dd", "install", "rsync"}
 WORKER_PROGRAMS = frozenset(_PR_N1_DENIED | _POINTER_MUTATORS | {"n1_review_pin", "git", "orca", "claude", "sed", "find"})
 _WORKTREE_RM_RE = re.compile(r"git\s+(?:(?:-[cC]\s+\S+|--[\w-]+=\S+)\s+)*(?:worktree\s+(?:rm|remove)|branch\s+(?:-\w*[dD]\w*|--delete))\b")
-_POINTER_REDIR_RE = re.compile(r">\s*[^\s;&|>]*active-run")  # no overlapping quantifiers: linear (SEC-6)
+_POINTER_REDIR_RE = re.compile(r">[|&]?\s*[^\s;&|>]*(?:active-run|preamble\.sh)")  # pointer or preamble trampoline (N1-824); no overlapping quantifiers: linear (SEC-6)
+_REDIR_TARGET_RE = re.compile(r">[|&]?\s*([^\s;&|>]*[*?\[][^\s;&|>]*)")  # N1-824 CR-1: glob-spelled redirect target
+_PREAMBLE_WRITER_RE = re.compile(r"(?:^|[\s/])(?:python[\w.]*|perl|ruby|node(?:js)?|[gm]?awk|curl|wget)\s")  # N1-824 CR-2: stage that can write a file
 _SEP_KEEP_RE = re.compile(r"([;&|\n])")
 _SHELLS = {"sh", "bash", "rbash", "dash", "zsh", "ksh", "source", "."}
 _INTERPS = {"perl", "ruby", "node", "nodejs", "awk", "gawk", "mawk", "claude"}
@@ -1154,11 +1156,16 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     the home dir itself under .n1/N1_HOME, or find/sed over it."""
     ops = [w for w in c[1:] if not w.startswith("-")]
     if c[0] in _POINTER_MUTATORS:
-        if "active-run" in j:
+        if "active-run" in j or "preamble.sh" in j:  # N1-824: covers --target-directory= and $N1_HOME/.. spellings
             return True
-        return any(_names_home(o, names) for o in ops)
+        # N1-824 SEC-7/CR-5: option-attached target dirs (`-tD`, `-vtD`, `--target=D`, `--t=D`) are not parsed; test every word
+        return any(_names_home(o, names) for o in c[1:])
     if c[0] == "sed":
-        return "active-run" in j and re.search(r"\s-\w*i", j) is not None
+        if "preamble.sh" in j:  # N1-824: no worker sed over the trampoline (-i, --in-place, w command)
+            return True
+        if any(re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], ("preamble.sh",)) for o in ops):  # glob-spelled target
+            return True
+        return "active-run" in j and re.search(r"\s(?:-\w*i|--i)|[wW](?![\w-])|[wW]active-run", j) is not None  # SEC-6/SEC-9: linear, fixed-width alternatives (w<file>, 1w<file>, --i prefixes of --in-place); "active-run" gate ties it to the pointer
     if c[0] == "find":
         if _FIND_WRITE_RE.search(j) is None:
             return False
@@ -1533,6 +1540,15 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     if sink == 2 or _POINTER_REDIR_RE.search(re.sub(r"[\"'\\]", "", masked)):
         return True
     stripped = re.sub(r"[\"'\\]", "", cmd)
+    if any(_names_home(t) for t in _REDIR_TARGET_RE.findall(re.sub(r"[\"'\\]", "", masked))):
+        return True
+    # N1-824 CR-4: split on the masked text (separators inside quotes are masked, offsets align), test the quote-stripped stage
+    pos, stages = 0, []
+    for part in _SEP_KEEP_RE.split(masked):
+        stages.append(re.sub(r"[\"'\\]", "", cmd[pos:pos + len(part)]))
+        pos += len(part)
+    if any("preamble.sh" in st and _PREAMBLE_WRITER_RE.search(st) for st in stages):
+        return True
     cd_n1 = _CD_N1_RE.search(stripped) is not None or any(_names_home(m) for m in _CD_OPERAND_RE.findall(stripped))  # after `cd ~/.n1/x` (or `cd ~/.[n]1`, SEC-7) a relative rm/mv names the pointer dir's files
     views = (cmd, stripped, masked, _lex(cmd, " ")[0], *docs)
     names = _POINTER_NAMES[:1] + ((f"active-run.{sid}.json",) if sid else ())  # the real pointer name under any N1_HOME
