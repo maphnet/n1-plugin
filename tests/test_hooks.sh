@@ -1034,6 +1034,17 @@ rm -f "$N1_HOME/queue-plan.s1.json"
 OUT=$(echo 'not json{' | bash "$PC") && RC=0 || RC=$?
 assert_eq "pre-compact: garbage stdin -> rc 0, no output (N1-404)" "0|" "$RC|$OUT"
 
+# --- N1-849: bare n1-refine batch loop state line while run.txt exists ---
+OUT_NO=$(echo "$PCP" | bash "$PC")
+assert_eq "pre-compact: no run.txt -> no refine batch line (N1-849)" "" "$(grep '^N1 refine batches:' <<<"$OUT_NO")"
+mkdir -p "$N1_HOME/refine/pick"; printf 'batch 1\nattempted T-50\n' > "$N1_HOME/refine/pick/run.txt"
+OUT=$(echo "$PCP" | bash "$PC") && RC=0 || RC=$?
+assert_eq "pre-compact: run.txt -> refine batch line (N1-849)" "0|N1 refine batches: preserve verbatim the batch number, attempted keys, current batch keys and the path $N1_HOME/refine/pick/run.txt." "$RC|$(grep '^N1 refine batches:' <<<"$OUT")"
+assert_eq "pre-compact: run.txt adds only that line (N1-849)" "$OUT_NO" "$(grep -v '^N1 refine batches:' <<<"$OUT")"
+OUT=$(echo "$PCP" | jq -c '.agent_id = "sub-1"' | bash "$PC")
+assert_eq "pre-compact: subagent -> no refine batch line (N1-849)" "" "$OUT"
+rm -rf "$N1_HOME/refine/pick"
+
 # --- N1-557: n1-refine keeps no draft pointer; a leftover one is ignored ---
 echo '{"ticketId":"T-40"}' > "$N1_HOME/refine-draft.s1.json"
 mkdir -p "$N1_HOME/memory/T-40/refine/s1"; : > "$N1_HOME/memory/T-40/refine/s1/block.md"

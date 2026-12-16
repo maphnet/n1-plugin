@@ -33,6 +33,12 @@ if [ -n "$qp" ]; then
     IFS=$'\t' read -r qp_id qp_step _ <<<"$qp"
     printf 'N1 queue planning: preserve verbatim queue id %s and step %s.\n' "$qp_id" "$qp_step"
 fi
+# N1-849: bare n1-refine batch loop in progress (no active-run pointer). Not session-keyed: a crashed run's file
+# prints this line until the next bare n1-refine wipes the pick dir.
+if [ -f "${home}/refine/pick/run.txt" ]; then
+    printf 'N1 refine batches: preserve verbatim the batch number, attempted keys, current batch keys and the path %s.\n' \
+        "${home}/refine/pick/run.txt"
+fi
 run=$(n1_active_run_file 2>/dev/null) && [ -f "$run" ] || exit 0
 case "$run" in */active-run.json) exit 0 ;; esac
 id=$(jq -r '.ticketId // empty' "$run" 2>/dev/null) || exit 0
