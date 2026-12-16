@@ -1933,19 +1933,9 @@ n1_queue_retry() {
     # Loaded before the claim so nothing sourced later can interfere with it.
     declare -F n1_orca_sentinel_rm >/dev/null || source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/orca-queue.sh" || return 1
     [ ! -d "$dir/.closing" ] || { echo "n1-queue: queue $(n1_read_frontmatter "$q" queue_id) is closing" >&2; return 1; }
-    # Stale recovery renames the claim to a unique name (atomic) instead of rmdir on the shared name, which could delete
-    # a fresh claim another retry created after our check. A renamed claim that turns out fresh is put back.
-    if [ -d "$dir/.retrying" ] && ! n1_queue_retrying "$dir"; then
-        if mv -T -- "$dir/.retrying" "$dir/.retrying.stale.$$" 2>/dev/null; then
-            if [ -n "$(find "$dir/.retrying.stale.$$" -maxdepth 0 -type d -mmin -10 2>/dev/null)" ]; then
-                # ponytail: the -e check narrows but does not close the window where a third concurrent retry creates a claim; upgrade path flock on $dir/.retrying.lock like _n1_queue_mail_locked
-                # best-effort: a leftover renamed claim only makes a later retry's mkdir fail and report
-                { [ ! -e "$dir/.retrying" ] && mv -T -- "$dir/.retrying.stale.$$" "$dir/.retrying" 2>/dev/null; } || rmdir -- "$dir/.retrying.stale.$$" 2>/dev/null || true
-            # best-effort: a leftover renamed claim only makes a later retry's mkdir fail and report
-            else rmdir -- "$dir/.retrying.stale.$$" 2>/dev/null || true; fi
-        fi
-    fi
-    if ! mkdir -- "$dir/.retrying" 2>/dev/null; then
+    # Stale recovery and the claim mkdir run under one flock, so two retries cannot interleave a stale removal with a
+    # fresh claim. ponytail: without flock the removal is a plain rmdir and can race (rare; the claim goes stale in 10 minutes).
+    if ! _n1_queue_retry_claim "$dir"; then
         if [ -d "$dir/.retrying" ]; then echo "n1-queue: another retry is in progress for $(n1_read_frontmatter "$q" queue_id)" >&2
         else echo "n1-queue: could not mark $dir retrying" >&2; fi
         return 1
@@ -1957,6 +1947,15 @@ n1_queue_retry() {
         [ "$rc" -ne 0 ] || rc=1
     fi
     return "$rc"
+}
+
+_n1_queue_retry_claim_body() {
+    { [ ! -d "$1/.retrying" ] || n1_queue_retrying "$1" || rmdir -- "$1/.retrying" 2>/dev/null; } && mkdir -- "$1/.retrying" 2>/dev/null
+}
+
+_n1_queue_retry_claim() {
+    # Usage: _n1_queue_retry_claim <queue-dir> — drop a stale .retrying and mkdir a fresh one, atomically w.r.t. other retries.
+    if command -v flock >/dev/null 2>&1; then ( flock 9; _n1_queue_retry_claim_body "$1" ) 9>"$1/.retrying.lock"; else _n1_queue_retry_claim_body "$1"; fi
 }
 
 _n1_queue_retry_live() {
