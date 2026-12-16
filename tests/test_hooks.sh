@@ -573,6 +573,17 @@ for c in 'find "$N1_HOME" -execdir rm {} \;' 'find ~/.n1 -ok rm {} \;' 'find "$N
 done
 assert_eq "N1-642: tail-worker allows scratch -exec cleanup" 0 \
     "$(tw_rc 'find "$N1_HOME/scratch" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} +')"
+# N1-824: redirects and sed -i must not rewrite the preamble trampoline (or the per-session preamble)
+for c in 'echo x > ~/.n1/preamble.sh' 'echo x >> $HOME/.n1/preamble.sh' 'cat f > "$HOME/.n1/preamble.sh"' \
+    'echo x >| ~/.n1/preamble.sh' 'echo x>${HOME}/.n1/preamble.sh' "echo x > '\$HOME/.n1/preamble.sh'" 'echo x &> ~/.n1/preamble.sh' \
+    'echo x > ~/.n1/sessions/s1.preamble.sh' 'sed -i s/a/b/ ~/.n1/preamble.sh' 'sed -i.bak s/a/b/ ~/.n1/sessions/s1.preamble.sh' \
+    'sed -i s/a/b/ "${HOME}/.n1/preamble.sh"' 'source ~/.n1/preamble.sh; echo x > ~/.n1/preamble.sh'; do
+    assert_eq "N1-824: tail-worker denies: ${c:0:60}" 2 "$(tw_rc "$c")"
+done
+for c in 'source ~/.n1/preamble.sh; gh pr view 12' 'cat ~/.n1/preamble.sh' 'sed s/a/b/ ~/.n1/preamble.sh' \
+    'echo x > /tmp/preamble.txt'; do
+    assert_eq "N1-824: tail-worker allows: ${c:0:60}" 0 "$(tw_rc "$c")"
+done
 for c in "n1-release" "x; n1-release --notes" "claude -p '/n1:n1-release'" "claude --bg '/n1:n1-clean --ticket T-1'" \
     "n1_bg_launch_cmd q n1-clean '--ticket T-1' m /r '{}'" "n1_headless_cmd n1-release '' m /tmp/o" \
     'find "$N1_HOME/scratch/$D" -delete' 'find "$N1_HOME/scratch/$(echo ..)" -delete' \

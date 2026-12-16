@@ -569,7 +569,7 @@ _FIND_WRITE_RE = re.compile(r"\s-(?:delete|exec|execdir|ok|okdir|fprint0?|fprint
 _POINTER_MUTATORS = {"rm", "mv", "unlink", "truncate", "ln", "shred", "cp", "tee", "dd", "install", "rsync"}
 WORKER_PROGRAMS = frozenset(_PR_N1_DENIED | _POINTER_MUTATORS | {"n1_review_pin", "git", "orca", "claude", "sed", "find"})
 _WORKTREE_RM_RE = re.compile(r"git\s+(?:(?:-[cC]\s+\S+|--[\w-]+=\S+)\s+)*(?:worktree\s+(?:rm|remove)|branch\s+(?:-\w*[dD]\w*|--delete))\b")
-_POINTER_REDIR_RE = re.compile(r">\s*[^\s;&|>]*active-run")  # no overlapping quantifiers: linear (SEC-6)
+_POINTER_REDIR_RE = re.compile(r">\|?\s*[^\s;&|>]*(?:active-run|preamble\.sh)")  # pointer or preamble trampoline (N1-824); no overlapping quantifiers: linear (SEC-6)
 _SEP_KEEP_RE = re.compile(r"([;&|\n])")
 _SHELLS = {"sh", "bash", "rbash", "dash", "zsh", "ksh", "source", "."}
 _INTERPS = {"perl", "ruby", "node", "nodejs", "awk", "gawk", "mawk", "claude"}
@@ -1158,7 +1158,7 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
             return True
         return any(_names_home(o, names) for o in ops)
     if c[0] == "sed":
-        return "active-run" in j and re.search(r"\s-\w*i", j) is not None
+        return ("active-run" in j or "preamble.sh" in j) and re.search(r"\s-\w*i", j) is not None  # N1-824: trampoline too
     if c[0] == "find":
         if _FIND_WRITE_RE.search(j) is None:
             return False
