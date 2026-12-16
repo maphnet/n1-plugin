@@ -1094,8 +1094,11 @@ final_pr() {
     ! n1_queue_preds_invalid "$QUEUE" || { draft=1; pnote="waits: predecessor metadata invalid"; }
     def=$(N1_HOME="$N1H" n1_config_val '.git.defaultBranch' 2>/dev/null); def="${def:-main}"
     _n1_queue_valid_branch "$def" || { final_none "$REPO" default-branch-invalid; return 0; }
-    nwo=$(cd "$REPO" 2>/dev/null && timeout -k 30 30 gh repo view --json nameWithOwner -q .nameWithOwner </dev/null 2>/dev/null)
-    [ -n "$nwo" ] || { final_none "$REPO" repo-unreadable; return 0; }
+    # N1-827 SEC-1: repo identity is the owner/name setup recorded in ## Story Branches, never gh repo view on the
+    # child-editable remote. No cell (queue set up before N1-419) or a duplicate heading fails closed; the operator fills
+    # the Repo nwo cell in queue.md ## Story Branches, then --run.
+    nwo=$(n1_queue_story_nwo_get "$QUEUE" "$REPO" 2>/dev/null) || nwo=""
+    [ -n "$nwo" ] || { final_none "$REPO" repo-unrecorded; return 0; }
     # N1-424 resume: a recorded final PR already MERGED into the default branch is kept, never re-opened or re-merged
     # (n1_queue_final_pr_find lists OPEN PRs only, so the flow below would launch a second final session).
     IFS=$'\t' read -r old odc omg onote <<< "$(n1_queue_final_prs "$QUEUE" | awk -F'\t' -v r="$REPO" '$1 == r { print $2 "\t" $3 "\t" $4 "\t" $5 }')"
