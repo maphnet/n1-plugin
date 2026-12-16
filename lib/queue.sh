@@ -1933,7 +1933,15 @@ n1_queue_retry() {
     # Loaded before the claim so nothing sourced later can interfere with it.
     declare -F n1_orca_sentinel_rm >/dev/null || source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/orca-queue.sh" || return 1
     [ ! -d "$dir/.closing" ] || { echo "n1-queue: queue $(n1_read_frontmatter "$q" queue_id) is closing" >&2; return 1; }
-    n1_queue_retrying "$dir" || rmdir -- "$dir/.retrying" 2>/dev/null || true
+    # Stale recovery renames the claim to a unique name (atomic) instead of rmdir on the shared name, which could delete
+    # a fresh claim another retry created after our check. A renamed claim that turns out fresh is put back.
+    if [ -d "$dir/.retrying" ] && ! n1_queue_retrying "$dir"; then
+        if mv -T -- "$dir/.retrying" "$dir/.retrying.stale.$$" 2>/dev/null; then
+            if [ -n "$(find "$dir/.retrying.stale.$$" -maxdepth 0 -type d -mmin -10 2>/dev/null)" ]; then
+                mv -T -- "$dir/.retrying.stale.$$" "$dir/.retrying" 2>/dev/null || rmdir -- "$dir/.retrying.stale.$$" 2>/dev/null || true
+            else rmdir -- "$dir/.retrying.stale.$$" 2>/dev/null || true; fi
+        fi
+    fi
     if ! mkdir -- "$dir/.retrying" 2>/dev/null; then
         if [ -d "$dir/.retrying" ]; then echo "n1-queue: another retry is in progress for $(n1_read_frontmatter "$q" queue_id)" >&2
         else echo "n1-queue: could not mark $dir retrying" >&2; fi
