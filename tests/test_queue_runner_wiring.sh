@@ -807,6 +807,20 @@ test_queue_chain_wiring() {
         "$(grep -qF 'left open:' "$REPO_ROOT/skills/n1-finish/steps/02-merge.md" && echo yes || echo no)"
 }
 
+# N1-827 AC2: none of the three sites reads repo identity from gh repo view on the live remote.
+test_repo_identity_wiring() {
+    local fp
+    fp=$(awk '/^final_pr\(\) *\{/ { f = 1 } f { print } f && /^}/ { exit }' "$REPO_ROOT/scripts/n1-queue-run.sh")
+    assert_eq "nwo-wiring: final_pr found" yes "$([ -n "$fp" ] && echo yes || echo no)"
+    assert_eq "nwo-wiring: final_pr has no gh repo view" 0 "$(grep -v '^[[:space:]]*#' <<< "$fp" | grep -c 'gh repo view' || true)"
+    assert_eq "nwo-wiring: final_pr reads the recorded cell" 1 "$(grep -cF 'n1_queue_story_nwo_get "$QUEUE" "$REPO"' <<< "$fp" || true)"
+    assert_eq "nwo-wiring: chain script has no gh repo view" 0 "$(grep -v '^[[:space:]]*#' "$REPO_ROOT/scripts/n1-queue-chain.sh" | grep -c 'gh repo view' || true)"
+    assert_eq "nwo-wiring: chain_pred_find has no gh repo view" 0 \
+        "$(awk '/^n1_queue_chain_pred_find\(\) *\{/ { f = 1 } f { print } f && /^}/ { exit }' "$REPO_ROOT/lib/queue.sh" | grep -c 'gh repo view' || true)"
+    assert_eq "nwo-wiring: setup passes SB_NWO to chain_pred_find" 1 \
+        "$(grep -cF '"${N1_HOME:-$SB_N1H}/queue" "$SB_NWO")' "$REPO_ROOT/scripts/n1-queue-run.sh" || true)"
+}
+
 test_queue_integration_wiring() {
     local r="$REPO_ROOT/scripts/n1-queue-run.sh"
     assert_eq "queue-wiring: no story-only RUN_MODE gate" 0 "$(grep -c '\[ "\$RUN_MODE" = story \]' "$r" || true)"
@@ -915,6 +929,7 @@ test_story_base_wiring
 test_story_branch_wiring
 test_queue_id_wiring
 test_queue_chain_wiring
+test_repo_identity_wiring
 test_queue_integration_wiring
 test_stale_memory_wiring
 test_expire_waiting_wiring

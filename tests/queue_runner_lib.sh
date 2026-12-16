@@ -786,10 +786,11 @@ has_file() { [ -e "$1" ] && echo yes || echo no; }
 GIT_TEST_ID=(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgSign GIT_CONFIG_VALUE_0=false)
 # qc_fixture <tmp> <ticket:states>... — queue_merge_fixture with this origin history: $QC_P = init + "q1" (f=q1, QC_BASE);
 # $QB = QC_BASE + "q2" (f=q2); main = init + "squash q1" (f=q1). queue.md records $QC_P as the waiting predecessor
-# (PR 5, Base = Head = QC_BASE); gh reports PR 5 MERGED into main from $QC_P at QC_BASE. origin ends checked out on main.
+# (PR 5, Base = Head = QC_BASE); gh reports PR 5 MERGED into main from $QC_P at QC_BASE. origin ends checked out on main. ## Story Branches records nwo o/r for $QB.
 qc_fixture() {
     local tmp="$1" o="$1/origin"
     queue_merge_fixture "$@"
+    n1_queue_story_branch_set "$tmp/queue.md" "$tmp/repo" "$QB" o/r   # N1-827: the chain reads repo identity from this cell
     oc() { git -C "$o" -c user.email=t@t -c user.name=t -c commit.gpgSign=false "$@"; }
     oc checkout -q -b "$QC_P"; echo q1 > "$o/f"; oc add f; oc commit -q -m q1
     QC_BASE=$(git -C "$o" rev-parse HEAD)
