@@ -538,7 +538,10 @@ test_add_apply() {
     local wq="$tmp/wq"; mkdir -p "$wq"; : > "$wq/events.jsonl"
     n1_queue_event "$wq/events.jsonl" wq R1 ticket_add_rejected ticket=T-77 reason=queue-finished
     n1_queue_event "$wq/events.jsonl" wq R1 queue_done reason="done"
-    assert_eq "add-watch: dropped add relayed" "yes" "$(REPO_ROOT="$REPO_ROOT" N1_SESSION_ID=sessW timeout 10 bash -c 'source "$REPO_ROOT/lib/config.sh"; source "$REPO_ROOT/lib/frontmatter.sh"; source "$REPO_ROOT/lib/queue.sh"; n1_queue_watch "$@"' _ "$wq" R1 "$$" 0 2>&1 | grep -qF 'add of T-77 was dropped (queue-finished)' && echo yes || echo no)"
+    # capture first, grep after: no pipe to grep -q (SIGPIPE), and a sleep override so an idle poll exits 124 instead of waiting
+    local wout; wout=$(REPO_ROOT="$REPO_ROOT" N1_SESSION_ID=sessW timeout 60 bash -c 'source "$REPO_ROOT/lib/config.sh"; source "$REPO_ROOT/lib/frontmatter.sh"; source "$REPO_ROOT/lib/queue.sh"; sleep() { exit 124; }; n1_queue_watch "$@"' _ "$wq" R1 "$$" 0 2>&1)
+    case "$wout" in *'add of T-77 was dropped (queue-finished)'*) wout=yes ;; *) wout="no: $wout" ;; esac
+    assert_eq "add-watch: dropped add relayed" "yes" "$wout"
 }
 
 # N1-644: stage accepts a blocker staged in the same --add call. Bugs caught: the dependent refused with "not in queue"
