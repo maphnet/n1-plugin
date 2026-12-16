@@ -119,11 +119,12 @@ n1_review_blocking_index_count() {
     # Usage: n1_review_blocking_index_count <review-hdr.md> (N1-483)
     # Prints the number of Index lines `- [ID] <severity> <file>:<line> — <title>` that fail review
     # (skills/n1-start/steps/review.md FAIL rule): Critical/High, any [RULE-N], and a non-Low [SEC-N];
-    # a [SEC-N] whose title ends " (pre-existing)" never counts. Prints 0 and returns 1 on an unreadable file.
+    # a [SEC-N] whose title ends " (pre-existing)" never counts; a [CX-N] is never pre-existing (N1-520). Prints 0 and returns 1 on an unreadable file.
     [ -r "$1" ] || { printf '0'; return 1; }
     awk '
         /^- \[[A-Z]+-[0-9]+\] / {
             id = $2; sev = tolower($3)
+            if (id ~ /^\[CX-/) while (sub(/ \((correctness|pre-existing)\)[ \t\r]*$/, "")) {}   # N1-520: a CX is never pre-existing
             if (id ~ /^\[SEC-/ || (id ~ /^\[CX-/ && $0 ~ / \(security\)[ \t]*$/)) {
                 if ($0 ~ / \(pre-existing\)[ \t]*$/) next
                 if (sev != "low") n++
@@ -139,14 +140,15 @@ n1_review_blocking_ids() {
     # Usage: n1_review_blocking_ids <review.md> (N1-569) -> one TSV row per blocking Index line `- [ID] <sev> <file>:<line> — <title>`,
     # first occurrence of each ID: <id>\t<severity>\t<file>\t<title>. Blocking (D7, = the fix.md FAIL dispatch scope):
     # Critical/High; any [RULE-N]; non-Low [SEC-N] (and [CX-N] titled " (security)"); non-TQ Medium. A " (pre-existing)"
-    # [SEC-N], security [CX-N] or Medium never counts. File = location before the last ':'. Returns 1 on an unreadable file.
+    # [SEC-N] or non-CX Medium never counts; a [CX-N] is never pre-existing (N1-520). File = location before the last ':'. Returns 1 on an unreadable file.
     [ -r "$1" ] || return 1
     awk '
         /^## For Human Review[ \t\r]*$/ { exit }
         /^- \[[A-Z]+-[0-9]+\] / {
             sub(/\r$/, "")
             id = substr($2, 2, length($2) - 2); if (seen[id]++) next
-            sev = $3; ls = tolower(sev); pre = ($0 ~ / \(pre-existing\)[ \t]*$/)
+            if (id ~ /^CX-/) while (sub(/ \((correctness|pre-existing)\)[ \t]*$/, "")) {}   # N1-520: a CX is never pre-existing
+            sev = $3; ls = tolower(sev); pre =($0 ~ / \(pre-existing\)[ \t]*$/)
             if (id ~ /^SEC-/ || (id ~ /^CX-/ && $0 ~ / \(security\)[ \t]*$/)) { if (pre || ls == "low") next }
             else if (!(id ~ /^RULE-/ || ls == "critical" || ls == "high" || (ls == "medium" && id !~ /^TQ-/ && !pre))) next
             rest = $0; sub(/^- \[[A-Z]+-[0-9]+\] [^ ]+ /, "", rest)
