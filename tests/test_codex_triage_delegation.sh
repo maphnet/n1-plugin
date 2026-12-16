@@ -66,4 +66,17 @@ has "branch-added guards still count"              "$CW" 'guard in branch-added 
 has "line check is a fixed allowlist snippet"      "$CW" 'evidence:reject'
 lacks "ticket text/plan not named as evidence"     "$CW" 'the ticket text or the plan counts'
 has "past-EOF INVALID listed for human review"     "$CW" 'whose evidence is malformed or whose cited line is beyond'
+lacks "line check never substitutes evidence into a literal" "$CW" "P='<evidence path>'"
+has "line check reads evidence from a file"        "$CW" 'IFS= read -r E < "\$VALIDATE_DIR/evidence\.txt"'
+# behavioral: run the fixed snippet against a temp workspace
+SNIP=$(awk '/^```bash$/{b=1;s="";next} /^```$/{if(b&&s~/evidence:ok/)print s;b=0} b{s=s $0 "\n"}' "$CW")
+mkdir -p "$T/n1home/scratch/codex-validate-x" "$T/ws"; printf 'a\nb\n' > "$T/ws/f.py"
+run_ev() { printf '%s\n' "$1" > "$T/n1home/scratch/codex-validate-x/evidence.txt"
+  printf '%s' "$SNIP" | sed -e "s#^source ~/.n1/preamble.sh#N1_HOME='$T/n1home'#" -e "s#<the directory of the validate:diff file= path>#$T/n1home/scratch/codex-validate-x#" -e "s#<workspace>#$T/ws#" | bash 2>&1; }
+ev_is() { if [ "$(run_ev "$2")" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1"; FAIL=1; fi; }
+ev_is "line check accepts an existing line"   'f.py:2'   'evidence:ok'
+ev_is "line check accepts a range"            'f.py:1-2' 'evidence:ok'
+ev_is "line check rejects a line past EOF"    'f.py:3'   'evidence:reject'
+ev_is "line check rejects a hostile path"     "a'\$(touch $T/pwned)'.py:1" 'evidence:reject'
+if [ -e "$T/pwned" ]; then echo "FAIL: hostile path executed"; FAIL=1; else echo "PASS: hostile path has no side effect"; fi
 exit $FAIL
