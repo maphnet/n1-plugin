@@ -876,7 +876,8 @@ done
 # N1-781 SEC-6: the head after the first heredoc stays lexed. A quoted separator must not split the pipe chain (deny); a
 # quoted word like export in a later title must not read as a rebind (allow); a nested unlexable body denies (TQ-1)
 c="$(printf "cat <<'A' >/dev/null\nx\nA\ncat <<'F' | tee \">;\" | ba\${x}sh\n%s\nF" "$pl")"
-d="$(printf "cat <<'E' > body.md\nit's done\nE\ngh pr create --title \"Fix the export hook\" --body-file body.md")"
+# the later stage is not git/gh: SEC-7 denies a file-writing receiver next to a git/gh stage (N1-792), so a gh stage here would deny
+d="$(printf "cat <<'E' > body.md\nit's done\nE\necho \"Fix the export hook\" body.md")"
 e="$(printf "cat <<'E'\ncat <<'F'\nit's\nF\nE")"
 for w in n1:pr-worker n1:tail-worker; do
     eq "n1-781 SEC-6: $w denies quoted separator splitting the pipe chain" 2 "$(polx $w Bash "$c")"
