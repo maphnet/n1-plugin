@@ -118,12 +118,12 @@ Otherwise: one key: that key is `<ID>`; follow SKILL.md § Steps. Two or more: r
 
 ## Step 7: Batch Loop
 
-Runs only in batch mode, when `00-list.md` Step 10 returns here with this batch's `REFINED` IDs. Record them (fence below with the IDs as arguments; none: skip the fence). When the user replied "stop" to any question asked in this batch (a reply of exactly "stop" to any question of the batch, including a question `00-list.md` asked), go to § End. Otherwise go to Step 2 (never Step 1: it deletes `run.txt`).
+Runs only in batch mode, when `00-list.md` Step 10 returns here with this batch's `REFINED` IDs. Record them (fence below with the IDs as arguments; none: skip the fence; keys already recorded are skipped). When the user replied "stop" to any question asked in this batch (a reply of exactly "stop" to any question of the batch, including a question `00-list.md` asked), go to § End. Otherwise go to Step 2 (never Step 1: it deletes `run.txt`).
 
 ```bash
 source ~/.n1/preamble.sh
 set -- <REFINED IDs of this batch>
-for k in "$@"; do [[ $k =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] && printf 'refined %s\n' "$k" >> "$N1_HOME/refine/pick/run.txt"; done
+for k in "$@"; do [[ $k =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] && ! grep -qxF "refined $k" "$N1_HOME/refine/pick/run.txt" && printf 'refined %s\n' "$k" >> "$N1_HOME/refine/pick/run.txt"; done
 ```
 
 **After a compaction inside a batch:** the current batch is the `attempted` keys after the last `batch` line of `run.txt`; the `flags` line holds `ALL` and `INVESTIGATE` and Step 2 re-derives the config values. Record the keys of that batch already written before the compaction with the Step 7 fence (so the final queue offer includes them), then read `<N1_ROOT>/skills/n1-refine/steps/00-list.md` and follow it with the keys not yet written as `IDS` and the words "batch mode" (the compaction line exists only for an active batch run, so this is batch mode); answers given before the compaction may be lost and are asked again (analyses stay in `memory/<ID>/refine/analysis.md`).

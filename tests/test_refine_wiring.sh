@@ -668,6 +668,7 @@ has "N1-849: batch of one runs through 00-list.md" 'also when `IDS` holds one ke
 before "N1-849: Step 7 follows Step 6" '## Step 6: Hand-off' '## Step 7: Batch Loop' "$PK"
 has "N1-849: loop returns to Step 2, never Step 1" 'go to Step 2 (never Step 1: it deletes `run.txt`)' "$PK"
 has "N1-849: refined lines appended" "printf 'refined %s\\n'" "$PK"
+has "N1-849: refined append is idempotent" 'grep -qxF "refined $k"' "$PK"
 has "N1-849: end summary line" 'Refined across <n> batches: <keys>' "$PK"
 has "N1-849: end uses the 00-list.md Queue offer" 'follow the **Queue offer** of `00-list.md` Step 10' "$PK"
 has "N1-849: run.txt deleted at end" 'rm -f "$N1_HOME/refine/pick/run.txt"' "$PK"
