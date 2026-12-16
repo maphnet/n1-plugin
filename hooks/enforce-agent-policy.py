@@ -1103,7 +1103,7 @@ def _heredoc_literal_sink(masked_head: str) -> bool:
             return False
     # N1-792 SEC-7: a file-writing receiver (`>`, `>>`, `tee`) can write git/gh config, a hook or a filter file that a git or gh
     # stage of the same call then starts (core.editor, core.hooksPath, filter.*.clean, gh editor). Target not proven benign: deny.
-    if re.search(r"(?<![\w-])(?:git|gh)(?=\s|$)", masked) and any(
+    if re.search(r"(?<![\w-])(?:git|gh)(?=[\s<>;&|()]|$)", masked) and any(
             re.search(r">|(?<![\w.-])tee(?![\w.-])", s) for ch in chains if any("<<" in x.replace("<<<", "") for x in ch) for s in ch):
         return False
     return found
