@@ -121,6 +121,16 @@ eq "index: only strict CX lines" $'- [CX-1] High lib/a.sh:12 — Off-by-one in l
 printf '%s\n' '### Verdict: FAIL' '- [CX-2] Medium unknown:0 — Missing guard (security)' '- [CX-1] Medium a.sh:1 — plain' '- [CX-3] High a.sh:1 — also (security)' '- [CX-4] Low a.sh:1 — low (security)' '- [SEC-1] Low a.sh:1 — low sec' > "$T/hdr.md"
 eq "blocking count: CX (security) non-Low counts like SEC" "2" "$(n1_review_blocking_index_count "$T/hdr.md")"
 eq "index: missing file prints nothing" "" "$(n1_review_codex_index "$MEM/nope.md")"
+printf '%s\n' '## Codex Findings (validated)' \
+  '- [CX-1] Medium a.sh:1 — t1 (correctness)' \
+  '- [CX-2] Medium a.sh:2 — t2 (pre-existing)' \
+  '- [CX-3] Medium a.sh:3 — t3 (correctness) (pre-existing)' \
+  '- [CX-4] High a.sh:4 — t4 (security) (pre-existing)' \
+  '- [CX-5] Medium a.sh:5 — t5 (security)' \
+  '- [CX-6] Medium a.sh:6 — (correctness) mid-title stays' > "$T/tags.md"
+eq "index: CX (correctness)/(pre-existing) suffixes stripped, (security) kept" \
+  $'- [CX-1] Medium a.sh:1 — t1\n- [CX-2] Medium a.sh:2 — t2\n- [CX-3] Medium a.sh:3 — t3\n- [CX-4] High a.sh:4 — t4 (security)\n- [CX-5] Medium a.sh:5 — t5 (security)\n- [CX-6] Medium a.sh:6 — (correctness) mid-title stays' \
+  "$(n1_review_codex_index "$T/tags.md")"
 
 printf '### Verdict: FAIL\n' > "$MEM/review-hdr.md"; printf '## CR\n' > "$MEM/review-cr.md"
 n1_review_collect false >/dev/null 2>&1
@@ -141,6 +151,22 @@ lacks "collect: cycle >= 1 leaves review-codex.md out" "$(cat "$MEM/review.md")"
 rm -f "$MEM/review-codex.md"; printf -- '---\nreview_fix_cycle: 0\n---\n' > "$MEM/overview.md"
 n1_review_collect false >/dev/null 2>&1; rc=$?
 eq "collect: absent review-codex.md is not PARTIAL" "0" "$rc"
+printf '%s\n' '### Verdict: PASS' \
+  '- [CX-1] Medium lib/a.sh:1 — tagged by orchestrator (correctness)' \
+  '- [CX-2] Medium lib/a.sh:2 — sec tagged (security) (pre-existing)' \
+  '- [CR-1] Medium lib/b.sh:1 — real cr (correctness)' \
+  '- [SEC-1] Medium lib/c.sh:1 — old (pre-existing)' > "$MEM/review-hdr.md"
+n1_review_collect false >/dev/null 2>&1; rc=$?
+RVW=$(cat "$MEM/review.md")
+eq "collect untag: returns 0" "0" "$rc"
+has "collect untag: CX (correctness) stripped in review.md" "$RVW" $'\n- [CX-1] Medium lib/a.sh:1 — tagged by orchestrator\n'
+has "collect untag: CX (pre-existing) stripped, (security) kept" "$RVW" $'\n- [CX-2] Medium lib/a.sh:2 — sec tagged (security)\n'
+has "collect untag: CR (correctness) untouched" "$RVW" '- [CR-1] Medium lib/b.sh:1 — real cr (correctness)'
+has "collect untag: SEC (pre-existing) untouched" "$RVW" '- [SEC-1] Medium lib/c.sh:1 — old (pre-existing)'
+lacks "collect untag: review-hdr.md rewritten" "$(cat "$MEM/review-hdr.md")" 'orchestrator (correctness)'
+eq "collect untag: c0 blocking counts the now-security CX Medium" "1" "$(n1_read_frontmatter "$MEM/overview.md" review_c0_blocking)"
+cp "$MEM/review-hdr.md" "$T/hdr1.md"; n1_review_collect false >/dev/null 2>&1
+eq "collect untag: idempotent" "$(cat "$T/hdr1.md")" "$(cat "$MEM/review-hdr.md")"
 rm -f "$MEM/overview.md" "$MEM/review.md" "$MEM/review-hdr.md" "$MEM/review-cr.md"
 
 # --- Step 8 scope gate (n1_review_fix_scope) ---

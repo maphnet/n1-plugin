@@ -89,12 +89,17 @@ n1_review_collect() {
     # Usage: n1_review_collect <true|false: security-reviewer spawned> — concatenates review-hdr/cr[/sec] into review.md,
     # plus the sanitized review-codex.md at cycle 0 when present (N1-517, SEC-3, optional); records fp-new.tsv fingerprints, persists cycle-0
     # review_c0_blocking (N1-483), derives per-finding states (N1-569; count check without review-prev.md), prints TQ_MAX=; returns 1 (PARTIAL on stderr) on a missing file.
+    # N1-520: strips CX routing tags in review-hdr.md first (PARTIAL when not writable).
     local MEM SEC="$1" f FP_FILE CYCLE TQ_MAX C0 ST
     local -a FILES
     MEM="$N1_HOME/memory/$ID"
     CYCLE=$(n1_read_frontmatter "$N1_HOME/memory/$ID/overview.md" "review_fix_cycle"); CYCLE=${CYCLE:-0}; [[ $CYCLE =~ ^[0-9]+$ ]] || CYCLE=1
     FILES=(review-hdr.md review-cr.md); [ "$SEC" = true ] && FILES+=(review-sec.md)
     for f in "${FILES[@]}"; do [ -s "$MEM/$f" ] || { echo "PARTIAL: $f missing/empty" >&2; return 1; }; done
+    # N1-520: the orchestrator copies CX Index lines into review-hdr.md and may append a routing tag; strip it before
+    # review.md and review_c0_blocking read the file.
+    { _n1_review_cx_untag < "$MEM/review-hdr.md" > "$MEM/review-hdr.md.tmp" && mv -f "$MEM/review-hdr.md.tmp" "$MEM/review-hdr.md"; } \
+        || { rm -f "$MEM/review-hdr.md.tmp"; echo "PARTIAL: review-hdr.md not writable" >&2; return 1; }
     ( cd "$MEM" && cat "${FILES[@]}" ) > "$MEM/review.md"
     [ "$CYCLE" -eq 0 ] && [ -s "$MEM/review-codex.md" ] && n1_review_codex_section "$MEM/review-codex.md" >> "$MEM/review.md"
     FP_FILE="$N1_HOME/memory/$ID/fingerprints.jsonl"
@@ -190,9 +195,20 @@ n1_review_codex_section() {
 
 n1_review_codex_index() {
     # Usage: n1_review_codex_index <review-codex.md> — N1-517: prints only strict [CX-N] Index lines (no backtick, no $,
-    # title <= 120); the only Codex-derived text the orchestrator copies into review-hdr.md.
+    # title <= 120); the only Codex-derived text the orchestrator copies into review-hdr.md. N1-520: trailing
+    # " (correctness)" / " (pre-existing)" tags are stripped (a Codex title never routes); " (security)" stays.
     [ -f "${1:-}" ] || return 0
-    grep -E '^- \[CX-[0-9]+\] (Critical|High|Medium|Low) [A-Za-z0-9._/-]+:[0-9]+ — [^`$]{1,120}$' "$1" || true
+    { grep -E '^- \[CX-[0-9]+\] (Critical|High|Medium|Low) [A-Za-z0-9._/-]+:[0-9]+ — [^`$]{1,120}$' "$1" || true; } | _n1_review_cx_untag
+}
+
+_n1_review_cx_untag() {
+    # N1-520 SEC-4: stdin -> stdout; on "- [CX-N] " lines only, strips trailing " (correctness)" / " (pre-existing)" tags,
+    # repeated and in any order. Other lines and " (security)" pass unchanged.
+    sed -E '/^- \[CX-[0-9]+\] /{
+:a
+s/ \((correctness|pre-existing)\)[[:space:]]*$//
+ta
+}'
 }
 
 n1_review_fix_scope() {
