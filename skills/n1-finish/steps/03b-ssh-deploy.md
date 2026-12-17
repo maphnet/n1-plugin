@@ -36,6 +36,9 @@ if [ "$A" != none ]; then   # N1-531: repo-only check; every failure means deliv
        case "$TOTAL" in ''|*[!0-9]*) FILES="" ;; *) { [ "$TOTAL" -ge 3000 ] || [ "$NF" -ne "$TOTAL" ]; } && FILES="" ;; esac
        echo "skip-paths:$(printf '%s\n' "$FILES" | n1_delivery_skip)" ;;
   esac
+  ID="<ID>"   # N1-826: per-child only; the queue final PR key (<QK>, queue-*) never gets the queue gate
+  case "$ID" in ''|queue-*|*[!A-Za-z0-9_-]*) ID="" ;; esac
+  if [ "$A" = runbook ] && [ -n "${N1_QUEUE_RUN_ID:-}" ] && [ -n "$ID" ]; then echo "queue-delivery:$(n1_delivery_queue_decide "$PR")"; fi
 fi
 ```
 
@@ -44,7 +47,7 @@ fi
 - `pr:<n>` is the merged PR number: read `<n>` below as that value when it was unknown. `pr:none` with no failure means there is no merged PR: either `prMode` is `skip` (local merge, the lookup is skipped) or the lookup succeeded and no merged PR contains `<SHA>`, so there are no rows to gate.
 - `delivery:execute` → run **Before deploy actions** below first, then the routing that follows (N1-695: Before deploy rows gate the deploy, not the merge).
 - `skip-paths:skip` → **Repo-only skip** below. It takes precedence over both branches, in runbook and execute runs alike (queue and headless runs included).
-- Otherwise (`skip-paths:deliver`): `delivery:runbook` → Runbook branch; `delivery:execute` → Execute branch.
+- Otherwise (`skip-paths:deliver`): `queue-delivery:execute` → **Queue auto-delivery** below (N1-826); `delivery:runbook` → Runbook branch, but after a `queue-delivery:runbook:<reason>` line other than `runbook:not-opted-in` first run § Queue delivery event with that `<reason>` (for example `manual-actions`); `delivery:execute` → Execute branch.
 
 ## Before deploy actions (attended runs)
 
@@ -95,7 +98,30 @@ Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `d
 3. Add this line to the `## Finish` section of overview.md: `- **Delivery:** pending (runbook: memory/<ID>/runbook.md)`.
 4. Do **not** close the ticket. Skip the rest of Step 4 and Step 5 and go to Step 6 (the runbook already lists the After deploy rows).
 
-## Execute branch (interactive runs only)
+## Queue auto-delivery (N1-826, queue children only)
+
+Entered only from the routing above on `queue-delivery:execute`: a queue child's chained n1-finish (`N1_QUEUE_RUN_ID` set) for a ticket `<ID>`, never the queue final PR path (`<QK>`, which keeps the headless pending rule in `steps/07-queue-chain.md`). `n1_delivery_queue_decide` (`lib/config.sh`) printed `execute`: the project opted in (`n1_delivery_queue_auto`: `delivery.queueAutoApprove` and `delivery.autoApprove` are JSON `true`, `autonomy.fullAuto` and `finishWork.mergeOnFinish` are true, delivery is a single `delivery.command`, `delivery.verifyCommand` is non-empty) and PR `<n>` has no unticked row anywhere under `## Deployment Actions`. So there is no Before deploy walk, and nobody is asked anything.
+
+1. Run Execute branch step 1. Anything other than `multi-step:false`, a non-empty `command:` and `auto-approve:true` → run § Queue delivery event with reason `not-auto-approved`, then the Runbook branch.
+2. Take the per-project deploy lock (one delivery at a time per project):
+   ```bash
+   source ~/.n1/preamble.sh
+   n1_delivery_lock_acquire
+   ```
+   `lock:timeout` → run § Queue delivery event with reason `lock-timeout`, then the Runbook branch. Never release a lock this run did not acquire.
+3. `lock:acquired` → run Execute branch step 2 (it prints `Auto-approved: deploying <ID> (delivery.autoApprove)` with the `Command:` and `Verify:` lines and asks nothing), then steps 4 to 7; step 3 does not apply. The checkout removal snippet in step 4 releases the lock on every outcome.
+4. A failed checkout or deploy (step 5) or verify (step 6): after that step's runbook, overview line and tracker comment, run § Queue delivery event with reason `deploy-failed` or `verify-failed`, then do not **STOP**: skip the rest of Step 4 and Step 5 and go to Step 6, as the Runbook branch does. The ticket stays open with `deploy_pending: true`; the queue runner merges the next rows.
+5. Success (step 7) records step 7's `succeeded (verified; auto-approved)` Delivery line and continues with Step 4's ticket close.
+
+### Queue delivery event
+
+Best effort. The reason is a short token (`manual-actions`, `lock-timeout`, `deploy-failed`, ...), never command text:
+```bash
+source ~/.n1/preamble.sh
+n1_delivery_queue_event "<ID>" "<reason>"
+```
+
+## Execute branch (interactive runs; queue children only via § Queue auto-delivery)
 
 1. Read the delivery shape and the commands. Execution requires `jq` — `n1_delivery_action` already returns `runbook` (not `execute`) when `jq` is unavailable, so reaching this branch means `jq` is present and the values below are parsed safely.
    ```bash
@@ -106,7 +132,7 @@ Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `d
    echo "auto-approve:$(n1_delivery_auto_approve)"
    ```
    `multi-step:true` → go to the **Multi-step execute** section below; steps 2–7 here do not apply. Otherwise, if the command is empty, report "`delivery.mode` is \"ssh\" but `delivery.command` is empty. Set it in `$N1_HOME/config.json`." Do not close the ticket. **STOP.**
-2. Ask the user unless step 1 printed `auto-approve:true`. Without `auto-approve:true` this is an unconditional gate: never auto-resolve it and never pick an option on the user's behalf. `auto-approve:true` (`n1_delivery_auto_approve`, `lib/config.sh`) means the project opted in with `delivery.autoApprove: true`, `autonomy.fullAuto` is true, delivery is a single `delivery.command` and `delivery.verifyCommand` is non-empty, in an attended run (queue and headless runs never reach this branch). Then do not ask: print `Auto-approved: deploying <ID> (delivery.autoApprove)` followed by the `Command:` and `Verify:` lines below, and go to step 4. Steps 4-7 run unchanged; a failed deploy or verify still writes the runbook, leaves the ticket open and stops.
+2. Ask the user unless step 1 printed `auto-approve:true`. Without `auto-approve:true` this is an unconditional gate: never auto-resolve it and never pick an option on the user's behalf. `auto-approve:true` (`n1_delivery_auto_approve`, `lib/config.sh`) means the project opted in with `delivery.autoApprove: true`, `autonomy.fullAuto` is true, delivery is a single `delivery.command` and `delivery.verifyCommand` is non-empty, in an attended run, or in a queue child entered from § Queue auto-delivery (`n1_delivery_auto_approve` also accepts `n1_delivery_queue_auto`); other queue and headless runs never reach this branch. Then do not ask: print `Auto-approved: deploying <ID> (delivery.autoApprove)` followed by the `Command:` and `Verify:` lines below, and go to step 4. Steps 4-7 run unchanged; a failed deploy or verify still writes the runbook, leaves the ticket open and stops.
    ```
    Deploy <ID> now?
    Command: <delivery.command>
@@ -138,6 +164,7 @@ Headless runs **never** run `delivery.command`, any `delivery.steps` item, or `d
    source ~/.n1/preamble.sh
    case "<ID>" in *[!A-Za-z0-9_-]*) echo id:invalid; exit 1;; esac
    git worktree remove --force "${TMPDIR:-/tmp}/n1-deploy-<ID>" 2>/dev/null || true
+   [ -z "${N1_QUEUE_RUN_ID:-}" ] || n1_delivery_lock_release   # N1-826: only § Queue auto-delivery reaches here in a queue run
    ```
 5. **Non-zero `deploy-exit`** → run Runbook branch steps 1 and 3 (writes the runbook, marks the ticket deploy-pending, and adds the `- **Delivery:** pending (runbook: memory/<ID>/runbook.md)` line to overview.md). The deploy output stays local — it is not posted to the tracker; it was written to `memory/<ID>/deploy-output.log` above (may contain host/path/secret details). If a tracker is configured, add a comment: "Deploy failed (exit <N>) for <ID>; output kept locally in N1 memory." Report the output and "Fix the cause, then re-run `n1-finish <ID>`." Do not close the ticket. **STOP.**
 6. **Verify:** when `verify:` printed an empty value, record verify as `not configured` and go to step 7. Otherwise run:
@@ -286,3 +313,4 @@ rm -f "$N1_HOME/memory/<ID>/deploy-step.cmd"
 | `.delivery.steps` | `null` (ordered; used only when `.delivery.command` is empty) |
 | `.delivery.verifyCommand` | `null` (optional post-deploy check) |
 | `.delivery.autoApprove` | `false` (JSON `true` only; skips the Execute branch question when `autonomy.fullAuto` is true, delivery is a single `.delivery.command` and `.delivery.verifyCommand` is non-empty; attended runs only, never `.delivery.steps`) |
+| `.delivery.queueAutoApprove` | `false` (JSON `true` only; N1-826: a queue child's chained n1-finish deploys and verifies unattended when `.delivery.autoApprove` also holds, `finishWork.mergeOnFinish` is true and the merged PR has no unticked Deployment Actions row; per child only, never the queue final PR) |

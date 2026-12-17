@@ -978,7 +978,38 @@ $(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<
         "$(grep -F 'delivery:execute' "$ad" | grep -qF 'skip the `LATE=1` walk' && echo yes || echo no)"
 }
 
+test_wiring_queue_delivery() {
+    local step="$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md" qs xb
+    qs=$(section "$step" '## Queue auto-delivery')
+    xb=$(section "$step" '## Execute branch')
+    assert_eq "queue wiring: entry calls the decision helper" "yes" \
+        "$(grep -qF 'echo "queue-delivery:$(n1_delivery_queue_decide "$PR")"' "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: entry gate needs the queue id, a ticket ID and runbook" "yes" \
+        "$(grep -qF '[ "$A" = runbook ] && [ -n "${N1_QUEUE_RUN_ID:-}" ] && [ -n "$ID" ]' "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: queue final PR key never gets the gate" "yes" \
+        "$(grep -qF "case \"\$ID\" in ''|queue-*|*[!A-Za-z0-9_-]*) ID=\"\" ;; esac" "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: routing sends queue-delivery:execute to the section" "yes" \
+        "$(grep -F '`queue-delivery:execute` → **Queue auto-delivery**' "$step" | grep -qF 'skip-paths:deliver' && echo yes || echo no)"
+    assert_eq "queue wiring: section takes the lock" "yes" "$(grep -qF 'n1_delivery_lock_acquire' <<<"$qs" && echo yes || echo no)"
+    assert_eq "queue wiring: lock timeout falls back to the runbook" "yes" \
+        "$(grep -F 'lock:timeout' <<<"$qs" | grep -qF 'Runbook branch' && echo yes || echo no)"
+    assert_eq "queue wiring: failure emits the event and goes to Step 6" "yes" \
+        "$(grep -F 'verify-failed' <<<"$qs" | grep -qF 'go to Step 6' && echo yes || echo no)"
+    assert_eq "queue wiring: event snippet uses the helper" "yes" \
+        "$(grep -qF 'n1_delivery_queue_event "<ID>" "<reason>"' <<<"$qs" && echo yes || echo no)"
+    assert_eq "queue wiring: section excludes the queue final PR" "yes" "$(grep -qF 'never the queue final PR path' <<<"$qs" && echo yes || echo no)"
+    assert_eq "queue wiring: checkout removal releases the lock" "yes" \
+        "$(grep -qF '[ -z "${N1_QUEUE_RUN_ID:-}" ] || n1_delivery_lock_release' <<<"$xb" && echo yes || echo no)"
+    assert_eq "queue wiring: config table documents queueAutoApprove" "yes" \
+        "$(grep -qF '| `.delivery.queueAutoApprove` | `false`' "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: architecture documents the decision helper" "yes" \
+        "$(grep -qF 'n1_delivery_queue_decide' "$REPO_ROOT/references/architecture.md" && grep -qF 'delivery.queueAutoApprove' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
+    assert_eq "queue wiring: deployment-actions notes the queue gate" "yes" \
+        "$(grep -qF 'n1_delivery_queue_decide' "$REPO_ROOT/references/deployment-actions.md" && echo yes || echo no)"
+}
+
 test_wiring
+test_wiring_queue_delivery
 test_wiring_multi_step
 test_wiring_resume
 test_wiring_before_rows
