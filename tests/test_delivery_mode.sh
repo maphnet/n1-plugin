@@ -1006,6 +1006,12 @@ test_wiring_queue_delivery() {
         "$(grep -qF 'n1_delivery_queue_decide' "$REPO_ROOT/references/architecture.md" && grep -qF 'delivery.queueAutoApprove' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
     assert_eq "queue wiring: deployment-actions notes the queue gate" "yes" \
         "$(grep -qF 'n1_delivery_queue_decide' "$REPO_ROOT/references/deployment-actions.md" && echo yes || echo no)"
+    local init="$REPO_ROOT/skills/n1-init/steps/09-finish-release.md" qb
+    qb=$(sed -n '/Deploy queue children unattended (delivery.queueAutoApprove)?/,/^  ```$/p' "$init")
+    assert_eq "init: asks about queueAutoApprove" "yes" "$([ -n "$qb" ] && echo yes || echo no)"
+    assert_eq "init: queueAutoApprove options mark one Recommended" "1" "$(grep -c '(Recommended)' <<<"$qb" || true)"
+    assert_eq "init: queueAutoApprove written only on Yes" "yes" "$(grep -qF '"queueAutoApprove": true' "$init" && echo yes || echo no)"
+    assert_eq "init: reconfiguration shows queueAutoApprove" "yes" "$(grep -qF 'queueAutoApprove →' "$init" && echo yes || echo no)"
 }
 
 test_wiring
