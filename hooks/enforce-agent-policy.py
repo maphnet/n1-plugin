@@ -83,9 +83,11 @@ SEGMENT_RE = re.compile(r"[;&|\n]")
 MERGE_API = (r"mergepullrequest|enablepullrequestautomerge|mergebranch|enqueuepullrequest"
              r"|\brepos/[^/\s]+/[^/\s]+/merges\b|/pulls/[^/\s]+/merge\b")
 _U_ESC_RE = re.compile(r"\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA-F]{1,2})|0?([0-7]{1,3}))")
-# N1-834: empty $'' / $"" (or a bare $ left after a quote strip) right after a backslash vanishes in the shell
-# and joins the backslash to the escape tail; drop it so _U_ESC_RE sees the escape.
-_EMPTY_Q_RE = re.compile(r"""(?<=\\)(?:\$(?:''|"")|\$|''|"")+""")
+# N1-834: empty $'' / $"" / '' / "" (or the bare $ a quote strip leaves) vanishes in the shell wherever it sits in an
+# escape run (after the backslash, after \x/\u/\U, between hex digits) and joins the pieces; drop every quote and $
+# so _U_ESC_RE sees the escape. Single character class: linear, no backtracking. Decoded text is only searched for
+# MERGE_API names, so the extra removal can only over-deny.
+_EMPTY_Q_RE = re.compile(r"""[$'"]+""")
 # N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
 # digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
 _U_TRUNC_RE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})\$?\\")
@@ -118,7 +120,7 @@ def _unescape_u(s: str) -> str:
     # N1-787/N1-807 (CWE-180): decode JSON, ANSI-C $'..' and printf escapes (\u 1-4 hex, \U 1-8 hex,
     # \x 1-2 hex, octal \0?NNN) so an escaped merge mutation in a `--input -` body matches MERGE_API.
     # N1-808: a \u/\U run split by a backslash fails closed in _decode_u (_U_TRUNC_RE). N1-834: each pass
-    # first drops empty $''/$"" (or a bare $) after a backslash (_EMPTY_Q_RE). Callers strip and
+    # first drops every quote and $ (_EMPTY_Q_RE). Callers strip and
     # regex-search the decoded text.
     return _decode_u(s)
 
