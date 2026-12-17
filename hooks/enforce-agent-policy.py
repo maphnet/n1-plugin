@@ -88,6 +88,9 @@ _U_ESC_RE = re.compile(r"\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA
 # so _U_ESC_RE sees the escape. Single character class: linear, no backtracking. Decoded text is only searched for
 # MERGE_API names, so the extra removal can only over-deny.
 _EMPTY_Q_RE = re.compile(r"""[$'"]+""")
+# SEC-3: the broad strip also removes the closing quote of an ANSI-C `$'\x9'` string, so it joins `\x9` to the next
+# hex letter; the narrow after-backslash reading (cycle 0) keeps that quote. _unescape_u decodes both and ORs them.
+_EMPTY_Q_NARROW = re.compile(r"""(?<=\\)(?:\$(?:''|"")|\$|''|"")+""")
 # N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
 # digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
 _U_TRUNC_RE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})\$?\\")
@@ -101,12 +104,12 @@ def _unescape_esc(m: re.Match) -> str:
         return m.group(0)
 
 
-def _decode_u(s: str) -> str:
+def _decode_u(s: str, strip: re.Pattern = _EMPTY_Q_RE) -> str:
     # Decode to a fixed point (max 4 passes) so an escaped backslash (`\x5c`, `\134`) followed by
     # `u006d` cannot survive as `m` for the later strip. Each pass shrinks the text and is linear.
     # A lone surrogate decodes without raising; an out-of-range code point is left as is.
     for _ in range(4):
-        s = _EMPTY_Q_RE.sub("", s)
+        s = strip.sub("", s)
         if _U_TRUNC_RE.search(s):  # fail closed on every pass; only reached inside the merge-guard decode
             return s + " ; mergePullRequest"
         t = _U_ESC_RE.sub(_unescape_esc, s)
@@ -122,7 +125,7 @@ def _unescape_u(s: str) -> str:
     # N1-808: a \u/\U run split by a backslash fails closed in _decode_u (_U_TRUNC_RE). N1-834: each pass
     # first drops every quote and $ (_EMPTY_Q_RE). Callers strip and
     # regex-search the decoded text.
-    return _decode_u(s)
+    return _decode_u(s, _EMPTY_Q_NARROW) + " ; " + _decode_u(s)
 
 
 SUBST = "\x00"  # command-position marker for $( <( >( and backticks
