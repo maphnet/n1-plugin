@@ -401,6 +401,7 @@ DENY_CMDS=(
     "printf %b '\\x9'\$'\\x9''enque\\x7'\$''5ePullRequest' | gh api graphql --input -"
     "gh pr mer\$''ge 1" "gh pr mer\\\$''ge 1" "gh pr mer\$'ge' 1" "gh pr mer\$\"\"ge 1"
     "git push origin ma\$''in" "git push origin ma\\\$''in"
+    "gh pr \$'\\x6d\\x65rge' 1" "gh pr mer\$'\\x67'e 1" "gh pr \$'\\155erge' 1" "git push origin \$'\\x6dain'" "git push origin \$'\\155ain'"
     "git push --mir origin" "git push --al origin" "git push --branches origin" "git push origin 'refs/heads/*:refs/heads/*'"
     "git push origin :" "git push origin \$(git rev-parse HEAD):main" "git push origin HEAD@{0}:main" "gh -R {owner}/{repo} pr merge 1"
     "git push --repo=origin HEAD:main" "git push --repo origin HEAD:main" "git push --repo=origin main"
@@ -830,6 +831,10 @@ cfg "$BOTH"; assert_eq "py: both keys, queue allowed" 0 "$(py_rc "${Q[@]}")"
 cfg "$MOF";  assert_eq "py: mergeOnFinish only, queue denied" 2 "$(py_rc "${Q[@]}")"
 cfg "$MOF";  assert_eq "py: mergeOnFinish only, interactive allowed" 0 "$(py_rc)"
 cfg '{"finishWork":{"mergeOnFinish":1}}'; assert_eq "py: number mergeOnFinish, interactive denied" 2 "$(py_rc)"
+rm -f "$N1_HOME/config.json"
+# N1-835 CX-2: a default branch ending in a literal $ stays protected when quoted
+echo '{"git":{"defaultBranch":"rel$"}}' > "$N1_HOME/config.json"
+assert_eq "queue headless: push to quoted default ending in \$ denied" 2 "$(policy_rc "${Q[@]}" -- "git push origin 'rel\$'")"
 rm -f "$N1_HOME/config.json"
 # bare push while the cwd is on the default branch (config git.defaultBranch honored)
 echo '{"git":{"defaultBranch":"trunk"}}' > "$N1_HOME/config.json"

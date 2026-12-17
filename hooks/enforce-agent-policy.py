@@ -92,7 +92,8 @@ _EMPTY_Q_RE = re.compile(r"""[$'"]+""")
 # hex letter; the narrow after-backslash reading (cycle 0) keeps that quote. _unescape_u decodes both and ORs them.
 _EMPTY_Q_NARROW = re.compile(r"""(?<=\\)(?:\$(?:''|"")|\$|''|"")+""")
 # N1-835: `$''`, `$""`, `$'ge'` in a CLI word vanish to the quoted text (`mer$''ge` runs merge); drop a $ before a
-# quote before the quote strip so the merge verb and branch matchers see the joined word. Only over-denies.
+# quote before the quote strip so the merge verb and branch matchers see the joined word. merge_deny ORs it with the
+# un-stripped views (a literal `'main$'` keeps its $) and a _shell_words view (ANSI-C `$'\\x67'`), so it only adds denials.
 _DOLLAR_Q = re.compile(r"\$(?=[\"'])")
 # N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
 # digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
@@ -1719,12 +1720,22 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
         decoded = re.sub(r"[\"'\\]", "", _unescape_u(command))  # N1-787: decode before the backslash strip
         decoded += " ; " + re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", command)))  # also after the quote strip (`\u00'6d'`)
-        drive = re.sub(r"[\"']", "", _DOLLAR_Q.sub("", command))  # backslashes kept: `C:\Git\bin\gh.exe` keeps its drive-path leaf (N1-809 SEC-3)
-        command = re.sub(r"[\"'\\]", "", _DOLLAR_Q.sub("", command))
+        src = command
+        # N1-835: the views below only add denials. `_DOLLAR_Q` joins `mer$''ge` / `mer$'ge'` (a $ before a quote is
+        # never an expansion); the un-stripped views stay ORed in because a literal `$` before a closing quote
+        # (`'main$'`) is part of a branch name. `_shell_words` adds the shell-decoded reading (ANSI-C `$'\x6d'erge`).
+        drive = re.sub(r"[\"']", "", _DOLLAR_Q.sub("", src))  # backslashes kept: `C:\Git\bin\gh.exe` keeps its drive-path leaf (N1-809 SEC-3)
+        command = re.sub(r"[\"'\\]", "", _DOLLAR_Q.sub("", src))
+        raw_drive = re.sub(r"[\"']", "", src)
+        raw_cmd = re.sub(r"[\"'\\]", "", src)
+        words = re.sub(r"\\", "", _shell_words(src))
         if code:
             # restricted workers: text handed to another interpreter is code (SEC-2); neighbors keep command position
             command += " ; " + _every_word(re.sub(r"[\"'\\]", "", _DOLLAR_Q.sub("", code)))
             drive += " ; " + _every_word(re.sub(r"[\"']", "", _DOLLAR_Q.sub("", code)))
+            raw_cmd += " ; " + _every_word(re.sub(r"[\"'\\]", "", code))
+            raw_drive += " ; " + _every_word(re.sub(r"[\"']", "", code))
+            words += " ; " + _every_word(re.sub(r"\\", "", _shell_words(code)))
             decoded += " ; " + _every_word(re.sub(r"[\"'\\]", "", _unescape_u(code)))
             decoded += " ; " + _every_word(re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", code))))
         git_cfg = config.get("git")
@@ -1733,7 +1744,7 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         api_re = re.compile(r"%s|git/refs/heads/%s(?![\w.-])" % (MERGE_API, re.escape(default)), re.I)
         api_hit = api_re.search(command) is not None or api_re.search(decoded) is not None
         push_ok = not agent_type and not unattended and _is_true(config, "git", "directPush")
-        hit = hit or any(_is_merge(c, api_hit, default, cwd, push_ok) for v in (command, drive) for c in _commands(v))
+        hit = hit or any(_is_merge(c, api_hit, default, cwd, push_ok) for v in (command, drive, raw_cmd, raw_drive, words) for c in _commands(v))
     if not hit:
         return 0
     sys.stderr.write("N1: merge/default-branch push denied in an N1 run -- merges need finishWork.mergeOnFinish true "
