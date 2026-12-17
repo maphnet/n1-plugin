@@ -1368,6 +1368,19 @@ test_status_table_running_step() {
     assert_eq "running step: after end falls back to step" "implementation" "$(_t2_step)"
 }
 
+# N1-859. Bug caught: n1_step_end overwrote step: escalated, so the queue row showed failed instead of escalated.
+test_step_end_keeps_escalated() {
+    local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+    mkdir -p "$tmp/h/memory/T-1" "$tmp/h/memory/T-2"
+    printf -- '---\nstep: escalated\n---\n' > "$tmp/h/memory/T-1/overview.md"
+    printf -- '---\nstep: analysis\n---\n' > "$tmp/h/memory/T-2/overview.md"
+    ( source "$REPO_ROOT/lib/step.sh"; unset N1_RUN_ID; N1_HOME="$tmp/h" ID=T-1; n1_step_end analysis 2 failed ) 2>/dev/null
+    ( source "$REPO_ROOT/lib/step.sh"; unset N1_RUN_ID; N1_HOME="$tmp/h" ID=T-2; n1_step_end implementation 7 failed ) 2>/dev/null
+    assert_eq "step end: escalated step kept" "escalated" "$(n1_read_frontmatter "$tmp/h/memory/T-1/overview.md" step)"
+    assert_eq "step end: escalated child status" "escalated" "$(n1_queue_child_status "$tmp/h/memory/T-1/overview.md" 0 1)"
+    assert_eq "step end: normal step rewritten on failed" "implementation" "$(n1_read_frontmatter "$tmp/h/memory/T-2/overview.md" step)"
+}
+
 # N1-470 AC6. Bug caught: a no-pr row missing from the terminal arm of the status table showed no step and no elapsed time.
 test_status_table_no_pr() {
     local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
@@ -3640,6 +3653,7 @@ test_status_table_pre_np197_fixture
 test_status_table_claude_code
 test_status_table_orca_answer_hint
 test_status_table_running_step
+test_step_end_keeps_escalated
 test_status_table_no_pr
 test_status_table_added
 test_queue_answer

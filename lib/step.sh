@@ -79,7 +79,8 @@ n1_step_end() {
     # 1. Write step frontmatter and tick progress checkbox
     local overview="${N1_HOME}/memory/${ID}/overview.md"
     if [ -f "$overview" ]; then
-        n1_write_frontmatter "$overview" "step" "$step_name"
+        # Keep an escalation marker: a failed end must not overwrite step: escalated (N1-859).
+        [ "$(n1_read_frontmatter "$overview" step)" = "escalated" ] || n1_write_frontmatter "$overview" "step" "$step_name"
         n1_write_frontmatter "$overview" "current_step" ""
         local display_name
         display_name=$(_n1_step_display_name "$step_name")
