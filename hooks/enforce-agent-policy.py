@@ -91,6 +91,9 @@ _EMPTY_Q_RE = re.compile(r"""[$'"]+""")
 # SEC-3: the broad strip also removes the closing quote of an ANSI-C `$'\x9'` string, so it joins `\x9` to the next
 # hex letter; the narrow after-backslash reading (cycle 0) keeps that quote. _unescape_u decodes both and ORs them.
 _EMPTY_Q_NARROW = re.compile(r"""(?<=\\)(?:\$(?:''|"")|\$|''|"")+""")
+# N1-835: `$''`, `$""`, `$'ge'` in a CLI word vanish to the quoted text (`mer$''ge` runs merge); drop a $ before a
+# quote before the quote strip so the merge verb and branch matchers see the joined word. Only over-denies.
+_DOLLAR_Q = re.compile(r"\$(?=[\"'])")
 # N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
 # digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
 _U_TRUNC_RE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})\$?\\")
@@ -1716,12 +1719,12 @@ def merge_deny(payload: dict, config: dict, config_file: str = "", _resolved: bo
         code = " ; ".join(command[a:b] for a, b in spans) if sink else ""
         decoded = re.sub(r"[\"'\\]", "", _unescape_u(command))  # N1-787: decode before the backslash strip
         decoded += " ; " + re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", command)))  # also after the quote strip (`\u00'6d'`)
-        drive = re.sub(r"[\"']", "", command)  # backslashes kept: `C:\Git\bin\gh.exe` keeps its drive-path leaf (N1-809 SEC-3)
-        command = re.sub(r"[\"'\\]", "", command)
+        drive = re.sub(r"[\"']", "", _DOLLAR_Q.sub("", command))  # backslashes kept: `C:\Git\bin\gh.exe` keeps its drive-path leaf (N1-809 SEC-3)
+        command = re.sub(r"[\"'\\]", "", _DOLLAR_Q.sub("", command))
         if code:
             # restricted workers: text handed to another interpreter is code (SEC-2); neighbors keep command position
-            command += " ; " + _every_word(re.sub(r"[\"'\\]", "", code))
-            drive += " ; " + _every_word(re.sub(r"[\"']", "", code))
+            command += " ; " + _every_word(re.sub(r"[\"'\\]", "", _DOLLAR_Q.sub("", code)))
+            drive += " ; " + _every_word(re.sub(r"[\"']", "", _DOLLAR_Q.sub("", code)))
             decoded += " ; " + _every_word(re.sub(r"[\"'\\]", "", _unescape_u(code)))
             decoded += " ; " + _every_word(re.sub(r"\\", "", _unescape_u(re.sub(r"[\"']", "", code))))
         git_cfg = config.get("git")

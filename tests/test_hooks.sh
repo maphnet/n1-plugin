@@ -399,6 +399,8 @@ DENY_CMDS=(
     "gh api graphql --input - <<< '{\"query\":\"mutation{'\$'\\u20''enablePullRequest\\u00'\$''41utoMerge(input:{pullRequestId:\"PR_x\"}){clientMutationId}}\"}'"
     "printf %b '{\"q\":\"{'\$'\\x9''enablePullRequest\\x4'\$''1utoMerge\"}' | gh api graphql --input -"
     "printf %b '\\x9'\$'\\x9''enque\\x7'\$''5ePullRequest' | gh api graphql --input -"
+    "gh pr mer\$''ge 1" "gh pr mer\\\$''ge 1" "gh pr mer\$'ge' 1" "gh pr mer\$\"\"ge 1"
+    "git push origin ma\$''in" "git push origin ma\\\$''in"
     "git push --mir origin" "git push --al origin" "git push --branches origin" "git push origin 'refs/heads/*:refs/heads/*'"
     "git push origin :" "git push origin \$(git rev-parse HEAD):main" "git push origin HEAD@{0}:main" "gh -R {owner}/{repo} pr merge 1"
     "git push --repo=origin HEAD:main" "git push --repo origin HEAD:main" "git push --repo=origin main"
@@ -450,7 +452,8 @@ for c in "gh api graphql -f query='{ viewer { login } }' --input - <<< '{\"note\
          "chroot +r git status" "chroot -- -r gh pr view 1" "sudo -Zu git status" \
          "gh api graphql --input - <<< '{\"query\":\"query { \\u0076iewer { login } }\"}'" \
          "gh api graphql --input - <<< \$'{\"query\":\"query { viewer { \\x6cogin } }\"}'" \
-         "printf %b '{\"query\":\"query { viewer { \\'\$'''x6cogin } }\"}' | gh api graphql --input -"; do
+         "printf %b '{\"query\":\"query { viewer { \\'\$'''x6cogin } }\"}' | gh api graphql --input -" \
+         "gh pr view \$PR" "git push origin feature-\$BRANCH" "gh pr view \$(git branch --show-current)"; do
     assert_eq "queue headless: allowed: $c" 0 "$(policy_rc "${Q[@]}" -- "$c")"
     assert_eq "interactive: allowed: $c" 0 "$(policy_rc -- "$c")"
 done
