@@ -554,7 +554,9 @@ n1_delivery_action() {
     #   escaped quotes, so its output must never be executed (SEC-3).
     # execute: interactive runs ask, execute, verify. The question is skipped only when
     #   n1_delivery_auto_approve prints true (N1-684: delivery.autoApprove opt-in, fullAuto,
-    #   single command, non-empty verifyCommand); queue and headless runs stay runbook.
+    #   single command, non-empty verifyCommand); queue and headless runs stay runbook here.
+    #   N1-826: a queue child may still deploy: 03b asks n1_delivery_queue_decide (opt-in
+    #   delivery.queueAutoApprove, no unticked Deployment Actions row); this helper never changes.
     # Without jq the fallback cannot read compact JSON, so any "delivery" key fails closed
     # to runbook; none only when the config has no delivery block at all.
     if ! command -v jq >/dev/null 2>&1; then
@@ -623,9 +625,11 @@ n1_delivery_auto_approve() {
     # delivery.steps), delivery.autoApprove is the JSON boolean true, and delivery.command and
     # delivery.verifyCommand are non-empty strings. Anything else, including a jq error,
     # prints false (fail closed, D3).
+    # N1-826: also true on the queue auto-delivery path (n1_delivery_queue_auto true).
     local f out
     f=$(n1_config_file)
-    if [ "$(n1_delivery_action)" = execute ] && [ "$(n1_fullauto_enabled)" = true ] \
+    if { [ "$(n1_delivery_action)" = execute ] || [ "$(n1_delivery_queue_auto)" = true ]; } \
+        && [ "$(n1_fullauto_enabled)" = true ] \
         && [ "$(n1_delivery_is_multi_step)" = false ] && [ -f "$f" ] \
         && out=$(jq -r '(.delivery? | objects) as $d
                  | ($d.autoApprove == true)
@@ -636,6 +640,46 @@ n1_delivery_auto_approve() {
     else
         printf 'false'
     fi
+}
+
+n1_delivery_queue_auto() {
+    # N1-826. Prints true only when a queue child's chained n1-finish may run delivery.command
+    # unattended: N1_QUEUE_RUN_ID is non-empty (N1_HEADLESS=1 alone never), jq is present,
+    # delivery.mode is "ssh", autonomy.fullAuto and finishWork.mergeOnFinish are true, delivery is
+    # a single command (not delivery.steps), delivery.autoApprove and delivery.queueAutoApprove are
+    # the JSON boolean true, and delivery.command and delivery.verifyCommand are non-empty strings.
+    # Anything else, including a jq error, prints false (fail closed).
+    local f out
+    f=$(n1_config_file)
+    if [ -n "${N1_QUEUE_RUN_ID:-}" ] && command -v jq >/dev/null 2>&1 && [ -f "$f" ] \
+        && [ "$(n1_fullauto_enabled)" = true ] && [ "$(n1_finish_merge_enabled)" = true ] \
+        && [ "$(n1_delivery_is_multi_step)" = false ] \
+        && out=$(jq -r '(.delivery? | objects) as $d
+                 | ($d.mode == "ssh") and ($d.autoApprove == true) and ($d.queueAutoApprove == true)
+                   and ($d.command | type == "string" and length > 0)
+                   and ($d.verifyCommand | type == "string" and length > 0)' "$f" 2>/dev/null) \
+        && [ "$out" = true ]; then
+        printf 'true'
+    else
+        printf 'false'
+    fi
+}
+
+n1_delivery_queue_decide() {
+    # N1-826. Usage: n1_delivery_queue_decide <PR>. Prints execute | runbook:<reason> (not-opted-in,
+    # no-pr, fetch-failed, manual-actions); rc 0. The row gate counts every unticked checkbox in the
+    # PR body's "## Deployment Actions" section (case-insensitive, ended by the next "## ") under any
+    # "###" heading or none: prose, Manual:, Check:, shell, Before release and prod-only rows all
+    # block. § Parse (references/deployment-actions.md) is not used, so n1-release unticked: is unchanged.
+    local pr="${1:-}" body n
+    [ "$(n1_delivery_queue_auto)" = true ] || { printf 'runbook:not-opted-in'; return 0; }
+    case "$pr" in ''|*[!0-9]*) printf 'runbook:no-pr'; return 0 ;; esac
+    body=$(gh pr view "$pr" --json body --jq .body 2>/dev/null) || { printf 'runbook:fetch-failed'; return 0; }
+    n=$(printf '%s\n' "$body" | tr -d '\r' | awk '
+        /^## / { in_da = (tolower($0) ~ /^## deployment actions[[:space:]]*$/); next }
+        in_da && /^[[:space:]]*[-*+][[:space:]]+\[ \]/ { n++ }
+        END { print n + 0 }')
+    if [ "$n" = 0 ]; then printf 'execute'; else printf 'runbook:manual-actions'; fi
 }
 
 n1_delivery_step() {

@@ -122,6 +122,95 @@ test_auto_approve_no_jq() {
     rm -rf "$nopath"
 }
 
+# --- N1-826: delivery.queueAutoApprove --------------------------------------------
+QA_CFG='{"autonomy":{"fullAuto":true},"finishWork":{"mergeOnFinish":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":true,"queueAutoApprove":true}}'
+qa() { jq -c "$1" <<<"$QA_CFG" > "$TEST_CONFIG"; N1_QUEUE_RUN_ID=R1 n1_delivery_queue_auto; }
+
+test_queue_auto() {
+    assert_eq "queue-auto: every condition holds -> true" "true" "$(qa '.')"
+    echo "$QA_CFG" > "$TEST_CONFIG"
+    assert_eq "queue-auto: not a queue run -> false" "false" "$(n1_delivery_queue_auto)"
+    assert_eq "queue-auto: headless without queue id -> false" "false" "$(N1_HEADLESS=1 n1_delivery_queue_auto)"
+    assert_eq "queue-auto: headless without queue id keeps action runbook" "runbook" "$(N1_HEADLESS=1 n1_delivery_action)"
+    assert_eq "queue-auto: queue child keeps action runbook" "runbook" "$(N1_QUEUE_RUN_ID=R1 n1_delivery_action)"
+    assert_eq "queue-auto: auto-approve true on the queue path" "true" "$(N1_QUEUE_RUN_ID=R1 n1_delivery_auto_approve)"
+    assert_eq "queue-auto: auto-approve false headless without queue id" "false" "$(N1_HEADLESS=1 n1_delivery_auto_approve)"
+    assert_eq "queue-auto: no fullAuto -> false" "false" "$(qa '.autonomy.fullAuto=false')"
+    assert_eq "queue-auto: no mergeOnFinish -> false" "false" "$(qa 'del(.finishWork)')"
+    assert_eq "queue-auto: mergeOnFinish string -> false" "false" "$(qa '.finishWork.mergeOnFinish="true"')"
+    assert_eq "queue-auto: multi-step -> false" "false" "$(qa 'del(.delivery.command) | .delivery.steps=["`./deploy.sh`"]')"
+    assert_eq "queue-auto: no autoApprove -> false" "false" "$(qa 'del(.delivery.autoApprove)')"
+    assert_eq "queue-auto: queueAutoApprove absent -> false" "false" "$(qa 'del(.delivery.queueAutoApprove)')"
+    assert_eq "queue-auto: queueAutoApprove false -> false" "false" "$(qa '.delivery.queueAutoApprove=false')"
+    assert_eq "queue-auto: queueAutoApprove string -> false" "false" "$(qa '.delivery.queueAutoApprove="true"')"
+    assert_eq "queue-auto: queueAutoApprove 1 -> false" "false" "$(qa '.delivery.queueAutoApprove=1')"
+    assert_eq "queue-auto: empty command -> false" "false" "$(qa '.delivery.command=""')"
+    assert_eq "queue-auto: empty verify -> false" "false" "$(qa '.delivery.verifyCommand=""')"
+    assert_eq "queue-auto: mode not ssh -> false" "false" "$(qa '.delivery.mode="rsync"')"
+    echo '{"delivery":' > "$TEST_CONFIG"
+    assert_eq "queue-auto: malformed config -> false" "false" "$(N1_QUEUE_RUN_ID=R1 n1_delivery_queue_auto)"
+}
+
+test_queue_auto_no_jq() {
+    local nopath; nopath=$(mktemp -d)
+    for b in bash sh grep awk sed head tr cat; do
+        local real; real=$(command -v "$b")
+        [ -n "$real" ] && ln -s "$real" "$nopath/$b"
+    done
+    printf '%s\n' "$QA_CFG" > "$TEST_CONFIG"
+    assert_eq "queue-auto: no jq -> false" "false" "$(N1_QUEUE_RUN_ID=R1 PATH="$nopath" n1_delivery_queue_auto)"
+    assert_eq "queue-decide: no jq -> runbook:not-opted-in" "runbook:not-opted-in" \
+        "$(N1_QUEUE_RUN_ID=R1 PATH="$nopath" n1_delivery_queue_decide 5)"
+    rm -rf "$nopath"
+}
+
+test_queue_decide() {
+    local sd; sd=$(mktemp -d)
+    printf '#!/bin/sh\n[ -n "${GH_FAIL:-}" ] && exit 1\ncat "$BODY_FILE"\n' > "$sd/gh"; chmod +x "$sd/gh"
+    echo "$QA_CFG" > "$TEST_CONFIG"
+    qd() { printf '%b\n' "$1" > "$TMP/body.md"; BODY_FILE="$TMP/body.md" PATH="$sd:$PATH" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_decide "${2-5}"; }
+    # AC1: no unticked row -> execute
+    assert_eq "queue-decide: no Deployment Actions -> execute" "execute" "$(qd '## Summary\n- [ ] not a deploy row')"
+    assert_eq "queue-decide: only ticked rows, later section ignored -> execute" "execute" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [x] Manual: done\n\n## Tests\n- [ ] unrelated')"
+    # AC2 / AC5: Manual and prose rows block
+    assert_eq "queue-decide: Manual: row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] Manual: restart the worker')"
+    assert_eq "queue-decide: prose After deploy row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] Diff the live manifest against the repo copy')"
+    assert_eq "queue-decide: prose Before deploy row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### Before deploy\n- [ ] Back up the database')"
+    assert_eq "queue-decide: shell row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] `systemctl restart app`')"
+    assert_eq "queue-decide: Check: row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] Check: health returns 200')"
+    assert_eq "queue-decide: Before release row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### Before release\n- [ ] Manual: prod-only step')"
+    # AC6: rows under an unrecognized heading or no heading block
+    assert_eq "queue-decide: After merge heading -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After merge\n- [ ] Restart the bot')"
+    assert_eq "queue-decide: row with no ### heading -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n- [ ] Restart the bot')"
+    assert_eq "queue-decide: nested row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [x] parent\n  - [ ] nested step')"
+    assert_eq "queue-decide: lowercase heading still gated" "runbook:manual-actions" \
+        "$(qd '## deployment actions\n- [ ] Restart the bot')"
+    # unknown PR or body
+    assert_eq "queue-decide: empty PR -> no-pr" "runbook:no-pr" "$(qd 'x' '')"
+    assert_eq "queue-decide: non-numeric PR -> no-pr" "runbook:no-pr" "$(qd 'x' 'abc')"
+    assert_eq "queue-decide: gh failure -> fetch-failed" "runbook:fetch-failed" "$(GH_FAIL=1 qd 'x')"
+    # AC3 / non-queue headless
+    assert_eq "queue-decide: headless without queue id -> not-opted-in" "runbook:not-opted-in" \
+        "$(BODY_FILE="$TMP/body.md" PATH="$sd:$PATH" N1_HEADLESS=1 n1_delivery_queue_decide 5)"
+    jq -c 'del(.delivery.queueAutoApprove)' <<<"$QA_CFG" > "$TEST_CONFIG"
+    assert_eq "queue-decide: queueAutoApprove absent -> not-opted-in" "runbook:not-opted-in" \
+        "$(BODY_FILE="$TMP/body.md" PATH="$sd:$PATH" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_decide 5)"
+    # AC6: shared Parse is unchanged (an After merge row still yields unticked:0 for n1-release)
+    assert_eq "queue-decide: shared Parse phase line unchanged" "yes" \
+        "$(grep -qF 'in_da && /^### / { phase = ($0 ~ /^### Before deploy/) ? "before" : (($0 ~ /^### After deploy/) ? "after" : (($0 ~ /^### Before release/) ? "release" : "")); next }' "$REPO_ROOT/references/deployment-actions.md" && echo yes || echo no)"
+    rm -rf "$sd"
+}
+
 # --- N1-531: delivery.skipPaths --------------------------------------------------
 skip() { echo "$1" > "$TEST_CONFIG"; printf '%s' "$2" | n1_delivery_skip; }
 
@@ -876,6 +965,9 @@ test_action
 test_action_no_jq
 test_auto_approve
 test_auto_approve_no_jq
+test_queue_auto
+test_queue_auto_no_jq
+test_queue_decide
 test_skip
 test_skip_no_jq
 test_runbook_never_executes
