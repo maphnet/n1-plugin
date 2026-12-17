@@ -195,6 +195,47 @@ test_queue_decide() {
         "$(qd '## Deployment Actions\n### After deploy\n- [x] parent\n  - [ ] nested step')"
     assert_eq "queue-decide: lowercase heading still gated" "runbook:manual-actions" \
         "$(qd '## deployment actions\n- [ ] Restart the bot')"
+    # SEC-1/CX-1: heading, fence and row variants fail closed
+    assert_eq "queue-decide: heading closing hashes" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions ##\n- [ ] Back up')"
+    assert_eq "queue-decide: heading trailing colon" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions:\n- [ ] Back up')"
+    assert_eq "queue-decide: heading extra spaces" "runbook:manual-actions" \
+        "$(qd '##  Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading indented" "runbook:manual-actions" \
+        "$(qd '   ## Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading level 1" "runbook:manual-actions" \
+        "$(qd '# Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading level 3" "runbook:manual-actions" \
+        "$(qd '### Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading mixed case" "runbook:manual-actions" \
+        "$(qd '## DEPLOYMENT actions\n- [ ] Back up')"
+    assert_eq "queue-decide: setext heading =" "runbook:manual-actions" \
+        "$(qd 'Deployment Actions\n==================\n- [ ] Back up')"
+    assert_eq "queue-decide: setext heading -" "runbook:manual-actions" \
+        "$(qd 'Deployment Actions\n------------------\n- [ ] Back up')"
+    assert_eq "queue-decide: CRLF line endings" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\r\n- [ ] Back up\r')"
+    assert_eq "queue-decide: fenced ## line inside section" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n```\n## not a heading\n```\n- [ ] Back up')"
+    assert_eq "queue-decide: star bullet" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n* [ ] Back up')"
+    assert_eq "queue-decide: plus bullet" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n+ [ ] Back up')"
+    assert_eq "queue-decide: ordered row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n1. [ ] Back up')"
+    assert_eq "queue-decide: ordered paren row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n1) [ ] Back up')"
+    assert_eq "queue-decide: blockquote row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n> - [ ] Back up')"
+    assert_eq "queue-decide: indented row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n    - [ ] Back up')"
+    assert_eq "queue-decide: tab inside box" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n- [\t] Back up')"
+    assert_eq "queue-decide: mention without a section" "runbook:unparsed" \
+        "$(qd 'The Deployment Actions are below\n\n- [ ] Back up')"
+    assert_eq "queue-decide: ticked rows in a variant heading" "execute" \
+        "$(qd '## Deployment Actions ##\n- [x] Done')"
     # unknown PR or body
     assert_eq "queue-decide: empty PR -> no-pr" "runbook:no-pr" "$(qd 'x' '')"
     assert_eq "queue-decide: non-numeric PR -> no-pr" "runbook:no-pr" "$(qd 'x' 'abc')"

@@ -108,7 +108,7 @@ Entered only from the routing above on `queue-delivery:execute`: a queue child's
    source ~/.n1/preamble.sh
    n1_delivery_lock_acquire
    ```
-   `lock:timeout` → run § Queue delivery event with reason `lock-timeout`, then the Runbook branch. Never release a lock this run did not acquire.
+   Anything other than a `lock:acquired` line (`lock:timeout`, no output, an error or a killed call) counts as `lock-timeout` → run § Queue delivery event with reason `lock-timeout`, then the Runbook branch. Never release a lock this run did not acquire.
 3. `lock:acquired` → run Execute branch step 2 (it prints `Auto-approved: deploying <ID> (delivery.autoApprove)` with the `Command:` and `Verify:` lines and asks nothing), then steps 4 to 7; step 3 does not apply. The checkout removal snippet in step 4 releases the lock on every outcome.
 4. A failed checkout or deploy (step 5) or verify (step 6): after that step's runbook, overview line and tracker comment, run § Queue delivery event with reason `deploy-failed` or `verify-failed`, then do not **STOP**: skip the rest of Step 4 and Step 5 and go to Step 6, as the Runbook branch does. The ticket stays open with `deploy_pending: true`; the queue runner merges the next rows.
 5. Success (step 7) records step 7's `succeeded (verified; auto-approved)` Delivery line and continues with Step 4's ticket close.

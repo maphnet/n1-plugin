@@ -667,8 +667,9 @@ n1_delivery_queue_auto() {
 
 n1_delivery_queue_decide() {
     # N1-826. Usage: n1_delivery_queue_decide <PR>. Prints execute | runbook:<reason> (not-opted-in,
-    # no-pr, fetch-failed, manual-actions); rc 0. The row gate counts every unticked checkbox in the
-    # PR body's "## Deployment Actions" section (case-insensitive, ended by the next "## ") under any
+    # no-pr, fetch-failed, manual-actions, unparsed); rc 0. The row gate counts every unticked checkbox in the
+    # PR body's Deployment Actions section (any heading level/spacing/setext, case-insensitive, ended by the
+    # next "#"/"##" heading outside a code fence; unparsed mention -> runbook:unparsed) under any
     # "###" heading or none: prose, Manual:, Check:, shell, Before release and prod-only rows all
     # block. § Parse (references/deployment-actions.md) is not used, so n1-release unticked: is unchanged.
     local pr="${1:-}" body n
@@ -676,10 +677,21 @@ n1_delivery_queue_decide() {
     case "$pr" in ''|*[!0-9]*) printf 'runbook:no-pr'; return 0 ;; esac
     body=$(gh pr view "$pr" --json body --jq .body 2>/dev/null) || { printf 'runbook:fetch-failed'; return 0; }
     n=$(printf '%s\n' "$body" | tr -d '\r' | awk '
-        /^## / { in_da = (tolower($0) ~ /^## deployment actions[[:space:]]*$/); next }
-        in_da && /^[[:space:]]*[-*+][[:space:]]+\[ \]/ { n++ }
-        END { print n + 0 }')
-    if [ "$n" = 0 ]; then printf 'execute'; else printf 'runbook:manual-actions'; fi
+        # Fail closed: loose heading match (any level, indent, closing #s, colon), setext headings,
+        # headings inside code fences ignored, bullets/ordered/blockquote task rows all counted.
+        { low = tolower($0) }
+        low ~ /deployment actions/ { mention = 1 }
+        /^ ? ? ?(```|~~~)/ { fence = !fence }
+        !fence && prev ~ /^ ? ? ?deployment actions[ \t:]*$/ && /^ ? ? ?(=+|-+)[ \t]*$/ { in_da = 1; seen = 1 }
+        !fence && /^ ? ? ?#+([ \t]|$)/ {
+            if (low ~ /^ ? ? ?#+[ \t]*deployment actions/) { in_da = 1; seen = 1 }
+            else if ($0 ~ /^ ? ? ?#{1,2}([ \t]|$)/) in_da = 0
+        }
+        in_da && /^[[:space:]>]*([-*+]|[0-9]+[.)])[[:space:]]+\[[[:space:]]\]/ { n++ }
+        { prev = low }
+        END { if (n > 0) print n; else if (mention && !seen) print "unparsed"; else print 0 }')
+    case "$n" in 0) printf 'execute' ;; unparsed) printf 'runbook:unparsed' ;; *) printf 'runbook:manual-actions' ;; esac
+    return 0
 }
 
 n1_delivery_lock_acquire() {
@@ -687,11 +699,11 @@ n1_delivery_lock_acquire() {
     # holding a ts file (epoch seconds). Each 03b bash snippet is its own shell, so a pid would be dead
     # at once; instead a lock older than N1_DELIVERY_LOCK_STALE seconds (default 3600) is reclaimed, and
     # one without a numeric ts on two polls in a row. Waits up to N1_DELIVERY_LOCK_WAIT seconds
-    # (default 900), polling every 5 s. Prints lock:acquired (rc 0) or lock:timeout (rc 1).
+    # (default 90, under the host per-call limit), polling every 5 s. Prints lock:acquired (rc 0) or lock:timeout (rc 1).
     # ponytail: two waiters reclaiming one stale lock can race; a stale lock needs a deploy dead for >1 h.
-    local d="${N1_HOME:?}/deploy.lock" max="${N1_DELIVERY_LOCK_WAIT:-900}" stale="${N1_DELIVERY_LOCK_STALE:-3600}"
+    local d="${N1_HOME:?}/deploy.lock" max="${N1_DELIVERY_LOCK_WAIT:-90}" stale="${N1_DELIVERY_LOCK_STALE:-3600}"
     local waited=0 empty=0 ts
-    case "$max" in ''|*[!0-9]*) max=900 ;; esac
+    case "$max" in ''|*[!0-9]*) max=90 ;; esac
     case "$stale" in ''|*[!0-9]*) stale=3600 ;; esac
     while :; do
         if mkdir "$d" 2>/dev/null; then date +%s > "$d/ts"; echo lock:acquired; return 0; fi
