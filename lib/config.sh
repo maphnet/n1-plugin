@@ -554,7 +554,9 @@ n1_delivery_action() {
     #   escaped quotes, so its output must never be executed (SEC-3).
     # execute: interactive runs ask, execute, verify. The question is skipped only when
     #   n1_delivery_auto_approve prints true (N1-684: delivery.autoApprove opt-in, fullAuto,
-    #   single command, non-empty verifyCommand); queue and headless runs stay runbook.
+    #   single command, non-empty verifyCommand); queue and headless runs stay runbook here.
+    #   N1-826: a queue child may still deploy: 03b asks n1_delivery_queue_decide (opt-in
+    #   delivery.queueAutoApprove, no unticked Deployment Actions row); this helper never changes.
     # Without jq the fallback cannot read compact JSON, so any "delivery" key fails closed
     # to runbook; none only when the config has no delivery block at all.
     if ! command -v jq >/dev/null 2>&1; then
@@ -623,9 +625,11 @@ n1_delivery_auto_approve() {
     # delivery.steps), delivery.autoApprove is the JSON boolean true, and delivery.command and
     # delivery.verifyCommand are non-empty strings. Anything else, including a jq error,
     # prints false (fail closed, D3).
+    # N1-826: also true on the queue auto-delivery path (n1_delivery_queue_auto true).
     local f out
     f=$(n1_config_file)
-    if [ "$(n1_delivery_action)" = execute ] && [ "$(n1_fullauto_enabled)" = true ] \
+    if { [ "$(n1_delivery_action)" = execute ] || [ "$(n1_delivery_queue_auto)" = true ]; } \
+        && [ "$(n1_fullauto_enabled)" = true ] \
         && [ "$(n1_delivery_is_multi_step)" = false ] && [ -f "$f" ] \
         && out=$(jq -r '(.delivery? | objects) as $d
                  | ($d.autoApprove == true)
@@ -636,6 +640,105 @@ n1_delivery_auto_approve() {
     else
         printf 'false'
     fi
+}
+
+n1_delivery_queue_auto() {
+    # N1-826. Prints true only when a queue child's chained n1-finish may run delivery.command
+    # unattended: N1_QUEUE_RUN_ID is non-empty (N1_HEADLESS=1 alone never), jq is present,
+    # delivery.mode is "ssh", autonomy.fullAuto and finishWork.mergeOnFinish are true, delivery is
+    # a single command (not delivery.steps), delivery.autoApprove and delivery.queueAutoApprove are
+    # the JSON boolean true, and delivery.command and delivery.verifyCommand are non-empty strings.
+    # Anything else, including a jq error, prints false (fail closed).
+    local f out
+    f=$(n1_config_file)
+    if [ -n "${N1_QUEUE_RUN_ID:-}" ] && command -v jq >/dev/null 2>&1 && [ -f "$f" ] \
+        && [ "$(n1_fullauto_enabled)" = true ] && [ "$(n1_finish_merge_enabled)" = true ] \
+        && [ "$(n1_delivery_is_multi_step)" = false ] \
+        && out=$(jq -r '(.delivery? | objects) as $d
+                 | ($d.mode == "ssh") and ($d.autoApprove == true) and ($d.queueAutoApprove == true)
+                   and ($d.command | type == "string" and length > 0)
+                   and ($d.verifyCommand | type == "string" and length > 0)' "$f" 2>/dev/null) \
+        && [ "$out" = true ]; then
+        printf 'true'
+    else
+        printf 'false'
+    fi
+}
+
+n1_delivery_queue_decide() {
+    # N1-826. Usage: n1_delivery_queue_decide <PR>. Prints execute | runbook:<reason> (not-opted-in,
+    # no-pr, fetch-failed, manual-actions, unparsed); rc 0. The row gate counts every unticked checkbox in the
+    # PR body's Deployment Actions section (any heading level/spacing/setext, case-insensitive, ended by the
+    # next "#"/"##" heading outside a code fence; unparsed mention -> runbook:unparsed) under any
+    # "###" heading or none: prose, Manual:, Check:, shell, Before release and prod-only rows all
+    # block. § Parse (references/deployment-actions.md) is not used, so n1-release unticked: is unchanged.
+    local pr="${1:-}" body n
+    [ "$(n1_delivery_queue_auto)" = true ] || { printf 'runbook:not-opted-in'; return 0; }
+    case "$pr" in ''|*[!0-9]*) printf 'runbook:no-pr'; return 0 ;; esac
+    body=$(gh pr view "$pr" --json body --jq .body 2>/dev/null) || { printf 'runbook:fetch-failed'; return 0; }
+    n=$(printf '%s\n' "$body" | tr -d '\r' | awk '
+        # Fail closed: loose heading match (any level, indent, closing #s, colon), setext headings,
+        # headings inside code fences ignored, bullets/ordered/blockquote task rows all counted.
+        { low = tolower($0) }
+        low ~ /deployment actions/ { mention = 1 }
+        /^ ? ? ?(```|~~~)/ { fence = !fence }
+        !fence && prev ~ /^ ? ? ?deployment actions[ \t:]*$/ && /^ ? ? ?(=+|-+)[ \t]*$/ { in_da = 1; seen = 1 }
+        !fence && /^ ? ? ?#+([ \t]|$)/ {
+            if (low ~ /^ ? ? ?#+[ \t]*deployment actions/) { in_da = 1; seen = 1 }
+            else if ($0 ~ /^ ? ? ?#{1,2}([ \t]|$)/) in_da = 0
+        }
+        in_da && /^[[:space:]>]*([-*+]|[0-9]+[.)])[[:space:]]+\[[[:space:]]\]/ { n++ }
+        { prev = low }
+        END { if (n > 0) print n; else if (mention && !seen) print "unparsed"; else print 0 }')
+    case "$n" in 0) printf 'execute' ;; unparsed) printf 'runbook:unparsed' ;; *) printf 'runbook:manual-actions' ;; esac
+    return 0
+}
+
+n1_delivery_lock_acquire() {
+    # N1-826. Per-project deploy lock for the 03b queue auto-delivery path: mkdir "$N1_HOME/deploy.lock"
+    # holding a ts file (epoch seconds). Each 03b bash snippet is its own shell, so a pid would be dead
+    # at once; instead a lock older than N1_DELIVERY_LOCK_STALE seconds (default 3600) is reclaimed, and
+    # one without a numeric ts on two polls in a row. Waits up to N1_DELIVERY_LOCK_WAIT seconds
+    # (default 90, under the host per-call limit), polling every 5 s. Prints lock:acquired (rc 0) or lock:timeout (rc 1).
+    # ponytail: two waiters reclaiming one stale lock can race; a stale lock needs a deploy dead for >1 h.
+    local d="${N1_HOME:?}/deploy.lock" max="${N1_DELIVERY_LOCK_WAIT:-90}" stale="${N1_DELIVERY_LOCK_STALE:-3600}"
+    local waited=0 empty=0 ts
+    case "$max" in ''|*[!0-9]*) max=90 ;; esac
+    case "$stale" in ''|*[!0-9]*) stale=3600 ;; esac
+    while :; do
+        if mkdir "$d" 2>/dev/null; then date +%s > "$d/ts"; echo lock:acquired; return 0; fi
+        ts=$(cat "$d/ts" 2>/dev/null) || ts=""
+        case "$ts" in
+            ''|*[!0-9]*)
+                if [ "$empty" = 1 ]; then rm -rf "$d" || { echo lock:timeout; return 1; }; empty=0; continue; fi
+                empty=1 ;;
+            *)  empty=0
+                if [ $(( $(date +%s) - ts )) -gt "$stale" ]; then rm -rf "$d" || { echo lock:timeout; return 1; }; continue; fi ;;
+        esac
+        if [ "$waited" -ge "$max" ]; then echo lock:timeout; return 1; fi
+        sleep 5; waited=$((waited + 5))
+    done
+}
+
+n1_delivery_lock_release() {
+    # N1-826. Removes the deploy lock. Call only after n1_delivery_lock_acquire printed lock:acquired.
+    rm -rf "${N1_HOME:?}/deploy.lock" 2>/dev/null || true
+}
+
+n1_delivery_queue_event() {
+    # N1-826. Usage: n1_delivery_queue_event <ID> <reason>. Appends a deploy_failed event (outcome pending)
+    # to the runner's events.jsonl when N1_QUEUE_DIR and N1_QUEUE_RUN_ID are set (as the ticket_cleanup
+    # event in n1_clean_ticket). reason is a short token ([a-z0-9:-]); anything else becomes "unknown", so
+    # delivery.command text never reaches the event or its mail. Best effort, rc 0.
+    local id="${1:-}" reason="${2:-}"
+    case "$id" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+    case "$reason" in ''|*[!a-z0-9:-]*) reason=unknown ;; esac
+    if [ -n "${N1_QUEUE_DIR:-}" ] && [ -n "${N1_QUEUE_RUN_ID:-}" ] && [ -d "$N1_QUEUE_DIR" ]; then
+        declare -F n1_queue_event >/dev/null || source "${BASH_SOURCE[0]%/*}/queue.sh" 2>/dev/null
+        n1_queue_event "$N1_QUEUE_DIR/events.jsonl" "${N1_QUEUE_DIR##*/}" "$N1_QUEUE_RUN_ID" deploy_failed \
+            ticket="$id" outcome=pending reason="$reason" 2>/dev/null || true
+    fi
+    return 0
 }
 
 n1_delivery_step() {

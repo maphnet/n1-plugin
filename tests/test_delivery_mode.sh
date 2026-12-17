@@ -122,6 +122,154 @@ test_auto_approve_no_jq() {
     rm -rf "$nopath"
 }
 
+# --- N1-826: delivery.queueAutoApprove --------------------------------------------
+QA_CFG='{"autonomy":{"fullAuto":true},"finishWork":{"mergeOnFinish":true},"delivery":{"mode":"ssh","command":"./deploy.sh","verifyCommand":"curl -fsS http://host/health","autoApprove":true,"queueAutoApprove":true}}'
+qa() { jq -c "$1" <<<"$QA_CFG" > "$TEST_CONFIG"; N1_QUEUE_RUN_ID=R1 n1_delivery_queue_auto; }
+
+test_queue_auto() {
+    assert_eq "queue-auto: every condition holds -> true" "true" "$(qa '.')"
+    echo "$QA_CFG" > "$TEST_CONFIG"
+    assert_eq "queue-auto: not a queue run -> false" "false" "$(n1_delivery_queue_auto)"
+    assert_eq "queue-auto: headless without queue id -> false" "false" "$(N1_HEADLESS=1 n1_delivery_queue_auto)"
+    assert_eq "queue-auto: headless without queue id keeps action runbook" "runbook" "$(N1_HEADLESS=1 n1_delivery_action)"
+    assert_eq "queue-auto: queue child keeps action runbook" "runbook" "$(N1_QUEUE_RUN_ID=R1 n1_delivery_action)"
+    assert_eq "queue-auto: auto-approve true on the queue path" "true" "$(N1_QUEUE_RUN_ID=R1 n1_delivery_auto_approve)"
+    assert_eq "queue-auto: auto-approve false headless without queue id" "false" "$(N1_HEADLESS=1 n1_delivery_auto_approve)"
+    assert_eq "queue-auto: no fullAuto -> false" "false" "$(qa '.autonomy.fullAuto=false')"
+    assert_eq "queue-auto: no mergeOnFinish -> false" "false" "$(qa 'del(.finishWork)')"
+    assert_eq "queue-auto: mergeOnFinish string -> false" "false" "$(qa '.finishWork.mergeOnFinish="true"')"
+    assert_eq "queue-auto: multi-step -> false" "false" "$(qa 'del(.delivery.command) | .delivery.steps=["`./deploy.sh`"]')"
+    assert_eq "queue-auto: no autoApprove -> false" "false" "$(qa 'del(.delivery.autoApprove)')"
+    assert_eq "queue-auto: queueAutoApprove absent -> false" "false" "$(qa 'del(.delivery.queueAutoApprove)')"
+    assert_eq "queue-auto: queueAutoApprove false -> false" "false" "$(qa '.delivery.queueAutoApprove=false')"
+    assert_eq "queue-auto: queueAutoApprove string -> false" "false" "$(qa '.delivery.queueAutoApprove="true"')"
+    assert_eq "queue-auto: queueAutoApprove 1 -> false" "false" "$(qa '.delivery.queueAutoApprove=1')"
+    assert_eq "queue-auto: empty command -> false" "false" "$(qa '.delivery.command=""')"
+    assert_eq "queue-auto: empty verify -> false" "false" "$(qa '.delivery.verifyCommand=""')"
+    assert_eq "queue-auto: mode not ssh -> false" "false" "$(qa '.delivery.mode="rsync"')"
+    echo '{"delivery":' > "$TEST_CONFIG"
+    assert_eq "queue-auto: malformed config -> false" "false" "$(N1_QUEUE_RUN_ID=R1 n1_delivery_queue_auto)"
+}
+
+test_queue_auto_no_jq() {
+    local nopath; nopath=$(mktemp -d)
+    for b in bash sh grep awk sed head tr cat; do
+        local real; real=$(command -v "$b")
+        [ -n "$real" ] && ln -s "$real" "$nopath/$b"
+    done
+    printf '%s\n' "$QA_CFG" > "$TEST_CONFIG"
+    assert_eq "queue-auto: no jq -> false" "false" "$(N1_QUEUE_RUN_ID=R1 PATH="$nopath" n1_delivery_queue_auto)"
+    assert_eq "queue-decide: no jq -> runbook:not-opted-in" "runbook:not-opted-in" \
+        "$(N1_QUEUE_RUN_ID=R1 PATH="$nopath" n1_delivery_queue_decide 5)"
+    rm -rf "$nopath"
+}
+
+test_queue_decide() {
+    local sd; sd=$(mktemp -d)
+    printf '#!/bin/sh\n[ -n "${GH_FAIL:-}" ] && exit 1\ncat "$BODY_FILE"\n' > "$sd/gh"; chmod +x "$sd/gh"
+    echo "$QA_CFG" > "$TEST_CONFIG"
+    qd() { printf '%b\n' "$1" > "$TMP/body.md"; BODY_FILE="$TMP/body.md" PATH="$sd:$PATH" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_decide "${2-5}"; }
+    # AC1: no unticked row -> execute
+    assert_eq "queue-decide: no Deployment Actions -> execute" "execute" "$(qd '## Summary\n- [ ] not a deploy row')"
+    assert_eq "queue-decide: only ticked rows, later section ignored -> execute" "execute" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [x] Manual: done\n\n## Tests\n- [ ] unrelated')"
+    # AC2 / AC5: Manual and prose rows block
+    assert_eq "queue-decide: Manual: row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] Manual: restart the worker')"
+    assert_eq "queue-decide: prose After deploy row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] Diff the live manifest against the repo copy')"
+    assert_eq "queue-decide: prose Before deploy row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### Before deploy\n- [ ] Back up the database')"
+    assert_eq "queue-decide: shell row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] `systemctl restart app`')"
+    assert_eq "queue-decide: Check: row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [ ] Check: health returns 200')"
+    assert_eq "queue-decide: Before release row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### Before release\n- [ ] Manual: prod-only step')"
+    # AC6: rows under an unrecognized heading or no heading block
+    assert_eq "queue-decide: After merge heading -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After merge\n- [ ] Restart the bot')"
+    assert_eq "queue-decide: row with no ### heading -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n- [ ] Restart the bot')"
+    assert_eq "queue-decide: nested row -> manual-actions" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n### After deploy\n- [x] parent\n  - [ ] nested step')"
+    assert_eq "queue-decide: lowercase heading still gated" "runbook:manual-actions" \
+        "$(qd '## deployment actions\n- [ ] Restart the bot')"
+    # SEC-1/CX-1: heading, fence and row variants fail closed
+    assert_eq "queue-decide: heading closing hashes" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions ##\n- [ ] Back up')"
+    assert_eq "queue-decide: heading trailing colon" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions:\n- [ ] Back up')"
+    assert_eq "queue-decide: heading extra spaces" "runbook:manual-actions" \
+        "$(qd '##  Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading indented" "runbook:manual-actions" \
+        "$(qd '   ## Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading level 1" "runbook:manual-actions" \
+        "$(qd '# Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading level 3" "runbook:manual-actions" \
+        "$(qd '### Deployment Actions\n- [ ] Back up')"
+    assert_eq "queue-decide: heading mixed case" "runbook:manual-actions" \
+        "$(qd '## DEPLOYMENT actions\n- [ ] Back up')"
+    assert_eq "queue-decide: setext heading =" "runbook:manual-actions" \
+        "$(qd 'Deployment Actions\n==================\n- [ ] Back up')"
+    assert_eq "queue-decide: setext heading -" "runbook:manual-actions" \
+        "$(qd 'Deployment Actions\n------------------\n- [ ] Back up')"
+    assert_eq "queue-decide: CRLF line endings" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\r\n- [ ] Back up\r')"
+    assert_eq "queue-decide: fenced ## line inside section" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n```\n## not a heading\n```\n- [ ] Back up')"
+    assert_eq "queue-decide: star bullet" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n* [ ] Back up')"
+    assert_eq "queue-decide: plus bullet" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n+ [ ] Back up')"
+    assert_eq "queue-decide: ordered row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n1. [ ] Back up')"
+    assert_eq "queue-decide: ordered paren row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n1) [ ] Back up')"
+    assert_eq "queue-decide: blockquote row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n> - [ ] Back up')"
+    assert_eq "queue-decide: indented row" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n    - [ ] Back up')"
+    assert_eq "queue-decide: tab inside box" "runbook:manual-actions" \
+        "$(qd '## Deployment Actions\n- [\t] Back up')"
+    assert_eq "queue-decide: mention without a section" "runbook:unparsed" \
+        "$(qd 'The Deployment Actions are below\n\n- [ ] Back up')"
+    assert_eq "queue-decide: ticked rows in a variant heading" "execute" \
+        "$(qd '## Deployment Actions ##\n- [x] Done')"
+    # unknown PR or body
+    assert_eq "queue-decide: empty PR -> no-pr" "runbook:no-pr" "$(qd 'x' '')"
+    assert_eq "queue-decide: non-numeric PR -> no-pr" "runbook:no-pr" "$(qd 'x' 'abc')"
+    assert_eq "queue-decide: gh failure -> fetch-failed" "runbook:fetch-failed" "$(GH_FAIL=1 qd 'x')"
+    # AC3 / non-queue headless
+    assert_eq "queue-decide: headless without queue id -> not-opted-in" "runbook:not-opted-in" \
+        "$(BODY_FILE="$TMP/body.md" PATH="$sd:$PATH" N1_HEADLESS=1 n1_delivery_queue_decide 5)"
+    jq -c 'del(.delivery.queueAutoApprove)' <<<"$QA_CFG" > "$TEST_CONFIG"
+    assert_eq "queue-decide: queueAutoApprove absent -> not-opted-in" "runbook:not-opted-in" \
+        "$(BODY_FILE="$TMP/body.md" PATH="$sd:$PATH" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_decide 5)"
+    rm -rf "$sd"
+}
+
+test_delivery_lock() {
+    local h="$TMP/lockhome"; mkdir -p "$h"
+    assert_eq "lock: free lock is acquired" "lock:acquired" "$(N1_HOME="$h" n1_delivery_lock_acquire)"
+    assert_eq "lock: held fresh lock times out" "lock:timeout" "$(N1_HOME="$h" N1_DELIVERY_LOCK_WAIT=0 n1_delivery_lock_acquire || true)"
+    echo 1 > "$h/deploy.lock/ts"
+    assert_eq "lock: stale lock is reclaimed" "lock:acquired" "$(N1_HOME="$h" N1_DELIVERY_LOCK_WAIT=0 n1_delivery_lock_acquire)"
+    N1_HOME="$h" n1_delivery_lock_release
+    assert_eq "lock: release removes the lock" "no" "$([ -d "$h/deploy.lock" ] && echo yes || echo no)"
+}
+
+test_queue_delivery_event() {
+    local q="$TMP/queues/list-x"; mkdir -p "$q"
+    ( N1_QUEUE_DIR="$q" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_event N1-9 deploy-failed )
+    assert_eq "event: deploy_failed appended" "deploy_failed|N1-9|pending|deploy-failed|R1" \
+        "$(jq -r '[.event,.ticket,.outcome,.reason,.run_id]|join("|")' "$q/events.jsonl" 2>/dev/null)"
+    ( N1_QUEUE_DIR="$q" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_event N1-9 'bash -c ./deploy.sh' )
+    assert_eq "event: command text never reaches the reason" "unknown" "$(tail -1 "$q/events.jsonl" | jq -r .reason)"
+    ( n1_delivery_queue_event N1-9 deploy-failed )
+    assert_eq "event: no queue env -> nothing written" "2" "$(wc -l < "$q/events.jsonl" | tr -d ' ')"
+}
+
 # --- N1-531: delivery.skipPaths --------------------------------------------------
 skip() { echo "$1" > "$TEST_CONFIG"; printf '%s' "$2" | n1_delivery_skip; }
 
@@ -866,7 +1014,44 @@ $(grep -vF 'source ~/.n1/preamble.sh' <<<"$top" | sed -e '/^```$/d' -e 's/PR=\"<
         "$(grep -F 'delivery:execute' "$ad" | grep -qF 'skip the `LATE=1` walk' && echo yes || echo no)"
 }
 
+test_wiring_queue_delivery() {
+    local step="$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md" qs xb
+    qs=$(section "$step" '## Queue auto-delivery')
+    xb=$(section "$step" '## Execute branch')
+    assert_eq "queue wiring: entry calls the decision helper" "yes" \
+        "$(grep -qF 'echo "queue-delivery:$(n1_delivery_queue_decide "$PR")"' "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: entry gate needs the queue id, a ticket ID and runbook" "yes" \
+        "$(grep -qF '[ "$A" = runbook ] && [ -n "${N1_QUEUE_RUN_ID:-}" ] && [ -n "$ID" ]' "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: queue final PR key never gets the gate" "yes" \
+        "$(grep -qF "case \"\$ID\" in ''|queue-*|*[!A-Za-z0-9_-]*) ID=\"\" ;; esac" "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: routing sends queue-delivery:execute to the section" "yes" \
+        "$(grep -F '`queue-delivery:execute` → **Queue auto-delivery**' "$step" | grep -qF 'skip-paths:deliver' && echo yes || echo no)"
+    assert_eq "queue wiring: section takes the lock" "yes" "$(grep -qF 'n1_delivery_lock_acquire' <<<"$qs" && echo yes || echo no)"
+    assert_eq "queue wiring: lock timeout falls back to the runbook" "yes" \
+        "$(grep -F 'lock:timeout' <<<"$qs" | grep -qF 'Runbook branch' && echo yes || echo no)"
+    assert_eq "queue wiring: failure emits the event and goes to Step 6" "yes" \
+        "$(grep -F 'verify-failed' <<<"$qs" | grep -qF 'go to Step 6' && echo yes || echo no)"
+    assert_eq "queue wiring: event snippet uses the helper" "yes" \
+        "$(grep -qF 'n1_delivery_queue_event "<ID>" "<reason>"' <<<"$qs" && echo yes || echo no)"
+    assert_eq "queue wiring: section excludes the queue final PR" "yes" "$(grep -qF 'never the queue final PR path' <<<"$qs" && echo yes || echo no)"
+    assert_eq "queue wiring: checkout removal releases the lock" "yes" \
+        "$(grep -qF '[ -z "${N1_QUEUE_RUN_ID:-}" ] || n1_delivery_lock_release' <<<"$xb" && echo yes || echo no)"
+    assert_eq "queue wiring: config table documents queueAutoApprove" "yes" \
+        "$(grep -qF '| `.delivery.queueAutoApprove` | `false`' "$step" && echo yes || echo no)"
+    assert_eq "queue wiring: architecture documents the decision helper" "yes" \
+        "$(grep -qF 'n1_delivery_queue_decide' "$REPO_ROOT/references/architecture.md" && grep -qF 'delivery.queueAutoApprove' "$REPO_ROOT/references/architecture.md" && echo yes || echo no)"
+    assert_eq "queue wiring: deployment-actions notes the queue gate" "yes" \
+        "$(grep -qF 'n1_delivery_queue_decide' "$REPO_ROOT/references/deployment-actions.md" && echo yes || echo no)"
+    local init="$REPO_ROOT/skills/n1-init/steps/09-finish-release.md" qb
+    qb=$(sed -n '/Deploy queue children unattended (delivery.queueAutoApprove)?/,/^  ```$/p' "$init")
+    assert_eq "init: asks about queueAutoApprove" "yes" "$([ -n "$qb" ] && echo yes || echo no)"
+    assert_eq "init: queueAutoApprove options mark one Recommended" "1" "$(grep -c '(Recommended)' <<<"$qb" || true)"
+    assert_eq "init: queueAutoApprove written only on Yes" "yes" "$(grep -qF '"queueAutoApprove": true' "$init" && echo yes || echo no)"
+    assert_eq "init: reconfiguration shows queueAutoApprove" "yes" "$(grep -qF 'queueAutoApprove →' "$init" && echo yes || echo no)"
+}
+
 test_wiring
+test_wiring_queue_delivery
 test_wiring_multi_step
 test_wiring_resume
 test_wiring_before_rows
@@ -876,6 +1061,11 @@ test_action
 test_action_no_jq
 test_auto_approve
 test_auto_approve_no_jq
+test_queue_auto
+test_queue_auto_no_jq
+test_queue_decide
+test_delivery_lock
+test_queue_delivery_event
 test_skip
 test_skip_no_jq
 test_runbook_never_executes

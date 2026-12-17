@@ -85,13 +85,21 @@ Does this project deploy to a host after merge (SSH or a similar command)?
   ```
   **1** → continue with the option 3 questions. **2** → treat it as No.
 - "Verify command? Exit code 0 means the deploy worked. Press enter to skip (the deploy's own exit code is then the only check)."
-- "Auto-approve the deploy? Applies only to a single command; the deploy then runs without the ask in n1-finish (queued and headless runs still never execute it). It needs a verify command and takes effect only while autonomy.fullAuto is true."
+- "Auto-approve the deploy? Applies only to a single command; the deploy then runs without the ask in n1-finish (queued runs execute it only with delivery.queueAutoApprove; headless runs never do). It needs a verify command and takes effect only while autonomy.fullAuto is true."
   ```
   Auto-approve the deploy (delivery.autoApprove)?
   1 — No (Recommended): matches the code default false of n1_delivery_auto_approve (lib/config.sh); n1-finish asks before every deploy.
   2 — Yes: works when the deploy command is safe to run unattended and the verify command reliably detects a failed deploy
   ```
   Ask it only when a deploy command was entered. **1** → no key. **2** → if `verifyCommand` is empty, ask once: "Verify command? Auto-approve needs one (exit code 0 means the deploy worked)." If it is still empty, tell the user: "Auto-approve needs a verify command, so autoApprove was not set. The deploy keeps asking before it runs." and do not write the key. When the current config does not have `autonomy.fullAuto` true, add: "Note: delivery.autoApprove takes effect only while autonomy.fullAuto is true; it is false or unset now."
+  When autoApprove was set (the user picked **2** and a verify command exists) and the current config has `autonomy.fullAuto` true, ask:
+  - "Also deploy queue children? With autonomy.fullAuto and finishWork.mergeOnFinish true, a queue run (n1-queue) that merges a child then runs the deploy and verify command with nobody watching, one deploy at a time per project. A PR with any unticked Deployment Actions row still gets the runbook and stays open."
+  ```
+  Deploy queue children unattended (delivery.queueAutoApprove)?
+  1 — No (Recommended): matches the code default false of n1_delivery_queue_auto (lib/config.sh) and the off-by-default delivery.autoApprove opt-in (N1-684); queue children keep the runbook.
+  2 — Yes: every merged queue child with no unticked Deployment Actions row is deployed and verified unattended
+  ```
+  **1** → no key. **2** → write `"queueAutoApprove": true` in the `delivery` block.
 
 **If 3 (Yes, several steps)**, ask for the steps one per answer, in deploy order, until the user presses enter on an empty answer:
 - "Step <N>? Wrap a shell command in backticks, e.g. `` `scp ./app.conf myhost:/etc/app/app.conf` ``. Start a step done by hand with `Manual:`, e.g. `Manual: chown the files on myhost, then approve the service restart`. Anything that is not a single backtick-wrapped command is saved as a manual step. N1 asks before every step, and manual steps are never run. Press enter when done."
@@ -100,7 +108,8 @@ Does this project deploy to a host after merge (SSH or a similar command)?
 
 Then show this notice verbatim:
 ```
-Note: queued runs (n1-queue) and headless runs never execute the deploy. They write a
+Note: queued runs (n1-queue) and headless runs never execute the deploy unless
+delivery.queueAutoApprove is true (queue children only). Otherwise they write a
 runbook to N1 memory (not posted to the tracker) and leave the ticket awaiting you; run
 n1-finish <ID> to deploy.
 There is no deny hook for ssh/scp/rsync in queued runs. The guard is the delivery step
@@ -109,7 +118,7 @@ Delivery commands and steps must not contain secrets (passwords, tokens, keys) �
 command text can end up in local logs and self-checks; use SSH keys / agent auth instead.
 ```
 
-Write one of these two blocks, omitting `verifyCommand` when it is empty and `autoApprove` unless the user picked Yes. Never write both `command` and `steps`; if a config has both, `command` wins and `steps` is ignored.
+Write one of these two blocks, omitting `verifyCommand` when it is empty and `autoApprove` unless the user picked Yes, and `queueAutoApprove` unless the user picked Yes for it. Never write both `command` and `steps`; if a config has both, `command` wins and `steps` is ignored.
 
 One command:
 ```json
@@ -118,7 +127,8 @@ One command:
     "mode": "ssh",
     "command": "<deploy command>",
     "verifyCommand": "<verify command>",
-    "autoApprove": true
+    "autoApprove": true,
+    "queueAutoApprove": true
   }
 }
 ```
@@ -162,6 +172,7 @@ Current delivery:
   steps         → <N steps, or none>
   verifyCommand → <verifyCommand or none>
   autoApprove   → <true, or off>
+  queueAutoApprove → <true, or off>
   skipPaths     → <globs, or none>
 
 1 — Keep current
