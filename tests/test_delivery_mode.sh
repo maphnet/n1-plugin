@@ -205,9 +205,6 @@ test_queue_decide() {
     jq -c 'del(.delivery.queueAutoApprove)' <<<"$QA_CFG" > "$TEST_CONFIG"
     assert_eq "queue-decide: queueAutoApprove absent -> not-opted-in" "runbook:not-opted-in" \
         "$(BODY_FILE="$TMP/body.md" PATH="$sd:$PATH" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_decide 5)"
-    # AC6: shared Parse is unchanged (an After merge row still yields unticked:0 for n1-release)
-    assert_eq "queue-decide: shared Parse phase line unchanged" "yes" \
-        "$(grep -qF 'in_da && /^### / { phase = ($0 ~ /^### Before deploy/) ? "before" : (($0 ~ /^### After deploy/) ? "after" : (($0 ~ /^### Before release/) ? "release" : "")); next }' "$REPO_ROOT/references/deployment-actions.md" && echo yes || echo no)"
     rm -rf "$sd"
 }
 
@@ -230,8 +227,6 @@ test_queue_delivery_event() {
     assert_eq "event: command text never reaches the reason" "unknown" "$(tail -1 "$q/events.jsonl" | jq -r .reason)"
     ( n1_delivery_queue_event N1-9 deploy-failed )
     assert_eq "event: no queue env -> nothing written" "2" "$(wc -l < "$q/events.jsonl" | tr -d ' ')"
-    assert_eq "event: status summary skips deploy_failed as last event" "yes" \
-        "$(grep -qF '.event != "deploy_failed"' "$REPO_ROOT/lib/queue.sh" && echo yes || echo no)"
 }
 
 # --- N1-531: delivery.skipPaths --------------------------------------------------

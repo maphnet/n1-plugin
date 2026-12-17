@@ -914,7 +914,8 @@ test_queue_digest_ignores_owed_events() {
     before=$(n1_queue_digest "$tmp")
     n1_queue_event "$ev" q1 R1 worker_owed ticket=T-A reason="worker stopped after its PR without CI/finish"
     n1_queue_event "$ev" q1 R1 slot_held ticket="T-A T-B" reason="1 pending row(s) waiting"
-    assert_eq "digest: worker_owed and slot_held do not change the digest" "$before" "$(n1_queue_digest "$tmp")"
+    n1_queue_event "$ev" q1 R1 deploy_failed ticket=T-A outcome=pending reason=deploy-failed
+    assert_eq "digest: worker_owed, slot_held and deploy_failed do not change the digest" "$before" "$(n1_queue_digest "$tmp")"
     assert_eq "digest: the PR is still counted" "yes" "$([[ "$before" == *"1 PR"* ]] && echo yes || echo no)"
     rm -rf "$tmp"
 }
