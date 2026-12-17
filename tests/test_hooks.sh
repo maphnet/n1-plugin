@@ -232,6 +232,22 @@ py_write_rc() {  # py_write_rc <config_file_arg> <cwd> <file_path>: call the hoo
     local rc=0; jq -cn --arg c "$2" --arg f "$3" '{agent_type:"n1:code-reviewer",tool_name:"Write",session_id:"s-rev",cwd:$c,tool_input:{file_path:$f}}' | env -u N1_HOME HOME="$T/h" python3 "$REPO_ROOT/hooks/enforce-agent-policy.py" "$1" "$REPO_ROOT" >/dev/null 2>&1 || rc=$?; echo "$rc"
 }
 assert_eq "another slug's memory dir denied" 2 "$(py_write_rc "$T/h/.n1/slug/config.json" "$T" "$T/h/.n1/other/memory/T-9/review-cr.md")"
+# --- N1-826: queue auto-delivery commands pass the merge deny in a headless queue session ---
+mkdir -p "$T/q826"; echo '{"finishWork":{"mergeOnFinish":false}}' > "$T/q826/config.json"
+q826_rc() {  # q826_rc <command>: main-session Bash payload in a headless queue env
+    local rc=0
+    jq -cn --arg c "$1" --arg d "$T" '{tool_name:"Bash",session_id:"s-q826",cwd:$d,tool_input:{command:$c}}' \
+        | N1_QUEUE_RUN_ID=R1 N1_HEADLESS=1 python3 "$REPO_ROOT/hooks/enforce-agent-policy.py" "$T/q826/config.json" "$REPO_ROOT" >/dev/null 2>&1 || rc=$?
+    echo "$rc"
+}
+DEPLOY_SNIP=$(awk '/^4\. \*\*Yes\*\* → deploy/{f=1} f && /^   ```bash$/{g=1; next} g && /^   ```$/{exit} g' "$REPO_ROOT/skills/n1-finish/steps/03b-ssh-deploy.md")
+assert_eq "N1-826: deploy snippet extracted" "yes" "$(grep -qF 'git worktree add -q --detach' <<<"$DEPLOY_SNIP" && echo yes || echo no)"
+assert_eq "N1-826: deploy checkout + delivery.command allowed in a headless queue session" 0 "$(q826_rc "$DEPLOY_SNIP")"
+assert_eq "N1-826: verify command allowed in a headless queue session" 0 \
+    "$(q826_rc 'VERIFY_CMD=$(n1_config_val .delivery.verifyCommand); OUT=$(cd "${TMPDIR:-/tmp}/n1-deploy-N1-9" && bash -c "$VERIFY_CMD" 2>&1)')"
+assert_eq "N1-826: lock helpers allowed in a headless queue session" 0 \
+    "$(q826_rc 'source ~/.n1/preamble.sh; n1_delivery_lock_acquire; git worktree remove --force /tmp/n1-deploy-N1-9; n1_delivery_lock_release')"
+assert_eq "N1-826: control - gh pr merge still denied in the same session" 2 "$(q826_rc 'gh pr merge 5 --squash')"
 rm -f "$T/alt/active-run.s-rev.json"
 assert_eq "missing active-run file denied" 2 "$(py_write_rc "$T/alt/config.json" "$T" "$T/alt/memory/T-9/review-cr.md")"
 echo '{"ticketId":"../x"}' > "$T/alt/active-run.s-rev.json"
