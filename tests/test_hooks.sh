@@ -366,6 +366,10 @@ DENY_CMDS=(
     "printf '{\"query\":\"mutation { \\u0\\0606dergePullRequest(input:{}) { x } }\"}' | gh api graphql --input -"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\\\u0\\060'\\6'dergePullRequest(input:{}) { x } }\"}'"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\\\u0\\060'\\65'nablePullRequestAutoMerge(input:{}) { x } }\"}'"
+    "printf %b '{\"query\":\"mutation { \\'\$'''x6dergePullRequest(input:{}) { x } }\"}' | gh api graphql --input -"
+    "printf %b \\\\\$''x6dergePullRequest | gh api graphql --input -"
+    "gh api graphql --input - <<< '{\"query\":\"mutation { \\'\$'''u006dergePullRequest(input:{}) { x } }\"}'"
+    "printf %b '{\"query\":\"mutation { \\'\$\"\"'x6dergePullRequest(input:{}) { x } }\"}' | gh api graphql --input -"
     "git push --mir origin" "git push --al origin" "git push --branches origin" "git push origin 'refs/heads/*:refs/heads/*'"
     "git push origin :" "git push origin \$(git rev-parse HEAD):main" "git push origin HEAD@{0}:main" "gh -R {owner}/{repo} pr merge 1"
     "git push --repo=origin HEAD:main" "git push --repo origin HEAD:main" "git push --repo=origin main"
@@ -416,7 +420,8 @@ for c in "gh api graphql -f query='{ viewer { login } }' --input - <<< '{\"note\
          "sudo --login git status" "sudo -u git git push origin feature" "doas -au git status" \
          "chroot +r git status" "chroot -- -r gh pr view 1" "sudo -Zu git status" \
          "gh api graphql --input - <<< '{\"query\":\"query { \\u0076iewer { login } }\"}'" \
-         "gh api graphql --input - <<< \$'{\"query\":\"query { viewer { \\x6cogin } }\"}'"; do
+         "gh api graphql --input - <<< \$'{\"query\":\"query { viewer { \\x6cogin } }\"}'" \
+         "printf %b '{\"query\":\"query { viewer { \\'\$'''x6cogin } }\"}' | gh api graphql --input -"; do
     assert_eq "queue headless: allowed: $c" 0 "$(policy_rc "${Q[@]}" -- "$c")"
     assert_eq "interactive: allowed: $c" 0 "$(policy_rc -- "$c")"
 done
