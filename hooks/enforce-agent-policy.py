@@ -109,7 +109,7 @@ def _unescape_esc(m: re.Match) -> str:
 
 
 def _decode_u(s: str, strip: re.Pattern = _EMPTY_Q_RE) -> str:
-    # Decode to a fixed point (max 4 passes) so an escaped backslash (`\x5c`, `\134`) followed by
+    # Decode to a fixed point (max 4 passes, then a final check fails closed) so an escaped backslash (`\x5c`, `\134`) followed by
     # `u006d` cannot survive as `m` for the later strip. Each pass shrinks the text and is linear.
     # A lone surrogate decodes without raising; an out-of-range code point is left as is.
     for _ in range(4):
@@ -118,8 +118,13 @@ def _decode_u(s: str, strip: re.Pattern = _EMPTY_Q_RE) -> str:
             return s + " ; mergePullRequest"
         t = _U_ESC_RE.sub(_unescape_esc, s)
         if t == s:
-            break
+            return s
         s = t
+    # N1-837: cap reached with the text still changing; the last decode result was never checked. Fail closed when
+    # it exposes a truncated run or is still decodable (deeper nesting), so no nesting depth bypasses the check.
+    s = strip.sub("", s)
+    if _U_TRUNC_RE.search(s) or _U_ESC_RE.sub(_unescape_esc, s) != s:
+        return s + " ; mergePullRequest"
     return s
 
 
