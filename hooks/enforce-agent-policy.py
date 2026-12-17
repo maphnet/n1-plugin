@@ -83,6 +83,14 @@ SEGMENT_RE = re.compile(r"[;&|\n]")
 MERGE_API = (r"mergepullrequest|enablepullrequestautomerge|mergebranch|enqueuepullrequest"
              r"|\brepos/[^/\s]+/[^/\s]+/merges\b|/pulls/[^/\s]+/merge\b")
 _U_ESC_RE = re.compile(r"\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA-F]{1,2})|0?([0-7]{1,3}))")
+# N1-834: empty $'' / $"" / '' / "" (or the bare $ a quote strip leaves) vanishes in the shell wherever it sits in an
+# escape run (after the backslash, after \x/\u/\U, between hex digits) and joins the pieces; drop every quote and $
+# so _U_ESC_RE sees the escape. Single character class: linear, no backtracking. Decoded text is only searched for
+# MERGE_API names, so the extra removal can only over-deny.
+_EMPTY_Q_RE = re.compile(r"""[$'"]+""")
+# SEC-3: the broad strip also removes the closing quote of an ANSI-C `$'\x9'` string, so it joins `\x9` to the next
+# hex letter; the narrow after-backslash reading (cycle 0) keeps that quote. _unescape_u decodes both and ORs them.
+_EMPTY_Q_NARROW = re.compile(r"""(?<=\\)(?:\$(?:''|"")|\$|''|"")+""")
 # N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
 # digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
 _U_TRUNC_RE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})\$?\\")
@@ -96,11 +104,12 @@ def _unescape_esc(m: re.Match) -> str:
         return m.group(0)
 
 
-def _decode_u(s: str) -> str:
+def _decode_u(s: str, strip: re.Pattern = _EMPTY_Q_RE) -> str:
     # Decode to a fixed point (max 4 passes) so an escaped backslash (`\x5c`, `\134`) followed by
     # `u006d` cannot survive as `m` for the later strip. Each pass shrinks the text and is linear.
     # A lone surrogate decodes without raising; an out-of-range code point is left as is.
     for _ in range(4):
+        s = strip.sub("", s)
         if _U_TRUNC_RE.search(s):  # fail closed on every pass; only reached inside the merge-guard decode
             return s + " ; mergePullRequest"
         t = _U_ESC_RE.sub(_unescape_esc, s)
@@ -110,12 +119,69 @@ def _decode_u(s: str) -> str:
     return s
 
 
+_ANSIC_RE = re.compile(r"\\(?:u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|x([0-9a-fA-F]{1,2})|([0-7]{1,3}))")
+_ANSIC_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+                 "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _unescape_esc_ansic(m: re.Match) -> str:
+    v = m.group(1) or m.group(2) or m.group(3)
+    try:
+        return chr(int(v, 16)) if v else chr(int(m.group(4), 8) & 0xFF)
+    except (ValueError, OverflowError):  # \U above 0x10FFFF: keep the text, never raise
+        return m.group(0)
+
+
+def _shell_words(s: str) -> str:
+    # N1-834 SEC-4 (class fix): one linear left-to-right pass that models bash tokenization: '..' and ".." join their
+    # neighbours (empty ones vanish), $'..' is ANSI-C decoded by the shell itself (so a closing quote ends its escape),
+    # $".." is "..". Text left over (JSON \u00.., printf \x..) is decoded afterwards by _decode_u. Backslashes are kept
+    # (over-reading only adds denials). An unterminated quote runs to the end. Nested-quoting levels and heredoc bodies
+    # are not shell words, so _unescape_u ORs this reading with the two global strips.
+    out, i, n = [], 0, len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            out.append(s[i:i + 2]); i += 2
+        elif c == "'":
+            j = s.find("'", i + 1); j = n if j < 0 else j
+            out.append(s[i + 1:j]); i = j + 1
+        elif c == "$" and s.startswith("'", i + 1):
+            i += 2
+            while i < n and s[i] != "'":
+                m = _ANSIC_RE.match(s, i)
+                if m:
+                    out.append(_unescape_esc_ansic(m)); i = m.end()
+                elif s[i] == "\\" and i + 1 < n:
+                    out.append(_ANSIC_SIMPLE.get(s[i + 1], s[i:i + 2])); i += 2
+                else:
+                    out.append(s[i]); i += 1
+            i += 1
+        elif c == '"' or (c == "$" and s.startswith('"', i + 1)):
+            i += 1 if c == '"' else 2
+            while i < n and s[i] != '"':
+                if s[i] == "\\" and i + 1 < n:
+                    out.append(s[i:i + 2]); i += 2
+                else:
+                    out.append(s[i]); i += 1
+            i += 1
+        else:
+            out.append(c); i += 1
+    return "".join(out)
+
+
+_NO_STRIP = re.compile(r"(?!)")
+
+
 def _unescape_u(s: str) -> str:
     # N1-787/N1-807 (CWE-180): decode JSON, ANSI-C $'..' and printf escapes (\u 1-4 hex, \U 1-8 hex,
     # \x 1-2 hex, octal \0?NNN) so an escaped merge mutation in a `--input -` body matches MERGE_API.
-    # N1-808: a \u/\U run split by a backslash fails closed in _decode_u (_U_TRUNC_RE). Callers strip and
+    # N1-808: a \u/\U run split by a backslash fails closed in _decode_u (_U_TRUNC_RE). N1-834: each pass
+    # first drops every quote and $ (_EMPTY_Q_RE). Callers strip and
     # regex-search the decoded text.
-    return _decode_u(s)
+    w = _shell_words(s)
+    return (_decode_u(s, _EMPTY_Q_NARROW) + " ; " + _decode_u(s) + " ; " + _decode_u(w, _NO_STRIP)
+            + " ; " + _decode_u(w))
 
 
 SUBST = "\x00"  # command-position marker for $( <( >( and backticks
