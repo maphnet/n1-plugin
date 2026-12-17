@@ -682,6 +682,53 @@ n1_delivery_queue_decide() {
     if [ "$n" = 0 ]; then printf 'execute'; else printf 'runbook:manual-actions'; fi
 }
 
+n1_delivery_lock_acquire() {
+    # N1-826. Per-project deploy lock for the 03b queue auto-delivery path: mkdir "$N1_HOME/deploy.lock"
+    # holding a ts file (epoch seconds). Each 03b bash snippet is its own shell, so a pid would be dead
+    # at once; instead a lock older than N1_DELIVERY_LOCK_STALE seconds (default 3600) is reclaimed, and
+    # one without a numeric ts on two polls in a row. Waits up to N1_DELIVERY_LOCK_WAIT seconds
+    # (default 900), polling every 5 s. Prints lock:acquired (rc 0) or lock:timeout (rc 1).
+    # ponytail: two waiters reclaiming one stale lock can race; a stale lock needs a deploy dead for >1 h.
+    local d="${N1_HOME:?}/deploy.lock" max="${N1_DELIVERY_LOCK_WAIT:-900}" stale="${N1_DELIVERY_LOCK_STALE:-3600}"
+    local waited=0 empty=0 ts
+    case "$max" in ''|*[!0-9]*) max=900 ;; esac
+    case "$stale" in ''|*[!0-9]*) stale=3600 ;; esac
+    while :; do
+        if mkdir "$d" 2>/dev/null; then date +%s > "$d/ts"; echo lock:acquired; return 0; fi
+        ts=$(cat "$d/ts" 2>/dev/null) || ts=""
+        case "$ts" in
+            ''|*[!0-9]*)
+                if [ "$empty" = 1 ]; then rm -rf "$d" || { echo lock:timeout; return 1; }; empty=0; continue; fi
+                empty=1 ;;
+            *)  empty=0
+                if [ $(( $(date +%s) - ts )) -gt "$stale" ]; then rm -rf "$d" || { echo lock:timeout; return 1; }; continue; fi ;;
+        esac
+        if [ "$waited" -ge "$max" ]; then echo lock:timeout; return 1; fi
+        sleep 5; waited=$((waited + 5))
+    done
+}
+
+n1_delivery_lock_release() {
+    # N1-826. Removes the deploy lock. Call only after n1_delivery_lock_acquire printed lock:acquired.
+    rm -rf "${N1_HOME:?}/deploy.lock" 2>/dev/null || true
+}
+
+n1_delivery_queue_event() {
+    # N1-826. Usage: n1_delivery_queue_event <ID> <reason>. Appends a deploy_failed event (outcome pending)
+    # to the runner's events.jsonl when N1_QUEUE_DIR and N1_QUEUE_RUN_ID are set (as the ticket_cleanup
+    # event in n1_clean_ticket). reason is a short token ([a-z0-9:-]); anything else becomes "unknown", so
+    # delivery.command text never reaches the event or its mail. Best effort, rc 0.
+    local id="${1:-}" reason="${2:-}"
+    case "$id" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+    case "$reason" in ''|*[!a-z0-9:-]*) reason=unknown ;; esac
+    if [ -n "${N1_QUEUE_DIR:-}" ] && [ -n "${N1_QUEUE_RUN_ID:-}" ] && [ -d "$N1_QUEUE_DIR" ]; then
+        declare -F n1_queue_event >/dev/null || source "${BASH_SOURCE[0]%/*}/queue.sh" 2>/dev/null
+        n1_queue_event "$N1_QUEUE_DIR/events.jsonl" "${N1_QUEUE_DIR##*/}" "$N1_QUEUE_RUN_ID" deploy_failed \
+            ticket="$id" outcome=pending reason="$reason" 2>/dev/null || true
+    fi
+    return 0
+}
+
 n1_delivery_step() {
     # NP-240. Usage: n1_delivery_step <index> <cmd-file>
     # Classifies delivery.steps[index] with the references/deployment-actions.md grammar:

@@ -211,6 +211,29 @@ test_queue_decide() {
     rm -rf "$sd"
 }
 
+test_delivery_lock() {
+    local h="$TMP/lockhome"; mkdir -p "$h"
+    assert_eq "lock: free lock is acquired" "lock:acquired" "$(N1_HOME="$h" n1_delivery_lock_acquire)"
+    assert_eq "lock: held fresh lock times out" "lock:timeout" "$(N1_HOME="$h" N1_DELIVERY_LOCK_WAIT=0 n1_delivery_lock_acquire || true)"
+    echo 1 > "$h/deploy.lock/ts"
+    assert_eq "lock: stale lock is reclaimed" "lock:acquired" "$(N1_HOME="$h" N1_DELIVERY_LOCK_WAIT=0 n1_delivery_lock_acquire)"
+    N1_HOME="$h" n1_delivery_lock_release
+    assert_eq "lock: release removes the lock" "no" "$([ -d "$h/deploy.lock" ] && echo yes || echo no)"
+}
+
+test_queue_delivery_event() {
+    local q="$TMP/queues/list-x"; mkdir -p "$q"
+    ( N1_QUEUE_DIR="$q" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_event N1-9 deploy-failed )
+    assert_eq "event: deploy_failed appended" "deploy_failed|N1-9|pending|deploy-failed|R1" \
+        "$(jq -r '[.event,.ticket,.outcome,.reason,.run_id]|join("|")' "$q/events.jsonl" 2>/dev/null)"
+    ( N1_QUEUE_DIR="$q" N1_QUEUE_RUN_ID=R1 n1_delivery_queue_event N1-9 'bash -c ./deploy.sh' )
+    assert_eq "event: command text never reaches the reason" "unknown" "$(tail -1 "$q/events.jsonl" | jq -r .reason)"
+    ( n1_delivery_queue_event N1-9 deploy-failed )
+    assert_eq "event: no queue env -> nothing written" "2" "$(wc -l < "$q/events.jsonl" | tr -d ' ')"
+    assert_eq "event: status summary skips deploy_failed as last event" "yes" \
+        "$(grep -qF '.event != "deploy_failed"' "$REPO_ROOT/lib/queue.sh" && echo yes || echo no)"
+}
+
 # --- N1-531: delivery.skipPaths --------------------------------------------------
 skip() { echo "$1" > "$TEST_CONFIG"; printf '%s' "$2" | n1_delivery_skip; }
 
@@ -968,6 +991,8 @@ test_auto_approve_no_jq
 test_queue_auto
 test_queue_auto_no_jq
 test_queue_decide
+test_delivery_lock
+test_queue_delivery_event
 test_skip
 test_skip_no_jq
 test_runbook_never_executes
