@@ -763,11 +763,17 @@ for c in 'rm -f "$N1_HOME/memory/N1-1/refine/related.md"' \
     'TRIAGE_FILE="$N1_HOME/memory/$ID/codex-triage.md"; mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.posted.md"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "$c")"; done
 done
-# N1-840 cycle 4 SEC-7/CR-5: a decoy `.n1` dir outside the real home is neither a home source nor a literal home file
+# N1-840 cycle 4 SEC-7/CR-5: a decoy `.n1` dir outside the real home is neither a home source nor a literal home file;
+# SEC-8: a find under scratch with a second (chained) or quoted action is not scratch-scoped
 for c in 'mv /tmp/.n1/p/scratch/a ~/.n1/p/scratch/top' 'mv /tmp/x/.n1/p/scratch/a ~/.n1/p/scratch/top' \
     'cp /tmp/.n1/p/memory/N1-1/a ~/.n1/p/memory/N1-1/b' 'cp -r /tmp/x/.n1/p/scratch/a ~/.n1/p/memory/N1-1/b' \
     'mv /tmp/.n1/p/scratch/a "$N1_HOME/memory/N1-1/b"' 'mv -f /tmp/x/.n1/p/scratch/a "$N1_HOME/scratch/top"' \
-    'rm -f /tmp/.n1/p/scratch/a' 'rm -f /tmp/x/.n1/p/memory/N1-1/a' 'mv /tmp/x/.n1/p/scratch/a /tmp/x/.n1/p/memory/N1-1/b'; do
+    'rm -f /tmp/.n1/p/scratch/a' 'rm -f /tmp/x/.n1/p/memory/N1-1/a' 'mv /tmp/x/.n1/p/scratch/a /tmp/x/.n1/p/memory/N1-1/b' \
+    'find ~/.n1/p/scratch -maxdepth 0 -name z -exec rm {} + -o -exec mv /tmp/a {} +' \
+    'find "$N1_HOME/scratch" -maxdepth 0 -name z -exec rm {} + -o -exec mv /tmp/a {} +' \
+    'find ~/.n1/p/scratch -maxdepth 0 -name z -exec rm {} + -o -execdir mv /tmp/a {} +' \
+    'find "$N1_HOME/scratch" -maxdepth 0 -name z -exec rm {} + -o -ok mv /tmp/a {} \;' \
+    'find ~/.n1/p/scratch -maxdepth 0 "-exec" mv /tmp/a {} +'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-840 c4: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
 done
 # N1-840: a 100k-char repeated scratch-path operand decides fast (the literal-file check is linear) and still denies

@@ -1207,6 +1207,10 @@ def _scratch_scoped(c, j) -> bool:
         roots.append(re.sub(r"[\"'\\]", "", w))
     if not roots or not all(_SCRATCH_ROOT_RE.match(r) for r in roots):
         return False
+    # N1-840 SEC-8: only the first action is checked below, so a second (chained `-o -exec mv ..`, also quoted `"-exec"`) is not scoped
+    acts = ("-exec", "-execdir", "-ok", "-okdir")
+    if sum(re.sub(r"[\"'\\]", "", w) in acts for w in c) > 1 or any(w not in acts and re.sub(r"[\"'\\]", "", w) in acts for w in c):
+        return False
     for x, w in enumerate(c):
         if w in ("-exec", "-execdir", "-ok", "-okdir"):
             # -execdir/-okdir run in the matched file's parent (the home for the scratch start point itself) and a -mindepth text check is spoofable: never scoped
