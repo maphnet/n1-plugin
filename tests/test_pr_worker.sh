@@ -660,6 +660,37 @@ done
 # N1-766: a plain bracket set without a class still reaches fnmatch and stays allowed when no pointer name matches
 for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a bracket-set non-pointer glob" 0 "$(polx $w Bash 'rm -f /tmp/x[0-9].tmp')"; done
 for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a plain tmp glob dir" 0 "$(polx $w Bash 'rm -f /tmp/*/x.tmp')"; done
+# N1-840: a literal file under <n1-home>/scratch/ or <n1-home>/memory/<ID>/ is not the N1 home or a pointer (Codex triage mv)
+for c in 'rm -f /home/u/.n1/p/scratch/codex-triage-k.ab' \
+    'mv -f /home/u/.n1/p/scratch/codex-triage-k.ab /home/u/.n1/p/memory/N1-1/codex-triage.md' \
+    'cp ~/.n1/p/memory/N1-1/a.md ~/.n1/p/memory/N1-1/b.md' \
+    'rm -f ~/.n1/p/scratch/sub/x.tmp' \
+    'mv -f "/home/u/.n1/p/scratch/codex-triage-k.ab" "/home/u/.n1/p/memory/N1-1/x.md"' \
+    "rm -f '/home/u/.n1/p/scratch/x.tmp'" \
+    'mv -f "$N1_HOME/scratch/codex-triage-k.ab" "$N1_HOME/memory/N1-1/x.md"'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-840: the pr-worker Codex triage chain posts (tail-worker is denied PR comments by its own rule)
+eq "n1-840: n1:pr-worker allows the Codex triage mv + comment chain" 0 "$(polx n1:pr-worker Bash 'mv -f /home/u/.n1/p/scratch/codex-triage-k.ab /home/u/.n1/p/memory/N1-1/codex-triage.md && gh pr comment 7 --body-file /home/u/.n1/p/memory/N1-1/codex-triage.md && mv /home/u/.n1/p/memory/N1-1/codex-triage.md /home/u/.n1/p/memory/N1-1/codex-triage.posted.md')"
+# N1-840: the N1 home, the project dir, the scratch/memory dirs, pointers and every non-literal spelling stay denied
+for c in 'rm ~/.n1/p/active-run.s.json' 'rm ~/.n1/p/scratch/../active-run.json' 'rm -rf ~/.n1/p/scratch/../x' \
+    'rm -rf ~/.n1' 'rm -rf ~/.n1/' 'rm -rf ~/.n1/p' 'rm -rf ~/.n1/p/' 'rm -rf /home/u/.n1/p' \
+    'rm -rf ~/.n1/p/scratch' 'rm -rf ~/.n1/p/scratch/' 'rm -rf ~/.n1/p/scratch//' 'rm -rf ~/.n1/p/scratch/.' 'rm -rf ~/.n1/p/scratch/x/' \
+    'rm -rf ~/.n1/p/memory/N1-1' 'rm -rf ~/.n1/p/memory/N1-1/' 'rm -rf ~/.n1/p/memory' \
+    'rm ~/.n1/p/scratch/*' 'rm ~/.n1/p/scratch/{a,b}' 'rm -rf ~/.n1/p/scratch/x{,/../..}' 'rm ~/.n1/p/scratch/[a]' 'rm ~/.n1/p/scratch/a?' \
+    'rm ~/.n1/p/scratch/$X' 'rm ~/.n1/p/scratch/`x`' 'rm ~/.n1/p/scratch/\.\./x' \
+    'mv ~/.n1/p/scratch/a ~/.n1/p/x' 'mv ~/.n1/p/scratch/a ~/.n1/p/' 'mv ~/.n1/p/scratch/a ~/.n1/p/active-run.json' \
+    'mv --target-directory=~/.n1/p/scratch a' 'mv -t~/.n1/p a' 'rm ~/.n1/p/preamble.sh' 'rm ~/.n1/p/scratch/preamble.sh' \
+    'rm ~/.n1/p/other/x' 'rm rel/.n1/p/scratch/x' 'cd ~/.n1/p/scratch && rm x' \
+    'rm -rf ~/.[n]1/p/scratch/x' 'rm -rf ~/.{n,}1/p/scratch/x' 'mv ~/.{n,x}1/p/scratch/x /tmp/y'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840: a 100k-char repeated scratch-path operand decides fast (the literal-file check is linear)
+c="rm -rf $(for _ in $(seq 6000); do printf '/.n1/p/scratch/a'; done)/"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; polx $w Bash "$c" >/dev/null
+    eq "n1-840: $w decides 100k repeated scratch path under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
 # N1-764: a heredoc body is shell code whatever starts the shell (variable, builtin wrapper, coprocess, compound command)
 for h in "B=bash; \$B <<'E'\n%s\nE" "builtin source /dev/stdin <<'E'\n%s\nE" "coproc bash <<'E'\n%s\nE" \
     "{ bash; } <<'E'\n%s\nE" "( bash ) <<'E'\n%s\nE" "while read; do bash; done <<'E'\n%s\nE"; do

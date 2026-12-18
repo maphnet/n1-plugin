@@ -1216,13 +1216,32 @@ def _scratch_scoped(c, j) -> bool:
     return True
 
 
+# N1-840: a literal file under <n1-home>/scratch/ or <n1-home>/memory/<ID>/ (text only, like _scratch_scoped: no symlink
+# or env view). Linear split check, not a backtracking regex. Fail closed: glob, brace, bracket, comma, `$`, backtick,
+# backslash, whitespace or masked \x01 anywhere; any ".."; prefix other than `~` or an absolute path; an empty or `.`
+# segment (trailing `/`, `//`); fewer segments than <project>/scratch/<file> or <project>/memory/<ID>/<file>.
+_N1_BAD_CH_RE = re.compile(r"[\s*?\[\]{},$\x01`\\]")
+
+
+def _n1_literal_file(o) -> bool:
+    o = re.sub(r"[\"']", "", o)
+    i = o.find("/.n1/")
+    if i < 0 or ".." in o or _N1_BAD_CH_RE.search(o) or not (o[:i] == "~" or o[:1] == "/"):
+        return False
+    p = o[i + 5:].split("/")
+    if any(s in ("", ".") for s in p):
+        return False
+    return (len(p) >= 3 and p[1] == "scratch") or (len(p) >= 4 and p[1] == "memory")
+
+
 def _names_home(o, names=_POINTER_NAMES[:1]) -> bool:
     """Operand o can name the N1 home or a pointer file: literal, a glob, or a brace/bracket spelling of `.n1`."""
     if re.search(r"\.n1|N1_HOME", o) and (re.search(r"[*?\[]", o) or re.search(r"(?:\.n1|N1_HOME\}?)(?:/[^/]*)?/?$", o)):
         return True
     if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], (".n1",) + tuple(names)):
         return True
-    if ".n1" in re.sub(r"[{},\[\]]", "", o):  # `~/.[n]1/x`, `~/.{n,}1` (N1-766 SEC-3)
+    # `~/.[n]1/x`, `~/.{n,}1` (N1-766 SEC-3); a literal scratch/memory file is not the home (N1-840)
+    if ".n1" in re.sub(r"[{},\[\]]", "", o) and not _n1_literal_file(o):
         return True
     # a glob or brace in a directory segment can name the N1 home: `~/.[n]1/x`, `~/.{n,x}1/x`
     return any(re.search(r"[*?\[{]", g) and g.strip("*?") and _glob_hits(g, (".n1",)) for g in o.split("/")[:-1])
