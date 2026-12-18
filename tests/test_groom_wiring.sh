@@ -207,7 +207,7 @@ has "rank blocker chain stays in Now" 'every open in-pool blocker, transitively,
 has "rank chain that does not fit goes to Next" 'the dependent and its chain go together to the top of Next' $R
 has "rank overflow candidates bounded" 'Overflow candidates are the `NOW_SIZE` tickets after the core' $R
 has "rank overlap order never crosses buckets" 'never moves a ticket between buckets' $R
-has "approve overflow Why keeps with prefix" 'stays first' $G/steps/04-approve.md
+has "rank overflow reason never carries the after prefix" 'Step 4 puts `after <BLOCKER>: ` in front of the reason for a dependent' $R
 has "rank uses overlap order" 'n1_queue_overlap_order' $R
 has "rank reason says why this bucket" 'why this bucket' $R
 lacks "rank reason has no 80-character cut" '80 characters' $R
