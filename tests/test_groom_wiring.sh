@@ -49,7 +49,7 @@ done
 before "pool step listed before apply step" 'steps/01-pool.md' 'steps/05-apply.md' $G/SKILL.md
 sz=$(wc -c < $G/SKILL.md 2>/dev/null || echo 99999)
 if [ "$sz" -lt 6144 ]; then echo "PASS: SKILL.md under 6144 bytes ($sz)"; else echo "FAIL: SKILL.md under 6144 bytes ($sz)"; FAIL=1; fi
-lacks "no copy of the default-goal wording" 'defect in shipped behavior' $G
+lacks "no copy of the default-goal wording" 'defect in shipped behavior' $G/SKILL.md
 
 # --- 01-pool.md
 P=$G/steps/01-pool.md
@@ -195,9 +195,19 @@ rm -rf "$VT"
 
 # --- 03-rank.md
 R=$G/steps/03-rank.md
-has "rank reads default goal at run time" 'skills/n1-queue/steps/goal.md' $R
-has "rank names the Default goal bullet" 'Default goal' $R
+lacks "rank does not read the queue goal file" 'skills/n1-queue/steps/goal.md' $R
+lacks "rank does not name the queue Default goal" 'Default goal' $R
+for t in 'feature request' 'red or flaky test' 'security gap' 'regression'; do has "rank importance text: $t" "$t" $R; done
+for t in 'pool.tsv' 'newest `created`' 'after dated tickets'; do has "rank recency rule: $t" "$t" $R; done
+for t in 'soft' 'NOW_SIZE' 'min(10' 'with <KEY>:' 'only when tied'; do has "rank soft cap: $t" "$t" $R; done
 has "rank caps Now" 'MAX_NOW' $R
+has "rank hard cap" 'Now never holds more than `MAX_NOW`' $R
+has "rank overflow does not chain" 'overflow tickets do not chain' $R
+has "rank blocker chain stays in Now" 'every open in-pool blocker, transitively, in Now ahead of it' $R
+has "rank chain that does not fit goes to Next" 'the dependent and its chain go together to the top of Next' $R
+has "rank overflow candidates bounded" 'Overflow candidates are the `NOW_SIZE` tickets after the core' $R
+has "rank overlap order never crosses buckets" 'never moves a ticket between buckets' $R
+has "rank overflow reason never carries the after prefix" 'Step 4 puts `after <BLOCKER>: ` in front of the reason for a dependent' $R
 has "rank uses overlap order" 'n1_queue_overlap_order' $R
 has "rank reason says why this bucket" 'why this bucket' $R
 lacks "rank reason has no 80-character cut" '80 characters' $R
@@ -284,7 +294,7 @@ has "brief gets the read tool" 'mcp__<TRACKER_MCP>__jcm_getIssue' $B
 lacks "brief passes no cloudId" 'cloudId' $B
 has "dispatch fills TRACKER_MCP" '<TRACKER_MCP>' $V
 has "unapplied comment rows are proposed again" 'comment was never applied' $G/steps/04-approve.md
-has "story children stay under the Now cap" 'the cap still holds: children that no longer fit' $G/steps/03-rank.md
+has "story children stay under the soft Now cap" 'children that do not fit stay together, consecutive, at the top of Next' $G/steps/03-rank.md
 has "close transition order from n1-refine" 'skills/n1-refine/steps/00-list.md' $Y
 has "links via duplicate-check" 'references/duplicate-check.md' $Y
 has "Backlog transition by name" 'Backlog' $Y
