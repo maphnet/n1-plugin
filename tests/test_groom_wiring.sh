@@ -201,6 +201,13 @@ for t in 'feature request' 'red or flaky test' 'security gap' 'regression'; do h
 for t in 'pool.tsv' 'newest `created`' 'after dated tickets'; do has "rank recency rule: $t" "$t" $R; done
 for t in 'soft' 'NOW_SIZE' 'min(10' 'with <KEY>:' 'only when tied'; do has "rank soft cap: $t" "$t" $R; done
 has "rank caps Now" 'MAX_NOW' $R
+has "rank hard cap" 'Now never holds more than `MAX_NOW`' $R
+has "rank overflow does not chain" 'overflow tickets do not chain' $R
+has "rank blocker chain stays in Now" 'every open in-pool blocker, transitively, in Now ahead of it' $R
+has "rank chain that does not fit goes to Next" 'the dependent and its chain go together to the top of Next' $R
+has "rank overflow candidates bounded" 'Overflow candidates are the `NOW_SIZE` tickets after the core' $R
+has "rank overlap order never crosses buckets" 'never moves a ticket between buckets' $R
+has "approve overflow Why keeps with prefix" 'stays first' $G/steps/04-approve.md
 has "rank uses overlap order" 'n1_queue_overlap_order' $R
 has "rank reason says why this bucket" 'why this bucket' $R
 lacks "rank reason has no 80-character cut" '80 characters' $R
