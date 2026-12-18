@@ -664,7 +664,6 @@ for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a plain tmp
 for c in 'rm -f /home/u/.n1/p/scratch/codex-triage-k.ab' \
     'mv -f /home/u/.n1/p/scratch/codex-triage-k.ab /home/u/.n1/p/memory/N1-1/codex-triage.md' \
     'cp ~/.n1/p/memory/N1-1/a.md ~/.n1/p/memory/N1-1/b.md' \
-    'rm -f ~/.n1/p/scratch/sub/x.tmp' \
     'mv -f "/home/u/.n1/p/scratch/codex-triage-k.ab" "/home/u/.n1/p/memory/N1-1/x.md"' \
     "rm -f '/home/u/.n1/p/scratch/x.tmp'" \
     'mv -f "$N1_HOME/scratch/codex-triage-k.ab" "$N1_HOME/memory/N1-1/x.md"'; do
@@ -682,14 +681,24 @@ for c in 'rm ~/.n1/p/active-run.s.json' 'rm ~/.n1/p/scratch/../active-run.json' 
     'mv ~/.n1/p/scratch/a ~/.n1/p/x' 'mv ~/.n1/p/scratch/a ~/.n1/p/' 'mv ~/.n1/p/scratch/a ~/.n1/p/active-run.json' \
     'mv --target-directory=~/.n1/p/scratch a' 'mv -t~/.n1/p a' 'rm ~/.n1/p/preamble.sh' 'rm ~/.n1/p/scratch/preamble.sh' \
     'rm ~/.n1/p/other/x' 'rm rel/.n1/p/scratch/x' 'cd ~/.n1/p/scratch && rm x' \
-    'rm -rf ~/.[n]1/p/scratch/x' 'rm -rf ~/.{n,}1/p/scratch/x' 'mv ~/.{n,x}1/p/scratch/x /tmp/y'; do
+    'rm -rf ~/.[n]1/p/scratch/x' 'rm -rf ~/.{n,}1/p/scratch/x' 'mv ~/.{n,x}1/p/scratch/x /tmp/y' \
+    "rm ~/.n1/p/scratch/.''./x" 'rm ~root/.n1/p/scratch/x' "rm '~'/.n1/p/scratch/x" 'rm "~/.n1/p/scratch/x"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
 done
-# N1-840: a 100k-char repeated scratch-path operand decides fast (the literal-file check is linear)
+# N1-840 SEC-1: exact depth (the operand is the final entry) and no symlink planted under .n1/N1_HOME, so a link to
+# `../..` in scratch cannot pivot rm/mv onto the home; SEC-2: a `..` segment in a $N1_HOME operand climbs to the home
+for c in 'ln -s ../.. ~/.n1/p/scratch/top' 'ln -s ../.. "$N1_HOME/scratch/top"' 'cp -s ../.. ~/.n1/p/scratch/top' \
+    'cp --symbolic-link /tmp/a ~/.n1/p/memory/N1-1/x' 'rm -rf ~/.n1/p/scratch/top/p' 'rm -f ~/.n1/p/scratch/sub/x.tmp' \
+    'mv ~/.n1/p/scratch/top/p /tmp/x' 'rm -rf ~/.n1/p/memory/N1-1/top/sessions' \
+    'mv "$N1_HOME/scratch/../../p" /tmp/x' 'rm -rf "$N1_HOME/scratch/../memory"' 'rm -rf "${N1_HOME}/scratch/../../sessions"' \
+    "rm -rf \"\$N1_HOME/scratch/.''./memory\""; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840: a 100k-char repeated scratch-path operand decides fast (the literal-file check is linear) and still denies
 c="rm -rf $(for _ in $(seq 6000); do printf '/.n1/p/scratch/a'; done)/"
 for w in n1:pr-worker n1:tail-worker; do
-    t0=$SECONDS; polx $w Bash "$c" >/dev/null
-    eq "n1-840: $w decides 100k repeated scratch path under 5s" 1 "$([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+    t0=$SECONDS; r=$(polx $w Bash "$c")
+    eq "n1-840: $w denies 100k repeated scratch path under 5s" "2 1" "$r $([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
 done
 # N1-764: a heredoc body is shell code whatever starts the shell (variable, builtin wrapper, coprocess, compound command)
 for h in "B=bash; \$B <<'E'\n%s\nE" "builtin source /dev/stdin <<'E'\n%s\nE" "coproc bash <<'E'\n%s\nE" \

@@ -1218,25 +1218,29 @@ def _scratch_scoped(c, j) -> bool:
 
 # N1-840: a literal file under <n1-home>/scratch/ or <n1-home>/memory/<ID>/ (text only, like _scratch_scoped: no symlink
 # or env view). Linear split check, not a backtracking regex. Fail closed: glob, brace, bracket, comma, `$`, backtick,
-# backslash, whitespace or masked \x01 anywhere; any ".."; prefix other than `~` or an absolute path; an empty or `.`
-# segment (trailing `/`, `//`); fewer segments than <project>/scratch/<file> or <project>/memory/<ID>/<file>.
+# backslash, whitespace or masked \x01 anywhere; any ".."; prefix other than an unquoted `~/` or an absolute path; an
+# empty or `.` segment (trailing `/`, `//`); any depth other than exactly <project>/scratch/<file> or
+# <project>/memory/<ID>/<file>, so the operand is always the final entry and rm/mv never follow a planted symlink (SEC-1).
 _N1_BAD_CH_RE = re.compile(r"[\s*?\[\]{},$\x01`\\]")
 
 
 def _n1_literal_file(o) -> bool:
-    o = re.sub(r"[\"']", "", o)
+    raw, o = o, re.sub(r"[\"']", "", o)
     i = o.find("/.n1/")
-    if i < 0 or ".." in o or _N1_BAD_CH_RE.search(o) or not (o[:i] == "~" or o[:1] == "/"):
+    if i < 0 or ".." in o or _N1_BAD_CH_RE.search(o) or not (o[:i] == "~" and raw[:2] == "~/" or o[:1] == "/"):
         return False
     p = o[i + 5:].split("/")
     if any(s in ("", ".") for s in p):
         return False
-    return (len(p) >= 3 and p[1] == "scratch") or (len(p) >= 4 and p[1] == "memory")
+    return (len(p) == 3 and p[1] == "scratch") or (len(p) == 4 and p[1] == "memory")
 
 
 def _names_home(o, names=_POINTER_NAMES[:1]) -> bool:
     """Operand o can name the N1 home or a pointer file: literal, a glob, or a brace/bracket spelling of `.n1`."""
     if re.search(r"\.n1|N1_HOME", o) and (re.search(r"[*?\[]", o) or re.search(r"(?:\.n1|N1_HOME\}?)(?:/[^/]*)?/?$", o)):
+        return True
+    # N1-840 SEC-2: a `..` segment (also quote- or backslash-split, `.''.`) can climb from scratch/memory to the home
+    if re.search(r"\.n1|N1_HOME", o) and ".." in re.sub(r"[\"'\\]", "", o).split("/"):
         return True
     if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], (".n1",) + tuple(names)):
         return True
@@ -1253,6 +1257,10 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
     ops = [w for w in c[1:] if not w.startswith("-")]
     if c[0] in _POINTER_MUTATORS:
         if "active-run" in j or "preamble.sh" in j:  # N1-824: covers --target-directory= and $N1_HOME/.. spellings
+            return True
+        # N1-840 SEC-1: no worker plants a symlink under .n1/N1_HOME (`ln`, `cp -s`/`--symbolic-link`)
+        if (c[0] == "ln" or c[0] == "cp" and any(re.fullmatch(r"-[^-]*s.*|--sy.*", w) for w in c[1:])) \
+                and re.search(r"\.n1|N1_HOME", j):
             return True
         # N1-824 SEC-7/CR-5: option-attached target dirs (`-tD`, `-vtD`, `--target=D`, `--t=D`) are not parsed; test every word
         return any(_names_home(o, names) for o in c[1:])
