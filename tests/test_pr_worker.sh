@@ -667,10 +667,11 @@ for c in 'rm -f /home/u/.n1/p/scratch/codex-triage-k.ab' \
     'mv -f "/home/u/.n1/p/scratch/codex-triage-k.ab" "/home/u/.n1/p/memory/N1-1/x.md"' \
     "rm -f '/home/u/.n1/p/scratch/x.tmp'" \
     'mv -f "$N1_HOME/scratch/codex-triage-k.ab" "$N1_HOME/memory/N1-1/x.md"'; do
-    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "$c")"; done
+    # SEC-7/CR-5: an absolute literal must be under the real home (the hook's HOME is $T/home)
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "${c//\/home\/u\//$T/home/}")"; done
 done
 # N1-840: the pr-worker Codex triage chain posts (tail-worker is denied PR comments by its own rule)
-eq "n1-840: n1:pr-worker allows the Codex triage mv + comment chain" 0 "$(polx n1:pr-worker Bash 'mv -f /home/u/.n1/p/scratch/codex-triage-k.ab /home/u/.n1/p/memory/N1-1/codex-triage.md && gh pr comment 7 --body-file /home/u/.n1/p/memory/N1-1/codex-triage.md && mv /home/u/.n1/p/memory/N1-1/codex-triage.md /home/u/.n1/p/memory/N1-1/codex-triage.posted.md')"
+eq "n1-840: n1:pr-worker allows the Codex triage mv + comment chain" 0 "$(polx n1:pr-worker Bash "mv -f $T/home/.n1/p/scratch/codex-triage-k.ab $T/home/.n1/p/memory/N1-1/codex-triage.md && gh pr comment 7 --body-file $T/home/.n1/p/memory/N1-1/codex-triage.md && mv $T/home/.n1/p/memory/N1-1/codex-triage.md $T/home/.n1/p/memory/N1-1/codex-triage.posted.md")"
 # N1-840: the N1 home, the project dir, the scratch/memory dirs, pointers and every non-literal spelling stay denied
 for c in 'rm ~/.n1/p/active-run.s.json' 'rm ~/.n1/p/scratch/../active-run.json' 'rm -rf ~/.n1/p/scratch/../x' \
     'rm -rf ~/.n1' 'rm -rf ~/.n1/' 'rm -rf ~/.n1/p' 'rm -rf ~/.n1/p/' 'rm -rf /home/u/.n1/p' \
@@ -738,7 +739,7 @@ tri() { printf '%s\n' 'source ~/.n1/preamble.sh' "ID='N1-1'" "KEY='k1'" "TRIAGE_
     '      *) mkdir -p "$N1_HOME/memory/$ID" && mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.md" && echo "triage:saved file=$N1_HOME/memory/$ID/codex-triage.md" || echo "triage:fallback-unavailable file=$TRIAGE_FILE";;' \
     '    esac;;' '  *) echo "triage:bad-path";;' 'esac' \
     'case "$VALIDATE_DIR" in *..*|"$N1_HOME"/scratch/codex-validate-"$KEY".*/*) ;; "$N1_HOME"/scratch/codex-validate-"$KEY".*) rm -rf "$VALIDATE_DIR";; esac'; }
-for f in '' '/home/u/.n1/p/scratch/codex-triage-k1.ab' "$T/nh/scratch/codex-triage-k1.ab"; do
+for f in '' "$T/home/.n1/p/scratch/codex-triage-k1.ab" "$T/nh/scratch/codex-triage-k1.ab"; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-840 c3: $w allows the triage move, file='${f##*/home/}'" 0 "$(NH="$T/nh" polx $w Bash "$(tri "$f")")"; done
 done
 for w in n1:pr-worker n1:tail-worker; do
@@ -758,9 +759,16 @@ if timeout -k 5 30 gh pr comment "$PR_URL" --body-file "$TRIAGE_FILE" >/dev/null
 else echo "triage:comment-failed file=$TRIAGE_FILE"; fi')"
 # N1-840: home-internal triage moves (also through a same-command variable), scratch rm and exports out stay allowed
 for c in 'rm -f "$N1_HOME/memory/N1-1/refine/related.md"' \
-    "ID='N1-1'; TRIAGE_FILE='/home/u/.n1/p/scratch/codex-triage-k.ab'; mv -f \"\$TRIAGE_FILE\" \"\$N1_HOME/memory/\$ID/codex-triage.md\"" \
+    "ID='N1-1'; TRIAGE_FILE='$T/home/.n1/p/scratch/codex-triage-k.ab'; mv -f \"\$TRIAGE_FILE\" \"\$N1_HOME/memory/\$ID/codex-triage.md\"" \
     'TRIAGE_FILE="$N1_HOME/memory/$ID/codex-triage.md"; mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.posted.md"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-840 cycle 4 SEC-7/CR-5: a decoy `.n1` dir outside the real home is neither a home source nor a literal home file
+for c in 'mv /tmp/.n1/p/scratch/a ~/.n1/p/scratch/top' 'mv /tmp/x/.n1/p/scratch/a ~/.n1/p/scratch/top' \
+    'cp /tmp/.n1/p/memory/N1-1/a ~/.n1/p/memory/N1-1/b' 'cp -r /tmp/x/.n1/p/scratch/a ~/.n1/p/memory/N1-1/b' \
+    'mv /tmp/.n1/p/scratch/a "$N1_HOME/memory/N1-1/b"' 'mv -f /tmp/x/.n1/p/scratch/a "$N1_HOME/scratch/top"' \
+    'rm -f /tmp/.n1/p/scratch/a' 'rm -f /tmp/x/.n1/p/memory/N1-1/a' 'mv /tmp/x/.n1/p/scratch/a /tmp/x/.n1/p/memory/N1-1/b'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840 c4: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
 done
 # N1-840: a 100k-char repeated scratch-path operand decides fast (the literal-file check is linear) and still denies
 c="rm -rf $(for _ in $(seq 6000); do printf '/.n1/p/scratch/a'; done)/"

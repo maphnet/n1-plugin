@@ -1222,7 +1222,8 @@ def _scratch_scoped(c, j) -> bool:
 
 # N1-840: a literal file under <n1-home>/scratch/ or <n1-home>/memory/<ID>/ (text only, like _scratch_scoped: no symlink
 # or env view). Linear split check, not a backtracking regex. Fail closed: glob, brace, bracket, comma, `$`, backtick,
-# backslash, whitespace or masked \x01 anywhere; any ".."; prefix other than an unquoted `~/` or an absolute path; an
+# backslash, whitespace or masked \x01 anywhere; any ".."; prefix other than an unquoted `~/.n1/`, the user's absolute
+# `~/.n1/` or the hook's N1_HOME override (SEC-7: a decoy `/tmp/x/.n1/` is not the home); an
 # empty or `.` segment (trailing `/`, `//`); any depth other than exactly <project>/scratch/<file> or
 # <project>/memory/<ID>/<file>. Depth alone does not stop a symlink pivot (rm/mv follow an intermediate `memory/<ID>`
 # link); _pointer_hit keeps symlinks out of the home instead: no ln/archiver/rsync naming it, no mv/cp/install import (SEC-1).
@@ -1232,15 +1233,29 @@ _N1_VAR_FILE_RE = re.compile(r"([\"']?)[$\x01](?:N1_HOME|\{N1_HOME\})/(?:scratch
 _SAFE_FLAG_RE = re.compile(r"-[frRvni]+")  # N1-840: flags with no value and no link effect; `--`, -S, -t, -P, -a, -d, -s ... are not
 
 
+def _user_n1() -> str:
+    """N1-840 SEC-7/CR-5: the real `~/.n1` of the hook's user, absolute."""
+    return os.path.join(os.path.normpath(os.path.expanduser("~")), ".n1")
+
+
 def _n1_literal_file(o) -> bool:
     raw, o = o, re.sub(r"[\"']", "", o)
-    i = o.find("/.n1/")
-    if i < 0 or ".." in o or _N1_BAD_CH_RE.search(o) or not (o[:i] == "~" and raw[:2] == "~/" or o[:1] == "/"):
+    if ".." in o or _N1_BAD_CH_RE.search(o):
         return False
-    p = o[i + 5:].split("/")
+    # N1-840 SEC-7/CR-5: anchored to the real home (unquoted `~/.n1/`, the user's absolute `~/.n1/`, or the hook's own
+    # N1_HOME override, which is already the project dir); a decoy `/tmp/x/.n1/p/...` is not a home file
+    eh, un = _env_home(), _user_n1() + "/"
+    if raw[:6] == "~/.n1/":
+        p, n = o[6:].split("/"), 1
+    elif o.startswith(un):
+        p, n = o[len(un):].split("/"), 1
+    elif eh and o.startswith(eh + "/"):
+        p, n = o[len(eh) + 1:].split("/"), 0
+    else:
+        return False
     if any(s in ("", ".") for s in p):
         return False
-    return (len(p) == 3 and p[1] == "scratch") or (len(p) == 4 and p[1] == "memory")
+    return (len(p) == n + 2 and p[n] == "scratch") or (len(p) == n + 3 and p[n] == "memory")
 
 
 def _names_home(o, names=_POINTER_NAMES[:1], lit=True) -> bool:
@@ -1302,10 +1317,14 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1], known=frozenset(), rt=False) ->
         # and none is an option argument. An operand that names neither the home nor the empty string may not come
         # before the last one that names the home; a whole `"$NAME"` operand counts only when _known_vars fixes NAME
         # (its literal value is then checked in the resolved view). A runtime value inside a home path is the residual.
-        eh = _env_home()
+        # SEC-7/CR-5: "names the home" is a real-home prefix (unquoted `~/.n1`, `$HOME/.n1`, `$N1_HOME`, the user's
+        # absolute `~/.n1`, the hook's N1_HOME override), never a bare `.n1` substring: a `/tmp/x/.n1/..` source denies.
+        eh, un = _env_home(), _user_n1()
 
         def in_home(o):
-            return home.search(o) or eh and re.sub(r"[\"']", "", o).startswith(eh + "/")
+            u = re.sub(r"[\"']", "", o)
+            return bool(re.match(r"[$\x01](?:N1_HOME|\{N1_HOME\})(?:/|$)|[$\x01](?:HOME|\{HOME\})/\.n1(?:/|$)", u)) \
+                or o[:5] == "~/.n1" and o[5:6] in ("", "/") or any(u == h or u.startswith(h + "/") for h in (un, eh) if h)
         if c[0] in ("mv", "cp", "install") and (home.search(j) or eh and eh in j):
             if any(w.startswith("-") and not _SAFE_FLAG_RE.fullmatch(w) for w in c[1:]):
                 return True
