@@ -1210,7 +1210,10 @@ def _scratch_scoped(c, j) -> bool:
     for x, w in enumerate(c):
         if w in ("-exec", "-execdir", "-ok", "-okdir"):
             # -execdir/-okdir run in the matched file's parent (the home for the scratch start point itself) and a -mindepth text check is spoofable: never scoped
-            if w in ("-execdir", "-okdir"):
+            # N1-840 SEC-1: only an rm/unlink payload is scoped; `-exec mv /tmp/a {} +` imports a symlink into the home.
+            # (_every_word views move the payload program out of the chunk, leaving a flag or `+`; the cmd view sees it.)
+            p = c[x + 1].strip("'\"") if x + 1 < len(c) else ""
+            if w in ("-execdir", "-okdir") or not (p in ("rm", "unlink") or p[:1] == "-" or p == "+"):
                 return False
             # find ends -exec only at `;` or at `+` directly after `{}`. A chunk cut at an escaped `;` (chained -exec follows) and a stray `+` argument are not scoped. (_every_word views drop `{}`; there a final `+` counts, the cmd view still denies the chained form.)
             return not j.rstrip().endswith("\\") and (any(c[i] == "+" and c[i - 1].strip("'\"") == "{}" for i in range(x + 2, len(c))) or (c[-1] == "+" and "{}" not in c)) and not re.search(r"active|\.n1|N1_HOME", " ".join(c[x + 1:]))
@@ -1223,7 +1226,10 @@ def _scratch_scoped(c, j) -> bool:
 # empty or `.` segment (trailing `/`, `//`); any depth other than exactly <project>/scratch/<file> or
 # <project>/memory/<ID>/<file>. Depth alone does not stop a symlink pivot (rm/mv follow an intermediate `memory/<ID>`
 # link); _pointer_hit keeps symlinks out of the home instead: no ln/archiver/rsync naming it, no mv/cp/install import (SEC-1).
+# For rm/unlink/mv/cp the exemption holds only when every word of the chunk is such a file or a flag in _SAFE_FLAG_RE.
 _N1_BAD_CH_RE = re.compile(r"[\s*?\[\]{},$\x01`\\]")
+_N1_VAR_FILE_RE = re.compile(r"([\"']?)[$\x01](?:N1_HOME|\{N1_HOME\})/(?:scratch/[\w-][\w.-]*|memory/[\w-][\w.-]*/[\w-][\w.-]*)\1")
+_SAFE_FLAG_RE = re.compile(r"-[frRvni]+")  # N1-840: flags with no value and no link effect; `--`, -S, -t, -P, -a, -d, -s ... are not
 
 
 def _n1_literal_file(o) -> bool:
@@ -1237,7 +1243,7 @@ def _n1_literal_file(o) -> bool:
     return (len(p) == 3 and p[1] == "scratch") or (len(p) == 4 and p[1] == "memory")
 
 
-def _names_home(o, names=_POINTER_NAMES[:1]) -> bool:
+def _names_home(o, names=_POINTER_NAMES[:1], lit=True) -> bool:
     """Operand o can name the N1 home or a pointer file: literal, a glob, or a brace/bracket spelling of `.n1`."""
     if re.search(r"\.n1|N1_HOME", o) and (re.search(r"[*?\[]", o) or re.search(r"(?:\.n1|N1_HOME\}?)(?:/[^/]*)?/?$", o)):
         return True
@@ -1247,13 +1253,33 @@ def _names_home(o, names=_POINTER_NAMES[:1]) -> bool:
     if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], (".n1",) + tuple(names)):
         return True
     # `~/.[n]1/x`, `~/.{n,}1` (N1-766 SEC-3); a literal scratch/memory file is not the home (N1-840)
-    if ".n1" in re.sub(r"[{},\[\]]", "", o) and not _n1_literal_file(o):
+    if ".n1" in re.sub(r"[{},\[\]]", "", o) and not (lit and _n1_literal_file(o)):
         return True
     # a glob or brace in a directory segment can name the N1 home: `~/.[n]1/x`, `~/.{n,x}1/x`
     return any(re.search(r"[*?\[{]", g) and g.strip("*?") and _glob_hits(g, (".n1",)) for g in o.split("/")[:-1])
 
 
-def _pointer_hit(c, j, names=_POINTER_NAMES[:1], assigned=frozenset()) -> bool:
+def _known_vars(cmd) -> frozenset:
+    """N1-840 CR-3/CR-4: names whose value this command fixes: every assignment is a literal (the resolved view then
+    checks the value) or names the home by text; no `$(..)`/backtick/array/append/`${X:=}` value, and the name is never
+    a bare word (`for X in`, `read X`, `printf -v X`, `unset X`, `export X` make it runtime: not known, fail closed)."""
+    vals: dict = {}
+    for m in _VAR_ASSIGN_RE.finditer(cmd):
+        v = _var_unquote(m.group(5))
+        ok = not (m.group(2) or m.group(3) or m.group(4)) and cmd[m.end():m.end() + 1] not in ("`", "(") \
+            and not re.search(r"[`(]", m.group(5)) and ("$" not in v or re.search(r"\.n1|N1_HOME", v))
+        vals[m.group(1)] = vals.get(m.group(1), True) and bool(ok)
+    return frozenset(n for n, ok in vals.items() if ok and not re.search(rf"\$\{{{n}:?=|(?<![\w${{]){n}(?![\w=])", cmd))
+
+
+def _env_home() -> str:
+    """N1-840 CR-4: the hook's own N1_HOME override (a path that may hold no `.n1` word); never `/` or the user home."""
+    h = os.environ.get("N1_HOME") or ""
+    h = os.path.normpath(h) if h.startswith("/") else ""
+    return "" if h in ("/", os.path.normpath(os.path.expanduser("~"))) else h
+
+
+def _pointer_hit(c, j, names=_POINTER_NAMES[:1], known=frozenset(), rt=False) -> bool:
     """Chunk c (joined j) removes, moves or rewrites the run pointer: literal name, a glob that matches it, a glob or
     the home dir itself under .n1/N1_HOME, or find/sed over it."""
     ops = [w for w in c[1:] if not w.startswith("-")]
@@ -1261,6 +1287,8 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1], assigned=frozenset()) -> bool:
         if "active-run" in j or "preamble.sh" in j:  # N1-824: covers --target-directory= and $N1_HOME/.. spellings
             return True
         home = re.compile(r"\.n1|N1_HOME")
+        if rt and home.search(j):  # N1-840: HOME or N1_HOME rebound in this command: `~/.n1`/`$N1_HOME` text is not the home
+            return True
         # N1-840 SEC-1/SEC-5: no worker plants a symlink under .n1/N1_HOME or unpacks/syncs there (`ln`, `cp -s`,
         # rsync, archivers: member names and --remove-files are not in the text). Fail closed on any .n1/N1_HOME word.
         if (c[0] in ("ln", "rsync", "tar", "bsdtar", "unzip", "cpio", "pax")
@@ -1269,18 +1297,28 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1], assigned=frozenset()) -> bool:
         # N1-840 SEC-1: the literal scratch/memory exemption holds for rm, unlink, mv and cp only
         if c[0] not in ("rm", "unlink", "mv", "cp") and any(".n1" in re.sub(r"[{},\[\]]", "", w) for w in c[1:]):
             return True
-        # N1-840 SEC-1/SEC-4: no import into the home (a /tmp symlink moved or copied in pivots a later rm). A target
-        # option naming the home is not parsed (fail closed); else a home destination needs home sources. A whole
-        # `"$NAME"` source assigned in this command is decided by the resolved view; a runtime value is the residual.
-        if c[0] in ("mv", "cp", "install") and home.search(j):
-            if any(re.match(r"-[^-]*t|--t", w) for w in c[1:]):
+        # N1-840 SEC-1/SEC-4: no import into the home (a /tmp symlink moved or copied in pivots a later rm). Any option
+        # outside _SAFE_FLAG_RE (`--`, -S/--suffix, -t, --sparse, -P, -a, ...) denies, so every other word is an operand
+        # and none is an option argument. An operand that names neither the home nor the empty string may not come
+        # before the last one that names the home; a whole `"$NAME"` operand counts only when _known_vars fixes NAME
+        # (its literal value is then checked in the resolved view). A runtime value inside a home path is the residual.
+        eh = _env_home()
+
+        def in_home(o):
+            return home.search(o) or eh and re.sub(r"[\"']", "", o).startswith(eh + "/")
+        if c[0] in ("mv", "cp", "install") and (home.search(j) or eh and eh in j):
+            if any(w.startswith("-") and not _SAFE_FLAG_RE.fullmatch(w) for w in c[1:]):
                 return True
-            if ops and home.search(ops[-1]) and any(
-                    not home.search(o) and not ((m := re.fullmatch(r"[\"']?[$\x01]\{?([A-Za-z_]\w*)\}?[\"']?", o)) and m[1] in assigned)
-                    for o in ops[:-1]):
+            last = max((k for k, o in enumerate(ops) if in_home(o)), default=0)
+            if any(not in_home(o) and re.sub(r"[\"']", "", o) and not (
+                    (m := re.fullmatch(r"[\"']?[$\x01]\{?([A-Za-z_]\w*)\}?[\"']?", o)) and m[1] in known) for o in ops[:last]):
                 return True
+        # N1-840: the literal scratch/memory exemption holds only when every word is a literal file there or a safe flag
+        # (a `$N1_HOME` file of the same shape with literal segments is a home file too: the resolved triage move)
+        lit = c[0] in ("rm", "unlink", "mv", "cp") and all(
+            _SAFE_FLAG_RE.fullmatch(w) or _n1_literal_file(w) or ".." not in w and _N1_VAR_FILE_RE.fullmatch(w) for w in c[1:])
         # N1-824 SEC-7/CR-5: option-attached target dirs (`-tD`, `-vtD`, `--target=D`, `--t=D`) are not parsed; test every word
-        return any(_names_home(o, names) for o in c[1:])
+        return any(_names_home(o, names, lit) for o in c[1:])
     if c[0] == "sed":
         if "preamble.sh" in j:  # N1-824: no worker sed over the trampoline (-i, --in-place, w command)
             return True
@@ -1675,7 +1713,10 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     names = _POINTER_NAMES[:1] + ((f"active-run.{sid}.json",) if sid else ())  # the real pointer name under any N1_HOME
     code = [" ; ".join(v[a:b] for a, b in spans) for v in (cmd, masked)] if sink else []  # offsets align: _mask keeps length
     code = list(map(_every_word, code + [re.sub(r"[\"'\\]", "", code[0])] if code else []))
-    assigned = frozenset(re.findall(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=", cmd))  # N1-840: names the resolved view decides
+    known = _known_vars(cmd)  # N1-840: names whose value this command fixes
+    # N1-840: HOME rebound at all (tilde follows it), or N1_HOME rebound to a value this command does not fix
+    rt = bool(re.search(r"(?<![\w${])HOME(?!\w)|\$\{HOME:?=", cmd)) or (
+        "N1_HOME" not in known and bool(re.search(r"(?<![\w${])N1_HOME(?!\w)|\$\{N1_HOME:?=", cmd)))
     for text in (*views, *code):
         if pr and "ORCA_CLI_COMMAND" in text:
             return True
@@ -1683,7 +1724,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
             j = " ".join(c)
             if cd_n1 and (c[0] in _POINTER_MUTATORS or (c[0] == "find" and _FIND_WRITE_RE.search(j))):
                 return True
-            if _pointer_hit(c, j, names, assigned):
+            if _pointer_hit(c, j, names, known, rt):
                 return True
             if not pr:
                 continue
