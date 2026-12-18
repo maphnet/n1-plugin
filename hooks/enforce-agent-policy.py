@@ -643,7 +643,8 @@ _POINTER_NAMES = ("active-run.s0.json", "s0.s-pr.json", "/h/.n1/s0/active-run.s0
 _CD_OPERAND_RE = re.compile(r"\b(?:cd|pushd)\s+(?:-\S+\s+)*(\S*[\[{*?]\S*)")  # a cd/pushd operand with a glob, brace or bracket (SEC-7)
 _CD_N1_RE = re.compile(r"\b(?:cd|pushd)\s+\S*(?:\.n1|N1_HOME)")
 _FIND_WRITE_RE = re.compile(r"\s-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)\b")
-_POINTER_MUTATORS = {"rm", "mv", "unlink", "truncate", "ln", "shred", "cp", "tee", "dd", "install", "rsync"}
+_POINTER_MUTATORS = {"rm", "mv", "unlink", "truncate", "ln", "shred", "cp", "tee", "dd", "install", "rsync",
+                     "tar", "bsdtar", "unzip", "cpio", "pax"}  # N1-840 SEC-5: archivers delete (--remove-files) and plant symlinks
 WORKER_PROGRAMS = frozenset(_PR_N1_DENIED | _POINTER_MUTATORS | {"n1_review_pin", "git", "orca", "claude", "sed", "find"})
 _WORKTREE_RM_RE = re.compile(r"git\s+(?:(?:-[cC]\s+\S+|--[\w-]+=\S+)\s+)*(?:worktree\s+(?:rm|remove)|branch\s+(?:-\w*[dD]\w*|--delete))\b")
 _POINTER_REDIR_RE = re.compile(r">[|&]?\s*[^\s;&|>]*(?:active-run|preamble\.sh)")  # pointer or preamble trampoline (N1-824); no overlapping quantifiers: linear (SEC-6)
@@ -1220,7 +1221,8 @@ def _scratch_scoped(c, j) -> bool:
 # or env view). Linear split check, not a backtracking regex. Fail closed: glob, brace, bracket, comma, `$`, backtick,
 # backslash, whitespace or masked \x01 anywhere; any ".."; prefix other than an unquoted `~/` or an absolute path; an
 # empty or `.` segment (trailing `/`, `//`); any depth other than exactly <project>/scratch/<file> or
-# <project>/memory/<ID>/<file>, so the operand is always the final entry and rm/mv never follow a planted symlink (SEC-1).
+# <project>/memory/<ID>/<file>. Depth alone does not stop a symlink pivot (rm/mv follow an intermediate `memory/<ID>`
+# link); _pointer_hit keeps symlinks out of the home instead: no ln/archiver/rsync naming it, no mv/cp/install import (SEC-1).
 _N1_BAD_CH_RE = re.compile(r"[\s*?\[\]{},$\x01`\\]")
 
 
@@ -1251,17 +1253,32 @@ def _names_home(o, names=_POINTER_NAMES[:1]) -> bool:
     return any(re.search(r"[*?\[{]", g) and g.strip("*?") and _glob_hits(g, (".n1",)) for g in o.split("/")[:-1])
 
 
-def _pointer_hit(c, j, names=_POINTER_NAMES[:1]) -> bool:
+def _pointer_hit(c, j, names=_POINTER_NAMES[:1], assigned=frozenset()) -> bool:
     """Chunk c (joined j) removes, moves or rewrites the run pointer: literal name, a glob that matches it, a glob or
     the home dir itself under .n1/N1_HOME, or find/sed over it."""
     ops = [w for w in c[1:] if not w.startswith("-")]
     if c[0] in _POINTER_MUTATORS:
         if "active-run" in j or "preamble.sh" in j:  # N1-824: covers --target-directory= and $N1_HOME/.. spellings
             return True
-        # N1-840 SEC-1: no worker plants a symlink under .n1/N1_HOME (`ln`, `cp -s`/`--symbolic-link`)
-        if (c[0] == "ln" or c[0] == "cp" and any(re.fullmatch(r"-[^-]*s.*|--sy.*", w) for w in c[1:])) \
-                and re.search(r"\.n1|N1_HOME", j):
+        home = re.compile(r"\.n1|N1_HOME")
+        # N1-840 SEC-1/SEC-5: no worker plants a symlink under .n1/N1_HOME or unpacks/syncs there (`ln`, `cp -s`,
+        # rsync, archivers: member names and --remove-files are not in the text). Fail closed on any .n1/N1_HOME word.
+        if (c[0] in ("ln", "rsync", "tar", "bsdtar", "unzip", "cpio", "pax")
+                or c[0] == "cp" and any(re.fullmatch(r"-[^-]*s.*|--sy.*", w) for w in c[1:])) and home.search(j):
             return True
+        # N1-840 SEC-1: the literal scratch/memory exemption holds for rm, unlink, mv and cp only
+        if c[0] not in ("rm", "unlink", "mv", "cp") and any(".n1" in re.sub(r"[{},\[\]]", "", w) for w in c[1:]):
+            return True
+        # N1-840 SEC-1/SEC-4: no import into the home (a /tmp symlink moved or copied in pivots a later rm). A target
+        # option naming the home is not parsed (fail closed); else a home destination needs home sources. A whole
+        # `"$NAME"` source assigned in this command is decided by the resolved view; a runtime value is the residual.
+        if c[0] in ("mv", "cp", "install") and home.search(j):
+            if any(re.match(r"-[^-]*t|--t", w) for w in c[1:]):
+                return True
+            if ops and home.search(ops[-1]) and any(
+                    not home.search(o) and not ((m := re.fullmatch(r"[\"']?[$\x01]\{?([A-Za-z_]\w*)\}?[\"']?", o)) and m[1] in assigned)
+                    for o in ops[:-1]):
+                return True
         # N1-824 SEC-7/CR-5: option-attached target dirs (`-tD`, `-vtD`, `--target=D`, `--t=D`) are not parsed; test every word
         return any(_names_home(o, names) for o in c[1:])
     if c[0] == "sed":
@@ -1658,6 +1675,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
     names = _POINTER_NAMES[:1] + ((f"active-run.{sid}.json",) if sid else ())  # the real pointer name under any N1_HOME
     code = [" ; ".join(v[a:b] for a, b in spans) for v in (cmd, masked)] if sink else []  # offsets align: _mask keeps length
     code = list(map(_every_word, code + [re.sub(r"[\"'\\]", "", code[0])] if code else []))
+    assigned = frozenset(re.findall(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=", cmd))  # N1-840: names the resolved view decides
     for text in (*views, *code):
         if pr and "ORCA_CLI_COMMAND" in text:
             return True
@@ -1665,7 +1683,7 @@ def _worker_deny_inner(cmd: str, pr: bool, sid: str = "") -> bool:
             j = " ".join(c)
             if cd_n1 and (c[0] in _POINTER_MUTATORS or (c[0] == "find" and _FIND_WRITE_RE.search(j))):
                 return True
-            if _pointer_hit(c, j, names):
+            if _pointer_hit(c, j, names, assigned):
                 return True
             if not pr:
                 continue

@@ -694,6 +694,23 @@ for c in 'ln -s ../.. ~/.n1/p/scratch/top' 'ln -s ../.. "$N1_HOME/scratch/top"' 
     "rm -rf \"\$N1_HOME/scratch/.''./memory\""; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
 done
+# N1-840 SEC-1/SEC-4: no import into the home (a /tmp symlink moved or copied in pivots a later rm through memory/<b>),
+# both spellings; SEC-5: archivers and rsync naming the home; the literal exemption is for rm/unlink/mv/cp only
+for c in 'mv /tmp/b ~/.n1/p/scratch/top' 'mv /tmp/b ~/.n1/p/scratch/top 2>/dev/null' 'cp -P /tmp/b ~/.n1/p/scratch/top' \
+    'cp -a /tmp/b ~/.n1/p/memory/N1-1/x' 'rsync -a /tmp/b ~/.n1/p/scratch/top' 'mv /tmp/b "$N1_HOME/memory/b"' \
+    'cp -P /tmp/b "$N1_HOME/memory/b"' 'rsync -a /tmp/b "$N1_HOME/memory/b"' 'mv -t "$N1_HOME/memory" /tmp/b' \
+    'mv "$X" "$N1_HOME/memory/b"' 'mv /tmp/b${NOPE} "$N1_HOME/memory/b"' "T='/tmp/b'; mv -f \"\$T\" \"\$N1_HOME/memory/N1-1/x\"" \
+    'install /tmp/b ~/.n1/p/scratch/top' 'tar --remove-files -cf /tmp/x.tar -C ~/.n1/p .' 'tar -C ~/.n1/p/scratch -xf /tmp/l.tar' \
+    'tar -C "$N1_HOME/scratch" -xf /tmp/l.tar' 'bsdtar -xf /tmp/l.tar -C "$N1_HOME/scratch"' 'unzip /tmp/l.zip -d "$N1_HOME/scratch"' \
+    'cd ~/.n1/p/scratch && tar -xf /tmp/l.tar' 'tee ~/.n1/p/scratch/x' 'truncate -s0 ~/.n1/p/memory/N1-1/x'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840: home-internal triage moves (also through a same-command variable), scratch rm and exports out stay allowed
+for c in 'cp ~/.n1/p/memory/N1-1/a.md /tmp/x' 'rm -f "$N1_HOME/memory/N1-1/refine/related.md"' \
+    "TRIAGE_FILE='/home/u/.n1/p/scratch/codex-triage-k.ab'; mv -f \"\$TRIAGE_FILE\" \"\$N1_HOME/memory/\$ID/codex-triage.md\"" \
+    'TRIAGE_FILE="$N1_HOME/memory/$ID/codex-triage.md"; mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.posted.md"'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "$c")"; done
+done
 # N1-840: a 100k-char repeated scratch-path operand decides fast (the literal-file check is linear) and still denies
 c="rm -rf $(for _ in $(seq 6000); do printf '/.n1/p/scratch/a'; done)/"
 for w in n1:pr-worker n1:tail-worker; do
