@@ -97,6 +97,8 @@ _EMPTY_Q_NARROW = re.compile(r"""(?<=\\)(?:\$(?:''|"")|\$|''|"")+""")
 _DOLLAR_Q = re.compile(r"\$(?=[\"'])")
 # N1-808 (SEC-4/SEC-5): a \u (<4 hex) or \U (<8 hex) run directly followed by a backslash is a split escape whose
 # digits a shell/printf may supply in any quoting mix; no single reading covers every mix, so it is a merge-API match.
+# N1-838: there are no gap-rejoin views (removed in N1-808, 0906170c). Every split run matches this check first, so a
+# rejoin view is unreachable; do not re-add one.
 _U_TRUNC_RE = re.compile(r"\\(?:u[0-9a-fA-F]{0,3}|U[0-9a-fA-F]{0,7})\$?\\")
 
 

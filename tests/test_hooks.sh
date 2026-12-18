@@ -375,6 +375,8 @@ DENY_CMDS=(
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u00\\u0036dergePullRequest(input:{}) { x } }\"}'"
     "echo -e '{\"query\":\"mutation { \\u00\\0066dergePullRequest(input:{}) { x } }\"}' | gh api graphql --input -"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\U0000\\x30\\x30\\x36dergePullRequest(input:{}) { x } }\"}'"
+    "printf '{\"query\":\"mutation { \\u006\\x64ergePullRequest(input:{}) { x } }\"}' | gh api graphql --input -"
+    "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\U0000006\\x64ergePullRequest(input:{}) { x } }\"}'"
     "printf '{\"query\":\"mutation { \\u9\\x65nablePullRequestAutoMerge(input:{}) { x } }\"}' | gh api graphql --input -"
     "printf '{\"query\":\"mutation { \\ua\\x65nablePullRequestAutoMerge(input:{}) { x } }\"}' | gh api graphql --input -"
     "gh api graphql --input - <<< \$'{\"query\":\"mutation { \\u\\006dergePullRequest(input:{}) { x } }\"}'"
@@ -458,6 +460,7 @@ for c in "gh api graphql -f query='{ viewer { login } }' --input - <<< '{\"note\
          "sudo --login git status" "sudo -u git git push origin feature" "doas -au git status" \
          "chroot +r git status" "chroot -- -r gh pr view 1" "sudo -Zu git status" \
          "gh api graphql --input - <<< '{\"query\":\"query { \\u0076iewer { login } }\"}'" \
+         "gh api graphql --input - <<< '{\"query\":\"query { \\U00000076iewer { login } }\"}'" \
          "gh api graphql --input - <<< \$'{\"query\":\"query { viewer { \\x6cogin } }\"}'" \
          "printf %b '{\"query\":\"query { viewer { \\'\$'''x6cogin } }\"}' | gh api graphql --input -" \
          "gh pr view \$PR" "git push origin feature-\$BRANCH" "gh pr view \$(git branch --show-current)"; do
