@@ -660,6 +660,128 @@ done
 # N1-766: a plain bracket set without a class still reaches fnmatch and stays allowed when no pointer name matches
 for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a bracket-set non-pointer glob" 0 "$(polx $w Bash 'rm -f /tmp/x[0-9].tmp')"; done
 for w in n1:pr-worker n1:tail-worker; do eq "n1-766: $w allows rm of a plain tmp glob dir" 0 "$(polx $w Bash 'rm -f /tmp/*/x.tmp')"; done
+# N1-840: a literal file under <n1-home>/scratch/ or <n1-home>/memory/<ID>/ is not the N1 home or a pointer (Codex triage mv)
+for c in 'rm -f /home/u/.n1/p/scratch/codex-triage-k.ab' \
+    'mv -f /home/u/.n1/p/scratch/codex-triage-k.ab /home/u/.n1/p/memory/N1-1/codex-triage.md' \
+    'cp ~/.n1/p/memory/N1-1/a.md ~/.n1/p/memory/N1-1/b.md' \
+    'mv -f "/home/u/.n1/p/scratch/codex-triage-k.ab" "/home/u/.n1/p/memory/N1-1/x.md"' \
+    "rm -f '/home/u/.n1/p/scratch/x.tmp'" \
+    'mv -f "$N1_HOME/scratch/codex-triage-k.ab" "$N1_HOME/memory/N1-1/x.md"'; do
+    # SEC-7/CR-5: an absolute literal must be under the real home (the hook's HOME is $T/home)
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "${c//\/home\/u\//$T/home/}")"; done
+done
+# N1-840: the pr-worker Codex triage chain posts (tail-worker is denied PR comments by its own rule)
+eq "n1-840: n1:pr-worker allows the Codex triage mv + comment chain" 0 "$(polx n1:pr-worker Bash "mv -f $T/home/.n1/p/scratch/codex-triage-k.ab $T/home/.n1/p/memory/N1-1/codex-triage.md && gh pr comment 7 --body-file $T/home/.n1/p/memory/N1-1/codex-triage.md && mv $T/home/.n1/p/memory/N1-1/codex-triage.md $T/home/.n1/p/memory/N1-1/codex-triage.posted.md")"
+# N1-840: the N1 home, the project dir, the scratch/memory dirs, pointers and every non-literal spelling stay denied
+for c in 'rm ~/.n1/p/active-run.s.json' 'rm ~/.n1/p/scratch/../active-run.json' 'rm -rf ~/.n1/p/scratch/../x' \
+    'rm -rf ~/.n1' 'rm -rf ~/.n1/' 'rm -rf ~/.n1/p' 'rm -rf ~/.n1/p/' 'rm -rf /home/u/.n1/p' \
+    'rm -rf ~/.n1/p/scratch' 'rm -rf ~/.n1/p/scratch/' 'rm -rf ~/.n1/p/scratch//' 'rm -rf ~/.n1/p/scratch/.' 'rm -rf ~/.n1/p/scratch/x/' \
+    'rm -rf ~/.n1/p/memory/N1-1' 'rm -rf ~/.n1/p/memory/N1-1/' 'rm -rf ~/.n1/p/memory' \
+    'rm ~/.n1/p/scratch/*' 'rm ~/.n1/p/scratch/{a,b}' 'rm -rf ~/.n1/p/scratch/x{,/../..}' 'rm ~/.n1/p/scratch/[a]' 'rm ~/.n1/p/scratch/a?' \
+    'rm ~/.n1/p/scratch/$X' 'rm ~/.n1/p/scratch/`x`' 'rm ~/.n1/p/scratch/\.\./x' \
+    'mv ~/.n1/p/scratch/a ~/.n1/p/x' 'mv ~/.n1/p/scratch/a ~/.n1/p/' 'mv ~/.n1/p/scratch/a ~/.n1/p/active-run.json' \
+    'mv --target-directory=~/.n1/p/scratch a' 'mv -t~/.n1/p a' 'rm ~/.n1/p/preamble.sh' 'rm ~/.n1/p/scratch/preamble.sh' \
+    'rm ~/.n1/p/other/x' 'rm rel/.n1/p/scratch/x' 'cd ~/.n1/p/scratch && rm x' \
+    'rm -rf ~/.[n]1/p/scratch/x' 'rm -rf ~/.{n,}1/p/scratch/x' 'mv ~/.{n,x}1/p/scratch/x /tmp/y' \
+    "rm ~/.n1/p/scratch/.''./x" 'rm ~root/.n1/p/scratch/x' "rm '~'/.n1/p/scratch/x" 'rm "~/.n1/p/scratch/x"'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840 SEC-1: exact depth (the operand is the final entry) and no symlink planted under .n1/N1_HOME, so a link to
+# `../..` in scratch cannot pivot rm/mv onto the home; SEC-2: a `..` segment in a $N1_HOME operand climbs to the home
+for c in 'ln -s ../.. ~/.n1/p/scratch/top' 'ln -s ../.. "$N1_HOME/scratch/top"' 'cp -s ../.. ~/.n1/p/scratch/top' \
+    'cp --symbolic-link /tmp/a ~/.n1/p/memory/N1-1/x' 'rm -rf ~/.n1/p/scratch/top/p' 'rm -f ~/.n1/p/scratch/sub/x.tmp' \
+    'mv ~/.n1/p/scratch/top/p /tmp/x' 'rm -rf ~/.n1/p/memory/N1-1/top/sessions' \
+    'mv "$N1_HOME/scratch/../../p" /tmp/x' 'rm -rf "$N1_HOME/scratch/../memory"' 'rm -rf "${N1_HOME}/scratch/../../sessions"' \
+    "rm -rf \"\$N1_HOME/scratch/.''./memory\""; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840 SEC-1/SEC-4: no import into the home (a /tmp symlink moved or copied in pivots a later rm through memory/<b>),
+# both spellings; SEC-5: archivers and rsync naming the home; the literal exemption is for rm/unlink/mv/cp only
+for c in 'mv /tmp/b ~/.n1/p/scratch/top' 'mv /tmp/b ~/.n1/p/scratch/top 2>/dev/null' 'cp -P /tmp/b ~/.n1/p/scratch/top' \
+    'cp -a /tmp/b ~/.n1/p/memory/N1-1/x' 'rsync -a /tmp/b ~/.n1/p/scratch/top' 'mv /tmp/b "$N1_HOME/memory/b"' \
+    'cp -P /tmp/b "$N1_HOME/memory/b"' 'rsync -a /tmp/b "$N1_HOME/memory/b"' 'mv -t "$N1_HOME/memory" /tmp/b' \
+    'mv "$X" "$N1_HOME/memory/b"' 'mv /tmp/b${NOPE} "$N1_HOME/memory/b"' "T='/tmp/b'; mv -f \"\$T\" \"\$N1_HOME/memory/N1-1/x\"" \
+    'install /tmp/b ~/.n1/p/scratch/top' 'tar --remove-files -cf /tmp/x.tar -C ~/.n1/p .' 'tar -C ~/.n1/p/scratch -xf /tmp/l.tar' \
+    'tar -C "$N1_HOME/scratch" -xf /tmp/l.tar' 'bsdtar -xf /tmp/l.tar -C "$N1_HOME/scratch"' 'unzip /tmp/l.zip -d "$N1_HOME/scratch"' \
+    'cd ~/.n1/p/scratch && tar -xf /tmp/l.tar' 'tee ~/.n1/p/scratch/x' 'truncate -s0 ~/.n1/p/memory/N1-1/x'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840 cycle 3 (SEC-1/SEC-4/CR-3/SEC-6): the literal exemption needs every word literal and every flag in -[frRvni];
+# `--`, value-taking and link options deny; find -exec mv/cp/ln is not scratch-scoped; a whole "$NAME" source counts
+# only when the command fixes its value (an assigned `$(..)`/backtick/loop/read value does not)
+for c in 'mv -- -b ~/.n1/p/scratch/top' 'mv -- -b "$N1_HOME/memory/b"' 'mv /tmp/b ~/.n1/p/scratch/top -S x' \
+    'mv /tmp/b "$N1_HOME/memory/b" -S x' 'mv /tmp/b ~/.n1/p/scratch/top --suffix x' 'mv /tmp/b "$N1_HOME/memory/b" --suffix x' \
+    'cp -P /tmp/b ~/.n1/p/scratch/top --sparse always' 'cp -P /tmp/b "$N1_HOME/memory/b" --sparse always' \
+    'cp /tmp/b ~/.n1/p/scratch/top --no-preserve mode' 'cp /tmp/b "$N1_HOME/memory/b" --no-preserve mode' \
+    'mv -f ~/.n1/p/scratch/a ~/.n1/p/memory/N1-1/b --backup' 'cp -d ~/.n1/p/scratch/a ~/.n1/p/memory/N1-1/b' \
+    'rm -d ~/.n1/p/scratch/a' 'rm -- ~/.n1/p/scratch/a' 'mv /tmp/b ~/.n1/p/scratch/top -T' \
+    'find ~/.n1/p/scratch -maxdepth 0 -exec mv /tmp/a {} +' 'find "$N1_HOME/scratch" -maxdepth 0 -exec mv /tmp/a {} +' \
+    'find ~/.n1/p/scratch -maxdepth 0 -exec cp -P /tmp/a {} +' 'find "$N1_HOME/scratch" -maxdepth 0 -exec ln -s /tmp/a {} +' \
+    'X=$(echo /tmp/b); mv "$X" "$N1_HOME/memory/b"' 'X=`echo /tmp/b`; mv "$X" "$N1_HOME/memory/b"' \
+    'B=$(printf /tmp/b); mv "$B" ~/.n1/p/scratch/top' 'echo X=1; mv "$X" "$N1_HOME/memory/b"' \
+    'X=; for X in /tmp/b; do mv "$X" "$N1_HOME/memory/b"; done' 'X=; read X; mv "$X" "$N1_HOME/memory/b"' \
+    'mv /tmp/b ~/.n1/p/scratch/top' 'mv ~/.n1/p/scratch/a /tmp/b ~/.n1/p/memory/N1-1/b' \
+    'cp ~/.n1/p/memory/N1-1/a.md /tmp/x' 'rm ~/.n1/p/scratch/a "$N1_HOME/memory/$ID/x"' \
+    'N1_HOME=$(echo /tmp); mv "$N1_HOME/b" ~/.n1/p/scratch/top' 'HOME=/tmp; mv ~/.n1/p/scratch/a "$N1_HOME/memory/N1-1/b"' \
+    'read N1_HOME; mv "$N1_HOME/b" "$N1_HOME/memory/N1-1/b"' \
+    "TRIAGE_FILE='/home/u/.n1/p/scratch/codex-triage-k.ab'; mv -f \"\$TRIAGE_FILE\" \"\$N1_HOME/memory/\$ID/codex-triage.md\""; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840 c3: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840 CR-4: the documented Codex triage moves (codex-triage.md Triage File, 03-codex-review.md) with an empty
+# TRIAGE_FILE, a literal .n1 path and an N1_HOME override path without a `.n1` word
+tri() { printf '%s\n' 'source ~/.n1/preamble.sh' "ID='N1-1'" "KEY='k1'" "TRIAGE_FILE='$1'" "VALIDATE_DIR=''" \
+    'case "$KEY" in '"''"'|.*|*[!A-Za-z0-9._-]*) echo "triage:bad-path"; exit 0;; esac' \
+    'case "$TRIAGE_FILE" in' \
+    '  "$N1_HOME"/scratch/codex-triage-"$KEY".*/*) echo "triage:bad-path";;' \
+    '  "$N1_HOME"/scratch/codex-triage-"$KEY".*)' \
+    '    case "$ID" in' \
+    "      ''|*[!A-Za-z0-9_-]*) echo \"triage:fallback-unavailable file=\$TRIAGE_FILE\";;" \
+    '      *) mkdir -p "$N1_HOME/memory/$ID" && mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.md" && echo "triage:saved file=$N1_HOME/memory/$ID/codex-triage.md" || echo "triage:fallback-unavailable file=$TRIAGE_FILE";;' \
+    '    esac;;' '  *) echo "triage:bad-path";;' 'esac' \
+    'case "$VALIDATE_DIR" in *..*|"$N1_HOME"/scratch/codex-validate-"$KEY".*/*) ;; "$N1_HOME"/scratch/codex-validate-"$KEY".*) rm -rf "$VALIDATE_DIR";; esac'; }
+for f in '' "$T/home/.n1/p/scratch/codex-triage-k1.ab" "$T/nh/scratch/codex-triage-k1.ab"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840 c3: $w allows the triage move, file='${f##*/home/}'" 0 "$(NH="$T/nh" polx $w Bash "$(tri "$f")")"; done
+done
+for w in n1:pr-worker n1:tail-worker; do
+    eq "n1-840 c3: $w denies a source outside N1_HOME without a .n1 word" 2 "$(NH="$T/nh" polx $w Bash "$(tri "/srv/other/scratch/codex-triage-k1.ab")")"
+    eq "n1-840 c3: $w allows the posted-triage mv (03-codex-review.md)" 0 "$(polx $w Bash "ID='N1-1'"'
+case "$ID" in '"''"'|*[!A-Za-z0-9_-]*) echo "triage:no-id"; exit 0;; esac
+TRIAGE_FILE="$N1_HOME/memory/$ID/codex-triage.md"
+{ [ -f "$TRIAGE_FILE" ] && [ ! -L "$TRIAGE_FILE" ] && [ "$(stat -c %h "$TRIAGE_FILE")" = 1 ]; } || { echo "triage:none"; exit 0; }
+  mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.posted.md" && echo "triage:posted"')"
+done
+eq "n1-840 c3: n1:pr-worker allows the 03-codex-review.md post-and-move snippet" 0 "$(polx n1:pr-worker Bash "ID='N1-1'; PR_URL='https://github.com/o/r/pull/7'"'
+case "$ID" in '"''"'|*[!A-Za-z0-9_-]*) echo "triage:no-id"; exit 0;; esac
+TRIAGE_FILE="$N1_HOME/memory/$ID/codex-triage.md"
+{ [ -f "$TRIAGE_FILE" ] && [ ! -L "$TRIAGE_FILE" ] && [ "$(stat -c %h "$TRIAGE_FILE")" = 1 ]; } || { echo "triage:none"; exit 0; }
+if timeout -k 5 30 gh pr comment "$PR_URL" --body-file "$TRIAGE_FILE" >/dev/null 2>&1; then
+  mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.posted.md" && echo "triage:posted"
+else echo "triage:comment-failed file=$TRIAGE_FILE"; fi')"
+# N1-840: home-internal triage moves (also through a same-command variable), scratch rm and exports out stay allowed
+for c in 'rm -f "$N1_HOME/memory/N1-1/refine/related.md"' \
+    "ID='N1-1'; TRIAGE_FILE='$T/home/.n1/p/scratch/codex-triage-k.ab'; mv -f \"\$TRIAGE_FILE\" \"\$N1_HOME/memory/\$ID/codex-triage.md\"" \
+    'TRIAGE_FILE="$N1_HOME/memory/$ID/codex-triage.md"; mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.posted.md"'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-840 cycle 4 SEC-7/CR-5: a decoy `.n1` dir outside the real home is neither a home source nor a literal home file;
+# SEC-8: a find under scratch with a second (chained) or quoted action is not scratch-scoped
+for c in 'mv /tmp/.n1/p/scratch/a ~/.n1/p/scratch/top' 'mv /tmp/x/.n1/p/scratch/a ~/.n1/p/scratch/top' \
+    'cp /tmp/.n1/p/memory/N1-1/a ~/.n1/p/memory/N1-1/b' 'cp -r /tmp/x/.n1/p/scratch/a ~/.n1/p/memory/N1-1/b' \
+    'mv /tmp/.n1/p/scratch/a "$N1_HOME/memory/N1-1/b"' 'mv -f /tmp/x/.n1/p/scratch/a "$N1_HOME/scratch/top"' \
+    'rm -f /tmp/.n1/p/scratch/a' 'rm -f /tmp/x/.n1/p/memory/N1-1/a' 'mv /tmp/x/.n1/p/scratch/a /tmp/x/.n1/p/memory/N1-1/b' \
+    'find ~/.n1/p/scratch -maxdepth 0 -name z -exec rm {} + -o -exec mv /tmp/a {} +' \
+    'find "$N1_HOME/scratch" -maxdepth 0 -name z -exec rm {} + -o -exec mv /tmp/a {} +' \
+    'find ~/.n1/p/scratch -maxdepth 0 -name z -exec rm {} + -o -execdir mv /tmp/a {} +' \
+    'find "$N1_HOME/scratch" -maxdepth 0 -name z -exec rm {} + -o -ok mv /tmp/a {} \;' \
+    'find ~/.n1/p/scratch -maxdepth 0 "-exec" mv /tmp/a {} +'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-840 c4: $w denies: $c" 2 "$(polx $w Bash "$c")"; done
+done
+# N1-840: a 100k-char repeated scratch-path operand decides fast (the literal-file check is linear) and still denies
+c="rm -rf $(for _ in $(seq 6000); do printf '/.n1/p/scratch/a'; done)/"
+for w in n1:pr-worker n1:tail-worker; do
+    t0=$SECONDS; r=$(polx $w Bash "$c")
+    eq "n1-840: $w denies 100k repeated scratch path under 5s" "2 1" "$r $([ $((SECONDS - t0)) -lt 5 ] && echo 1 || echo 0)"
+done
 # N1-764: a heredoc body is shell code whatever starts the shell (variable, builtin wrapper, coprocess, compound command)
 for h in "B=bash; \$B <<'E'\n%s\nE" "builtin source /dev/stdin <<'E'\n%s\nE" "coproc bash <<'E'\n%s\nE" \
     "{ bash; } <<'E'\n%s\nE" "( bash ) <<'E'\n%s\nE" "while read; do bash; done <<'E'\n%s\nE"; do
