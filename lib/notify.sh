@@ -155,6 +155,35 @@ n1_notify_inbox() {
     _n1_notify_rows "$out" | cut -f1,2,4,5,6
 }
 
+n1_notify_finish_state() {
+    # Usage: n1_notify_finish_state <ID> — starter side after a `: done` mail (N1-869): waits up to
+    # N1_NOTIFY_FINISH_WAIT seconds (default 30, step N1_NOTIFY_FINISH_POLL, default 1) for the first
+    # `- **Cleanup:**` line of the overview `## Finish` section and prints one token: deferred (worktree:deferred and
+    # step: done; the caller may offer n1_clean_ticket), other (any other Cleanup value), pending (no record in time,
+    # or step is not done), invalid (bad ID, rc 1). Read-only: never calls orca, gh or n1_clean_ticket.
+    local ov line w p t=0 id="${1:-}"
+    [[ "$id" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] || { echo invalid; echo "n1-notify: bad ticket id" >&2; return 1; }
+    ov="$(n1_home)/memory/$id/overview.md"
+    w="${N1_NOTIFY_FINISH_WAIT:-30}"; p="${N1_NOTIFY_FINISH_POLL:-1}"
+    [[ "$w" =~ ^[0-9]+$ ]] || w=30
+    [[ "$p" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [ "$p" != 0 ] && [ "$p" != 0.0 ] || p=1
+    while :; do
+        line=$(awk '/^## /{s = /^## Finish\r?$/} s && /^- \*\*Cleanup:\*\*/{print; exit}' "$ov" 2>/dev/null)
+        if [ -n "$line" ]; then
+            case "$line" in
+                *worktree:deferred*)
+                    [ "$(n1_read_frontmatter "$ov" step 2>/dev/null)" = done ] && { echo deferred; return 0; } ;;
+                *) echo other; return 0 ;;
+            esac
+        fi
+        # t = seconds waited so far; ends at the bound.
+        t=$(awk -v t="$t" -v p="$p" 'BEGIN{print t + p}')
+        awk -v t="$t" -v w="$w" 'BEGIN{exit !(t > w)}' && break
+        sleep "$p"
+    done
+    echo pending
+}
+
 n1_notify_reply() {
     # Usage: n1_notify_reply <message-id> <ID> — starter side: answer a handed-off run's question mail with the text in
     # memory/<ID>/.notify-answer (written with the file-write tool, never placed in a shell string; N1-728 SEC-2). The
