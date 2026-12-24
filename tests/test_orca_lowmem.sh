@@ -77,6 +77,17 @@ assert_eq "total 0: no output" "" "$(low)"
 base; export FAKE_ORCA_TL_FAIL=1
 assert_eq "terminal list error: memory-only line" "$MEMONLY" "$(low)"
 
+base   # workers split over two pages: the join must cover both (d-1 | d-2, d-5)
+jq -cn --argjson w "$(printf '%s\n' "$(w d-1 succeeded h-1)" | jq -sc .)" \
+    '{id:"1",ok:true,result:{workers:$w,page:{hasMore:true,nextCursor:"c2"}}}' > "$T/fake/workers.json"
+jq -cn --argjson w "$(printf '%s\n' "$(w d-2 failed h-2)" "$(w d-5 stopped h-5)" | jq -sc .)" \
+    '{id:"1",ok:true,result:{workers:$w,page:{hasMore:false}}}' > "$T/fake/workers.c2.json"
+assert_eq "paged worker list: all pages counted" "$FULL" "$(low)"
+
+base; printf '{"id":"1","ok":true,"result":{"workers":[],"page":{"hasMore":false}}}\n' > "$T/fake/workers.json"
+assert_eq "no settled workers: count 0, not memory-only line" yes \
+    "$(low | grep -q '^Host memory low: 2.0 GB of 20.0 GB available; 0 finished kept-open Orca workers hold 0.0 GB' && echo yes || echo no)"
+
 base; export FAKE_ORCA_WL_FAIL_AFTER=0
 assert_eq "worker-list error: memory-only line" "$MEMONLY" "$(low)"
 assert_eq "worker-list error: rc 0" 0 "$(low >/dev/null; echo $?)"
