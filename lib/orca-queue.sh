@@ -256,7 +256,7 @@ n1_orca_workers_report() {
     # abandoned, terminalState retained, all runs) whose terminal is still live. One TSV row each:
     # dispatch, workspace, idle_min (-1 unknown), mem_bytes, ticket_status, ask (yes|no|unknown), preselect (1|0);
     # then "total<TAB><mem_bytes><TAB><rows>". Preselect = ticket Done AND ask no. ask no needs at least one inbox
-    # message from the worker; an unreadable inbox or one that fills the limit (no paging) reads unknown.
+    # message from the worker and every question answered by a later message with to_handle = the worker, else unknown; an unreadable inbox or one that fills the limit (no paging) reads unknown.
     # rc 1 with one "skip<TAB><reason>" line when the runtime is inactive, tracker helpers are not loaded, or the worker
     # list (any page), terminal list or diagnostics is unreadable or incomplete. Rows with an unsafe dispatch id or
     # handle are dropped; an unsafe workspace name prints as "?". Never releases or closes anything.
@@ -289,12 +289,16 @@ n1_orca_workers_report() {
         | (.resource.worktreeId // "" | if type == "string" then . else "" end
            | (index("::")) as $i | (if $i == null then "" else .[$i + 2:] end)
            | (split("/") | map(select(. != "")) | last) // "" | if . == "" then "?" else . end) as $ws
+        | ([$inbox[]? | select((.type == "question" or .type == "escalation") and .from_handle == $h)
+            | . as $q
+            | if $q.thread_id == null then "open" else
+                ([$inbox[] | select(.thread_id == $q.thread_id and .from_handle != $h
+                                    and ((.sequence // 0) > ($q.sequence // 0)))]) as $later
+                | if ($later | any(.to_handle == $h)) then "reply"
+                  elif ($later | any(.to_handle == null)) then "unclear" else "open" end end]) as $qs
         | (if $inbox == null then "unknown"
-           elif any($inbox[] | select((.type == "question" or .type == "escalation") and .from_handle == $h);
-                    . as $q | ($q.thread_id == null)
-                    or ([$inbox[] | select(.thread_id == $q.thread_id and .from_handle != $h
-                                           and ((.sequence // 0) > ($q.sequence // 0)))] | length) == 0)
-             then "yes"
+           elif ($qs | any(. == "open")) then "yes"
+           elif ($qs | any(. == "unclear")) then "unknown"
            elif ([$inbox[] | select(.from_handle == $h)] | length) == 0 then "unknown"
            else "no" end) as $ask
         | [(.dispatchId // .dispatch.id // .id // "" | tostring | if . == "" then "-" else . end), $h, $ws,

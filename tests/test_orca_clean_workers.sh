@@ -80,7 +80,7 @@ page() { # <file> <nextCursor|""> <row-json...>
         '{id:"1",ok:true,result:{workers:$w,page:(if $c == "" then {hasMore:false} else {hasMore:true,nextCursor:$c} end)}}' > "$T/fake/$f"; }
 term() { jq -cn --arg h "$1" --arg p "$2" --argjson t $((NOW - $3 * 60000)) '{handle:$h, ptyId:$p, lastOutputAt:$t}'; }   # <handle> <ptyId> <idle-min>
 sess() { jq -cn --arg p "$1" --argjson m "$2" '{sessionId:$p, memory:$m}'; }   # <sessionId> <bytes>
-q() { jq -cn --arg y "$1" --arg f "$2" --arg t "$3" --argjson s "$4" '{type:$y, from_handle:$f, thread_id:$t, sequence:$s}'; }   # <type> <from> <thread> <seq>
+q() { jq -cn --arg y "$1" --arg f "$2" --arg t "$3" --argjson s "$4" --arg to "${5:-coord}" '{type:$y, from_handle:$f, thread_id:$t, sequence:$s} + (if $to == "-" then {} else {to_handle:$to} end)'; }   # <type> <from> <thread> <seq> [to|-]
 csv() { local IFS=,; printf '%s' "$*"; }
 report() { _N1_ORCA_ACTIVE=""; n1_orca_workers_report > "$T/out"; echo $? > "$T/rc"; }
 base() {
@@ -93,7 +93,7 @@ base() {
     csv "$(term h-1 p1 30)" "$(term h-2 p2 90)" "$(term h-3 p3 1)" "$(term h-4 p4 5)" "$(term 'bad handle' p6 1)" \
         "$(term h-7 p7 0)" "$(term h-8 p8 2)" > "$T/fake/terminals"
     csv "$(sess p1 100000000)" "$(sess p2 50000000)" "$(sess p4 25000000)" "$(sess p8 1000000)" > "$T/fake/sessions"
-    csv "$(q question h-1 th-1 3)" "$(q status coord th-1 4)" "$(q escalation h-2 th-2 5)" \
+    csv "$(q question h-1 th-1 3)" "$(q status coord th-1 4 h-1)" "$(q escalation h-2 th-2 5)" \
         "$(q worker_done h-4 th-4 6)" "$(q worker_done h-7 th-7 7)" "$(q worker_done h-8 th-8 8)" > "$T/fake/inbox"
     iss T-1 Done; srch T-1 1; iss T-2 "In Progress"
 }
@@ -119,6 +119,11 @@ base; for i in $(seq 100); do q status coord th-x "$i"; done | paste -sd, - > "$
 assert_eq "inbox full page without paging: ask unknown" "$(printf 'd-1\tT-1\t30\t100000000\tDone\tunknown\t0')" "$(row 1)"
 base; csv "$(q question h-1 th-1 3)" "$(q status coord th-1 4)" > "$T/fake/inbox"; report
 assert_eq "inbox without any message from the worker: ask unknown" "$(printf 'd-8\tT-1\t2\t1000000\tDone\tunknown\t0')" "$(row 5)"
+
+base; csv "$(q question h-1 th-1 3)" "$(q status coord th-1 4 other)" "$(q worker_done h-1 th-9 9)" > "$T/fake/inbox"; report
+assert_eq "later message addressed to another handle: ask yes" "$(printf 'd-1\tT-1\t30\t100000000\tDone\tyes\t0')" "$(row 1)"
+base; csv "$(q question h-1 th-1 3)" "$(q status coord th-1 4 -)" "$(q worker_done h-1 th-9 9)" > "$T/fake/inbox"; report
+assert_eq "later message without recipient metadata: ask unknown" "$(printf 'd-1\tT-1\t30\t100000000\tDone\tunknown\t0')" "$(row 1)"
 
 # Ticket status
 base; cfg ''; report
