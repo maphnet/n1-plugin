@@ -303,6 +303,11 @@ line_of() { grep -n -F -- "$2" "$1" | head -1 | cut -d: -f1; }
 # $FAKE_DIR/heartbeat (one message JSON) on every check once any task has started. $FAKE_DIR/at.<n> runs on the n-th check.
 # N1-270: each call also logs "<verb> <sub> <ORCA_TERMINAL_HANDLE>" to $FAKE_DIR/orca-handles; terminal create returns the
 # handle in $FAKE_DIR/sink (no file: fails); FAKE_ORCA_SINK_REFUSE=1 makes run-create refuse that handle.
+# N1-867: worker-release prints $FAKE_DIR/release.json when present and exits 1 when it holds release_unknown, as the
+# real CLI does (FAKE_ORCA_RELEASE_FAIL=1: CLI error).
+# N1-867: worker-list --cursor <c> reads $FAKE_DIR/workers.<c>.json; orchestration inbox, terminal list and diagnostics
+# memory wrap $FAKE_DIR/inbox, terminals, sessions (comma-separated objects); FAKE_ORCA_{INBOX,TL,DM}_FAIL=1 fail them,
+# FAKE_ORCA_TL_TRUNC=true marks the terminal list truncated.
 mk_orca() {
     : > "$1/fake/orca-calls"
     cat > "$1/bin/fake-orca" <<'ORCAEOF'
@@ -354,8 +359,17 @@ case "$1 $2" in
   "worktree list") [ -n "${FAKE_ORCA_WT_FAIL:-}" ] && err "boom"; ok "{\"worktrees\":[$(cat "$D/worktrees" 2>/dev/null)]}" ;;   # $D/worktrees: comma-separated {"path":...} objects
   "worktree set") [ -n "${FAKE_ORCA_SET_FAIL:-}" ] && err "set failed"; ok '{}' ;;
   "orchestration worker-list") [ -n "${FAKE_ORCA_WL_FAIL_AFTER:-}" ] && [ "$(grep -c 'worker-list' "$D/orca-calls")" -gt "$FAKE_ORCA_WL_FAIL_AFTER" ] && err "list down"
-      cat "$D/workers.json" 2>/dev/null || ok '{"workers":[]}' ;;
-  "orchestration worker-release") ok '{}' ;;
+      c=$(arg --cursor "$@")   # N1-867: --cursor <c> pages from $D/workers.<c>.json (missing: error)
+      if [ -n "$c" ]; then cat "$D/workers.$c.json" 2>/dev/null || err "bad cursor"
+      else cat "$D/workers.json" 2>/dev/null || ok '{"workers":[]}'; fi ;;
+  "orchestration inbox") [ -n "${FAKE_ORCA_INBOX_FAIL:-}" ] && err "inbox down"; ok "{\"messages\":[$(cat "$D/inbox" 2>/dev/null)]}" ;;   # N1-867
+  "terminal list") [ -n "${FAKE_ORCA_TL_FAIL:-}" ] && err "terminals down"   # N1-867
+      ok "{\"terminals\":[$(cat "$D/terminals" 2>/dev/null)],\"truncated\":${FAKE_ORCA_TL_TRUNC:-false}}" ;;
+  "diagnostics memory") [ -n "${FAKE_ORCA_DM_FAIL:-}" ] && err "diagnostics down"   # N1-867
+      ok "{\"worktrees\":[{\"sessions\":[$(cat "$D/sessions" 2>/dev/null)]}]}" ;;
+  "orchestration worker-release") [ -n "${FAKE_ORCA_RELEASE_FAIL:-}" ] && err "release failed"   # N1-867
+      cat "$D/release.json" 2>/dev/null || ok '{}'   # N1-867: $D/release.json = full receipt (absent: plain ok)
+      if grep -q release_unknown "$D/release.json" 2>/dev/null; then exit 1; fi ;;   # real CLI: only release_unknown exits 1
   "terminal close") [ -n "${FAKE_ORCA_CLOSE_FAIL:-}" ] && err "close failed"; ok '{}' ;;
   *) err "unknown command" ;;
 esac

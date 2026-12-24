@@ -144,6 +144,8 @@ Removes the git worktree for a ticket after work is done or abandoned. Use when 
 /n1:n1-clean            # list worktrees and finished-ticket leftovers, remove after confirmation
 ```
 
+With Orca active, general mode also lists finished workers kept open (idle time, memory, ticket status, unanswered ask) and releases the ones you confirm.
+
 ## Tracker Support
 
 | Tracker | MCP Server | Status |

@@ -1,6 +1,6 @@
 ---
 name: n1-clean
-description: "Clean up N1 worktrees. With --ticket <ID>, removes that ticket's worktree once its PR is merged; without it, scans for leftovers (merged worktrees, merged no-PR worktrees, empty directories, stale markers, merged remote branches), lists them and removes only after confirmation. Usage: /n1:n1-clean [--ticket <ID>]"
+description: "Clean up N1 worktrees. With --ticket <ID>, removes that ticket's worktree once its PR is merged; without it, scans for leftovers (merged worktrees, merged no-PR worktrees, empty directories, stale markers, merged remote branches) and settled workspace manager workers, lists them and removes or releases only after confirmation. Usage: /n1:n1-clean [--ticket <ID>]"
 model: sonnet
 effort: low
 ---
@@ -11,7 +11,7 @@ effort: low
 
 Removes worktrees and other leftovers of finished tickets. Two modes:
 - **Ticket mode** (`--ticket <ID>`): one ticket, no prompt. Used by n1-queue for merged rows and safe to run by hand from any cwd inside the repository, including the target worktree.
-- **General mode** (no argument): lists every linked worktree (plain git and workspace-manager ones) plus other leftovers, classifies them, shows the list and asks before removing anything. Unattended runs (headless or queue) do not ask and remove only Stale and Completed worktrees.
+- **General mode** (no argument): lists every linked worktree (plain git and workspace-manager ones) plus other leftovers, classifies them, shows the list and asks before removing anything. It then lists settled workspace manager workers with open terminals (memory, ticket status, unanswered ask) and releases only the rows the user confirms. Unattended runs (headless or queue) do not ask, remove only Stale and Completed worktrees and never release workers.
 
 Memory in `$N1_HOME` is always preserved. No worktree is ever removed with force: dirty or unmerged ones are kept, and locked ones too. Without a bound run the `- **Cleanup:**` overview line is the only record of a kept tree.
 
@@ -42,4 +42,4 @@ Tokens: `cleanup:skipped (<invalid-id|no-pr|pr-not-merged|pr-unreadable>)` (noth
 
 ## General Mode
 
-When the arguments carry no `--ticket`, read `<N1_ROOT>/skills/n1-clean/general.md` (Discover, Classify, Scan, Confirm, Remove, Report) and follow it.
+When the arguments carry no `--ticket`, read `<N1_ROOT>/skills/n1-clean/general.md` (Discover, Classify, Scan, Confirm, Remove, Report, Workers) and follow it.

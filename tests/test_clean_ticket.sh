@@ -159,13 +159,24 @@ eq "W8: Completed requires a merged PR" yes "$(yn grep -qF 'MERGED' "$G")"
 eq "W10: general mode runs the leftover scan" yes "$(yn grep -qF 'n1_clean_scan' "$G")"
 eq "W11: no-PR trees removed through merged-nopr" yes "$(yn grep -qF 'n1_clean_ticket "<ID>" merged-nopr "<path>"' "$G")"
 eq "W12: run-mode detection" yes "$(yn grep -qF 'echo mode:unattended || echo mode:interactive' "$G")"
-eq "W13: both prompts carry the no-recommendation sentence" 2 "$(grep -cF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$G")"
-eq "W14: no option marked Recommended" 0 "$(grep -cF '(Recommended)' "$G")"
+eq "W13: three prompts carry the no-recommendation sentence" 3 "$(grep -cF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$G")"
+# N1-867: Step 6 adds the one pre-selected release option (Recommended) with rationale (recommended-option rule); count 0 -> 1.
+eq "W14: only the pre-selected release option is marked Recommended" 1 "$(grep -cF '(Recommended)' "$G")"
 eq "W15: skill never removes worktrees with plain git" 0 "$(cat "$S" "$G" | grep -c 'git worktree remove')"
 eq "W16: unattended runs never remove leftovers" yes "$(yn grep -qF 'unattended runs never remove Leftovers or remote branches' "$G")"
 eq "W17: remote branches deleted one at a time by full ref" yes "$(yn grep -qF 'git push origin --delete "refs/heads/<branch>"' "$G")"
 eq "W18: nothing removed before the answer" yes "$(yn grep -qF 'nothing has been removed yet' "$G")"
 eq "W19: SKILL.md dispatches general mode to general.md" yes "$(yn grep -qF 'skills/n1-clean/general.md' "$S")"
+# N1-867: Step 6 lists settled workspace manager workers and releases only confirmed rows.
+eq "N1-867 W1: Step 6 runs the worker report" yes "$(yn grep -qF 'n1_orca_workers_report' "$G")"
+eq "N1-867 W2: Step 6 sources the tracker helpers" yes "$(yn grep -qF 'source "$N1_ROOT/lib/ticket-watch.sh"; source "$N1_ROOT/lib/poll.sh"' "$G")"
+eq "N1-867 W3: unattended runs never release" yes "$(yn grep -qF 'skipped (unattended runs never release)' "$G")"
+eq "N1-867 W4: release only through the receipt helper" "yes 0" "$(yn grep -qF 'n1_orca_release_receipt "<dispatch>"' "$G") $(grep -cE 'n1_orca_terminal_close|n1_orca_release "|worker-release|terminal close|retry-request' "$G")"
+eq "N1-867 W5: Recommended sits on the pre-selected option with evidence" 1 "$(grep -cE '^  1 — Release the pre-selected rows \(Recommended\): .+preselect' "$G")"
+eq "N1-867 W6: ask yes/unknown rows need explicit naming" yes "$(yn grep -qF 'released only when the user names its number' "$G")"
+eq "N1-867 W7: empty or declined Steps 1-3 continue to Step 6" 0 "$(grep -c 'STOP' "$G")"
+eq "N1-867 W8: release_unknown reported, not retried" yes "$(yn grep -qF 'release_unknown (not retried)' "$G")"
+eq "N1-867 W9: SKILL.md names the worker step" yes "$(yn grep -qF 'settled workspace manager workers' "$S")"
 
 # W9 (N1-347): Step 1 discovery snippet. Main checkout excluded, branch name without refs/heads/,
 # detached and missing trees reported. Orca ownership stubbed off.
