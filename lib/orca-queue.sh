@@ -187,6 +187,22 @@ n1_orca_release() {
     return 0
 }
 
+n1_orca_release_receipt() {
+    # Usage: n1_orca_release_receipt <dispatch> — N1-867: one worker-release, never --retry-request; prints released,
+    # release_unknown or failed and returns 0. release_unknown: any string in the receipt equals release_unknown (its
+    # field path is unverified), checked before the exit code because the CLI exits 1 only for release_unknown.
+    # released: exit 0 and an ok receipt. failed: unsafe id (no call), CLI error or non-ok receipt. Never closes a
+    # terminal. n1_orca_release stays the silent best-effort variant for queue callers.
+    local out rc=0
+    _n1_orca_id "${1:-}" || { echo failed; return 0; }
+    out=$(N1_ORCA_TIMEOUT=30 n1_orca orchestration worker-release --dispatch "$1") || rc=$?
+    if jq -e 'any(.. | strings; . == "release_unknown")' <<<"$out" >/dev/null 2>&1; then echo release_unknown
+    elif [ "$rc" -eq 0 ] && jq -e '.ok == true' <<<"$out" >/dev/null 2>&1; then echo released
+    else echo failed
+    fi
+    return 0
+}
+
 n1_orca_terminal_of() {
     # Usage: n1_orca_terminal_of <run> <dispatch> — N1-268: the worker's own terminal handle (worker-list
     # resource.terminalHandle), rc 0. N1-333: rc 2 = nothing to close: a readable list (ok receipt, worker array) where
