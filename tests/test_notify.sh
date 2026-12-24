@@ -379,6 +379,51 @@ test_finish_state() {
     unset N1_NOTIFY_FINISH_WAIT N1_NOTIFY_FINISH_POLL
 }
 
+# N1-869 end to end: finished handoff (step done, Cleanup deferred, PR state from a gh stub) -> n1_notify_finish_state ->
+# n1_clean_ticket from outside the workspace. Orca stub owns the worktree and runs the real `git worktree remove`.
+test_finish_close_path() {
+    ( set -u; f0=$FAIL
+    local E="$T/e2e" M="$T/e2e/main" W="$T/e2e/E-1" oid st
+    mkdir -p "$E/bin"; git init -q -b main "$M"
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x
+    git -C "$M" commit -q --allow-empty -m init
+    git -C "$M" worktree add -q -b b1 "$W" main; git -C "$W" commit -q --allow-empty -m b1
+    git -C "$M" merge -q --no-ff -m m1 b1; oid=$(git -C "$M" rev-parse b1)
+    cat > "$E/bin/gh" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\t%s\t%s\t%s\n' "$GH_STATE" b1 "$GH_OID" main
+EOS
+    cat > "$E/orca" <<'EOS'
+#!/usr/bin/env bash
+printf '<%s>' "$@" >> "$E2E_LOG"; echo >> "$E2E_LOG"
+case "$1 $2" in
+  "status --json") echo '{"ok":true,"result":{"runtime":{"reachable":true}}}' ;;
+  "worktree list") printf '{"ok":true,"result":{"worktrees":[{"path":"%s","isMainWorktree":false}]}}\n' "$E2E_WT" ;;
+  "worktree rm") git -C "$E2E_MAIN" worktree remove "$E2E_WT" && echo '{"ok":true,"result":{}}' ;;
+  *) echo '{"ok":true,"result":{}}' ;;
+esac
+EOS
+    chmod +x "$E/bin/gh" "$E/orca"
+    export PATH="$E/bin:$PATH" ORCA_CLI_COMMAND="$E/orca" E2E_LOG="$E/orca.log" E2E_WT="$W" E2E_MAIN="$M" GH_OID="$oid" _N1_ORCA_ACTIVE=
+    export N1_HOME="$E/home" N1_NOTIFY_FINISH_WAIT=0 N1_NOTIFY_FINISH_POLL=0.1
+    mkdir -p "$N1_HOME/memory/E-1"; : > "$E2E_LOG"
+    printf -- '---\nstep: done\n---\n## Finish\npr_url: https://github.com/o/r/pull/7\n- **Cleanup:** worktree:deferred (x), branch:kept (x)\n' > "$N1_HOME/memory/E-1/overview.md"
+    # unmerged: PR open -> helper says deferred, n1_clean_ticket keeps the tree, Orca gets no rm
+    st=$(n1_notify_finish_state E-1)
+    assert_eq "e2e: deferred before close" deferred "$st"
+    assert_eq "e2e: unmerged -> skipped" "cleanup:skipped (pr-not-merged)" "$(cd "$M" && GH_STATE=OPEN n1_clean_ticket E-1 clean)"
+    assert_eq "e2e: unmerged keeps worktree" yes "$(exists "$W")"
+    assert_eq "e2e: unmerged -> no worktree rm" 0 "$(grep -c '<worktree><rm>' "$E2E_LOG")"
+    # merged: close from outside the workspace
+    (cd "$M" && GH_STATE=MERGED n1_clean_ticket E-1 clean) >/dev/null
+    assert_eq "e2e: merged -> worktree removed" no "$(exists "$W")"
+    assert_eq "e2e: orca worktree rm issued once" 1 "$(grep -c '<worktree><rm>' "$E2E_LOG")"
+    assert_eq "e2e: no --force" 0 "$(grep -c -- '--force' "$E2E_LOG")"
+    assert_eq "e2e: no terminal close" 0 "$(grep -c '<terminal><close>' "$E2E_LOG")"
+    exit $((FAIL - f0)) )   # the subshell's counters are lost: carry failures out in its exit code
+    [ $? = 0 ] || FAIL=$((FAIL + 1))
+}
+
 test_finish_wiring() {
     local wo; wo=$(cat "$REPO_ROOT/skills/n1-start/procedures/workspace-ownership.md")
     has "finish skill: helper" 'n1_notify_finish_state "<ID>"' "$wo"
