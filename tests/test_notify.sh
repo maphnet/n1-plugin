@@ -347,6 +347,97 @@ test_wiring_skills() {
     has "SKILL.md: pointer" 'procedures/notify-ask.md' "$sk"
 }
 
+# N1-869: n1_notify_finish_state is read-only; the close path is n1_clean_ticket from the skill text.
+mk_fin() { # <ID> <step> [cleanup line]
+    mkdir -p "$N1_HOME/memory/$1"
+    printf -- '---\nstep: %s\n---\n## Finish\n%s\n- **PR:** x\n' "$2" "${3:-}" > "$N1_HOME/memory/$1/overview.md"
+}
+test_finish_state() {
+    export N1_NOTIFY_FINISH_WAIT=0 N1_NOTIFY_FINISH_POLL=0.1
+    reset
+    mk_fin F-1 done '- **Cleanup:** worktree:deferred (removed by the queue runner or n1-clean --ticket F-1), branch:kept (x)'
+    assert_eq "finish: deferred + step done" deferred "$(n1_notify_finish_state F-1)"
+    mk_fin F-2 done
+    assert_eq "finish: no Cleanup line -> pending" pending "$(n1_notify_finish_state F-2)"
+    mk_fin F-3 done '- **Cleanup:** worktree:kept (pr-not-merged)'
+    assert_eq "finish: unmerged run -> other" other "$(n1_notify_finish_state F-3)"
+    mk_fin F-4 done '- **Cleanup:** worktree:removed'
+    assert_eq "finish: removed -> other" other "$(n1_notify_finish_state F-4)"
+    mk_fin F-5 plan '- **Cleanup:** worktree:deferred (x)'
+    assert_eq "finish: stale deferred with step plan -> pending" pending "$(n1_notify_finish_state F-5)"
+    assert_eq "finish: bad id -> invalid" invalid "$(n1_notify_finish_state '../x' 2>/dev/null)"
+    assert_eq "finish: lower-case id -> invalid" invalid "$(n1_notify_finish_state f-1 2>/dev/null)"
+    n1_notify_finish_state '../x' >/dev/null 2>&1; assert_eq "finish: bad id rc" 1 "$?"
+    assert_eq "finish: Keep path, helper makes no orca call" 0 "$(calls)"
+    # race: the record appears after the starter began waiting
+    mk_fin F-6 done
+    ( sleep 0.3; printf -- '- **Cleanup:** worktree:deferred (x)\n' >> "$N1_HOME/memory/F-6/overview.md" ) &
+    # appended after the section's last line: still inside ## Finish
+    assert_eq "finish: delayed record flips to deferred" deferred "$(N1_NOTIFY_FINISH_WAIT=3 n1_notify_finish_state F-6)"
+    wait
+    assert_eq "finish: non-numeric wait/poll fall back to defaults (deferred returns at once)" deferred "$(N1_NOTIFY_FINISH_WAIT=x N1_NOTIFY_FINISH_POLL=0 n1_notify_finish_state F-1)"
+    for z in 00 0.0 0.00; do
+        assert_eq "finish: zero poll '$z' falls back and the wait ends (pending)" pending \
+            "$(N1_NOTIFY_FINISH_WAIT=1 N1_NOTIFY_FINISH_POLL=$z timeout 10 bash -c 'source "$0"; n1_notify_finish_state F-2' "${BASH_SOURCE[0]%/*}/../lib/preamble.sh" 2>/dev/null)"
+    done
+    unset N1_NOTIFY_FINISH_WAIT N1_NOTIFY_FINISH_POLL
+}
+
+# N1-869 end to end: finished handoff (step done, Cleanup deferred, PR state from a gh stub) -> n1_notify_finish_state ->
+# n1_clean_ticket from outside the workspace. Orca stub owns the worktree and runs the real `git worktree remove`.
+test_finish_close_path() {
+    ( set -u; f0=$FAIL
+    local E="$T/e2e" M="$T/e2e/main" W="$T/e2e/E-1" oid st
+    mkdir -p "$E/bin"; git init -q -b main "$M"
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x
+    git -C "$M" commit -q --allow-empty -m init
+    git -C "$M" worktree add -q -b b1 "$W" main; git -C "$W" commit -q --allow-empty -m b1
+    git -C "$M" merge -q --no-ff -m m1 b1; oid=$(git -C "$M" rev-parse b1)
+    cat > "$E/bin/gh" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\t%s\t%s\t%s\n' "$GH_STATE" b1 "$GH_OID" main
+EOS
+    cat > "$E/orca" <<'EOS'
+#!/usr/bin/env bash
+printf '<%s>' "$@" >> "$E2E_LOG"; echo >> "$E2E_LOG"
+case "$1 $2" in
+  "status --json") echo '{"ok":true,"result":{"runtime":{"reachable":true}}}' ;;
+  "worktree list") printf '{"ok":true,"result":{"worktrees":[{"path":"%s","isMainWorktree":false}]}}\n' "$E2E_WT" ;;
+  "worktree rm") git -C "$E2E_MAIN" worktree remove "$E2E_WT" && echo '{"ok":true,"result":{}}' ;;
+  *) echo '{"ok":true,"result":{}}' ;;
+esac
+EOS
+    chmod +x "$E/bin/gh" "$E/orca"
+    export PATH="$E/bin:$PATH" ORCA_CLI_COMMAND="$E/orca" E2E_LOG="$E/orca.log" E2E_WT="$W" E2E_MAIN="$M" GH_OID="$oid" _N1_ORCA_ACTIVE=
+    export N1_HOME="$E/home" N1_NOTIFY_FINISH_WAIT=0 N1_NOTIFY_FINISH_POLL=0.1
+    mkdir -p "$N1_HOME/memory/E-1"; : > "$E2E_LOG"
+    printf -- '---\nstep: done\n---\n## Finish\npr_url: https://github.com/o/r/pull/7\n- **Cleanup:** worktree:deferred (x), branch:kept (x)\n' > "$N1_HOME/memory/E-1/overview.md"
+    # unmerged: PR open -> helper says deferred, n1_clean_ticket keeps the tree, Orca gets no rm
+    st=$(n1_notify_finish_state E-1)
+    assert_eq "e2e: deferred before close" deferred "$st"
+    assert_eq "e2e: unmerged -> skipped" "cleanup:skipped (pr-not-merged)" "$(cd "$M" && GH_STATE=OPEN n1_clean_ticket E-1 clean)"
+    assert_eq "e2e: unmerged keeps worktree" yes "$(exists "$W")"
+    assert_eq "e2e: unmerged -> no worktree rm" 0 "$(grep -c '<worktree><rm>' "$E2E_LOG")"
+    # merged: close from outside the workspace
+    (cd "$M" && GH_STATE=MERGED n1_clean_ticket E-1 clean) >/dev/null
+    assert_eq "e2e: merged -> worktree removed" no "$(exists "$W")"
+    assert_eq "e2e: orca worktree rm issued once" 1 "$(grep -c '<worktree><rm>' "$E2E_LOG")"
+    assert_eq "e2e: no --force" 0 "$(grep -c -- '--force' "$E2E_LOG")"
+    assert_eq "e2e: no terminal close" 0 "$(grep -c '<terminal><close>' "$E2E_LOG")"
+    exit $((FAIL - f0)) )   # the subshell's counters are lost: carry failures out in its exit code
+    [ $? = 0 ] || FAIL=$((FAIL + 1))
+}
+
+test_finish_wiring() {
+    local wo; wo=$(cat "$REPO_ROOT/skills/n1-start/procedures/workspace-ownership.md")
+    has "finish skill: helper" 'n1_notify_finish_state "<ID>"' "$wo"
+    has "finish skill: close via n1_clean_ticket" 'n1_clean_ticket "<ID>"' "$wo"
+    has "finish skill: Close recommended" 'Close (Recommended)' "$wo"
+    has "finish skill: no force" 'Never use `--force`' "$wo"
+    has "finish skill: body never selects the action" 'never selects the action' "$wo"
+    has "finish skill: ID from the handoff" 'never from the mail' "$wo"
+    lacks "finish skill: no raw rm" 'orca worktree rm "' "$wo"
+}
 
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do "$t"; done
 echo "test_notify: $PASS passed, $FAIL failed"
