@@ -212,12 +212,13 @@ _n1_orca_pages() {
     # page object, or more than 20 pages (same rule as n1_orca_terminal_of).
     # N1-868: per-page timeout N1_ORCA_PAGE_TIMEOUT seconds (default 60); optional overall deadline
     # N1_ORCA_PAGES_DEADLINE (epoch seconds): each page gets min(timeout, time left), rc 1 once it is spent.
-    local o="$1" l="$2" out st cur="" n=0 a t; shift 2
+    local o="$1" l="$2" out st cur="" n=0 a t left; shift 2
     while [ "$n" -lt 20 ]; do
         t=${N1_ORCA_PAGE_TIMEOUT:-60}
         if [[ "${N1_ORCA_PAGES_DEADLINE:-}" =~ ^[0-9]+$ ]]; then
-            [ $((N1_ORCA_PAGES_DEADLINE - $(date +%s))) -gt 0 ] || return 1
-            [ $((N1_ORCA_PAGES_DEADLINE - $(date +%s))) -ge "$t" ] || t=$((N1_ORCA_PAGES_DEADLINE - $(date +%s)))
+            left=$((N1_ORCA_PAGES_DEADLINE - $(date +%s)))
+            [ "$left" -gt 0 ] || return 1
+            [ "$left" -ge "$t" ] || t=$left
         fi
         n=$((n + 1)); a=("$@" --limit "$l"); [ -z "$cur" ] || a+=(--cursor "$cur")
         out=$(N1_ORCA_TIMEOUT="$t" n1_orca "${a[@]}") || return 1
@@ -343,7 +344,7 @@ n1_orca_lowmem_line() {
     # still live and sums their session memory from the same diagnostics read (worker-list paging and terminal
     # list share one 30 s budget). Unreadable memory prints nothing; unreadable worker data prints the memory-only line. Always rc 0.
     # Never releases or closes anything.
-    local d av="" tot="" n="" mem="" pct=15 dl
+    local d av="" tot="" n="" mem="" pct=15 dl left
     [[ "${N1_LOWMEM_PCT:-}" =~ ^[0-9]+$ ]] && pct=$N1_LOWMEM_PCT
     n1_orca_active || return 0
     d=$(mktemp -d 2>/dev/null) || return 0
@@ -358,8 +359,8 @@ n1_orca_lowmem_line() {
     fi
     : > "$d/w"; dl=$(( $(date +%s) + 30 ))   # one 30 s budget for worker-list paging plus terminal list
     if N1_ORCA_PAGES_DEADLINE=$dl N1_ORCA_PAGE_TIMEOUT=30 _n1_orca_pages "$d/w" 100 orchestration worker-list --terminal-state retained \
-        && [ $((dl - $(date +%s))) -gt 0 ] \
-        && N1_ORCA_TIMEOUT=$((dl - $(date +%s))) n1_orca terminal list > "$d/tl" \
+        && left=$((dl - $(date +%s))) && [ "$left" -gt 0 ] \
+        && N1_ORCA_TIMEOUT=$left n1_orca terminal list > "$d/tl" \
         && jq -e '.ok == true and (.result.terminals | type) == "array" and .result.truncated != true' "$d/tl" >/dev/null 2>&1; then
         IFS=$'\t' read -r n mem < <(jq -rs --arg settled "$_N1_ORCA_SETTLED_RE" --slurpfile tl "$d/tl" --slurpfile dm "$d/dm" '
             ([$tl[0].result.terminals[] | select((.handle | type) == "string") | {key: .handle, value: .}] | from_entries) as $term
