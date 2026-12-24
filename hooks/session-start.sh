@@ -366,7 +366,10 @@ context="${context}
 
 RESPONSE FORMATTING:
 For complex multi-part responses: lead with a one-line summary, chunk into
-labeled sections, bold the decision or action in each. Short answers stay plain."
+labeled sections, bold the decision or action in each. Short answers stay plain.
+PR references: whenever you mention a pull request by number (in chat, reports,
+questions, tracker comments), give its full URL (https://github.com/<owner>/<repo>/pull/<N>),
+never a bare #N; the reader may work across several repos."
 
 # Append orchestrator state (populated only on compact trigger with active run)
 if [ -n "${N1_COMPACT_STATE:-}" ]; then
