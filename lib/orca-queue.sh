@@ -208,10 +208,11 @@ _n1_orca_pages() {
     # copied unchanged, at most 20 pages) and append its row objects to <out> as JSON lines. rc 1 (fail closed) on a CLI
     # error, an unreadable or non-ok page, hasMore/nextCursor without a usable cursor, a full page (<limit> rows) with no
     # page object, or more than 20 pages (same rule as n1_orca_terminal_of).
+    # N1-868: per-page timeout N1_ORCA_PAGE_TIMEOUT seconds (default 60).
     local o="$1" l="$2" out st cur="" n=0 a; shift 2
     while [ "$n" -lt 20 ]; do
         n=$((n + 1)); a=("$@" --limit "$l"); [ -z "$cur" ] || a+=(--cursor "$cur")
-        out=$(N1_ORCA_TIMEOUT=60 n1_orca "${a[@]}") || return 1
+        out=$(N1_ORCA_TIMEOUT="${N1_ORCA_PAGE_TIMEOUT:-60}" n1_orca "${a[@]}") || return 1
         st=$(jq -r --argjson l "$l" '(.result.workers // .result.dispatches // .result.items // .result.messages) as $w
             | if .ok != true or ($w | type) != "array" then error("unreadable")
               elif .result.page.hasMore == true or (.result.page.nextCursor // null) != null then
@@ -325,6 +326,51 @@ n1_orca_workers_report() {
     done < "$d/rows"
     rm -rf "$d"
     printf 'total\t%s\t%s\n' "$total" "$rows"
+}
+
+n1_orca_lowmem_line() {
+    # Usage: n1_orca_lowmem_line — N1-868: one warning line when host available memory (orca diagnostics memory, 10 s)
+    # is below N1_LOWMEM_PCT (test-only override, default 15) percent of total, else nothing. Below the threshold only,
+    # counts settled workers (succeeded/failed/stopped/abandoned, terminalState retained, all runs) whose terminal is
+    # still live and sums their session memory from the same diagnostics read (worker-list 30 s per page, terminal
+    # list 30 s). Unreadable memory prints nothing; unreadable worker data prints the memory-only line. Always rc 0.
+    # Never releases or closes anything.
+    local d av="" tot="" n="" mem="" pct=15
+    [[ "${N1_LOWMEM_PCT:-}" =~ ^[0-9]+$ ]] && pct=$N1_LOWMEM_PCT
+    n1_orca_active || return 0
+    d=$(mktemp -d 2>/dev/null) || return 0
+    if N1_ORCA_TIMEOUT=10 n1_orca diagnostics memory > "$d/dm"; then
+        IFS=$'\t' read -r av tot < <(jq -r 'select(.ok == true) | .result.host
+            | select((.availableMemory | type) == "number" and (.totalMemory | type) == "number"
+                     and .availableMemory >= 0 and .totalMemory > 0)
+            | [(.availableMemory | floor), (.totalMemory | floor)] | @tsv' "$d/dm" 2>/dev/null) || :
+    fi
+    if ! [[ "$av" =~ ^[0-9]+$ && "$tot" =~ ^[0-9]+$ ]] || [ "$tot" -eq 0 ] || [ $((av * 100)) -ge $((pct * tot)) ]; then
+        rm -rf "$d"; return 0
+    fi
+    : > "$d/w"
+    if N1_ORCA_PAGE_TIMEOUT=30 _n1_orca_pages "$d/w" 100 orchestration worker-list --terminal-state retained \
+        && N1_ORCA_TIMEOUT=30 n1_orca terminal list > "$d/tl" \
+        && jq -e '.ok == true and (.result.terminals | type) == "array" and .result.truncated != true' "$d/tl" >/dev/null 2>&1; then
+        IFS=$'\t' read -r n mem < <(jq -rs --slurpfile tl "$d/tl" --slurpfile dm "$d/dm" '
+            ([$tl[0].result.terminals[] | select((.handle | type) == "string") | {key: .handle, value: .}] | from_entries) as $term
+            | ([$dm[0].result.worktrees[]?.sessions[]? | select((.sessionId | type) == "string")
+                | {key: .sessionId, value: (.memory | if type == "number" then floor else 0 end)}] | from_entries) as $mem
+            | [.[] | select((.workerState // "") | strings | test("^(succeeded|failed|stopped|abandoned)$"))
+                | (.resource.terminalHandle // "" | if type == "string" then . else "" end) as $h
+                | select($h != "" and $term[$h] != null)
+                | ($mem[($term[$h].ptyId // "" | tostring)] // 0)]
+            | [length, (add // 0)] | @tsv' "$d/w" 2>/dev/null) || :
+    fi
+    rm -rf "$d"
+    if [[ "$n" =~ ^[0-9]+$ && "$mem" =~ ^[0-9]+$ ]]; then
+        awk -v a="$av" -v t="$tot" -v n="$n" -v m="$mem" 'BEGIN { g = 1073741824
+            printf "Host memory low: %.1f GB of %.1f GB available; %d finished kept-open Orca workers hold %.1f GB. Run /n1:n1-clean to review and release them.\n", a / g, t / g, n, m / g }'
+    else
+        awk -v a="$av" -v t="$tot" 'BEGIN { g = 1073741824
+            printf "Host memory low: %.1f GB of %.1f GB available. Run /n1:n1-clean to list releasable Orca workers.\n", a / g, t / g }'
+    fi
+    return 0
 }
 
 n1_orca_terminal_of() {
