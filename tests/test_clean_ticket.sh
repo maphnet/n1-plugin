@@ -160,6 +160,7 @@ eq "W10: general mode runs the leftover scan" yes "$(yn grep -qF 'n1_clean_scan'
 eq "W11: no-PR trees removed through merged-nopr" yes "$(yn grep -qF 'n1_clean_ticket "<ID>" merged-nopr "<path>"' "$G")"
 eq "W12: run-mode detection" yes "$(yn grep -qF 'echo mode:unattended || echo mode:interactive' "$G")"
 eq "W13: three prompts carry the no-recommendation sentence" 3 "$(grep -cF 'No recommendation. The options are equivalent given the available evidence; select based on team preference.' "$G")"
+# N1-867: Step 6 adds the one pre-selected release option (Recommended) with rationale (recommended-option rule); count 0 -> 1.
 eq "W14: only the pre-selected release option is marked Recommended" 1 "$(grep -cF '(Recommended)' "$G")"
 eq "W15: skill never removes worktrees with plain git" 0 "$(cat "$S" "$G" | grep -c 'git worktree remove')"
 eq "W16: unattended runs never remove leftovers" yes "$(yn grep -qF 'unattended runs never remove Leftovers or remote branches' "$G")"

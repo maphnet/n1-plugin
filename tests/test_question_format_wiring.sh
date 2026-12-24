@@ -71,6 +71,7 @@ lacks "n1-brainstorm: no bare-word recommended approach" 'accept the recommended
 pointer agents/brainstormer.md
 # --- n1-clean
 lacks "n1-clean: prompt moved out of SKILL.md" 'Remove all Stale and Completed \(Recommended' skills/n1-clean/SKILL.md
+# N1-867: Step 6 legitimately adds one (Recommended) option (pre-selected release, recommended-option rule); count 0 -> 1.
 expect "n1-clean: general.md marks only the pre-selected release option (Recommended) (N1-867)" 1 "$(grep -c '(Recommended)' skills/n1-clean/general.md)"
 
 # --- n1-release, n1-rules, n1-queue
