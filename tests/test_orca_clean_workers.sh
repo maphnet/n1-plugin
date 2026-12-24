@@ -145,7 +145,10 @@ assert_eq "cursor loop: stops at 20 worker-list calls" 20 "$(grep -c 'worker-lis
 base; printf '{"id":"1","ok":true,"result":{"workers":[],"page":{"hasMore":true,"nextCursor":""}}}\n' > "$T/fake/workers.json"; report
 assert_eq "hasMore with empty cursor: skip" "$(printf 'skip\tworker list unreadable or incomplete')" "$(cat "$T/out")"
 base; page workers.json "" "$(w '' succeeded h-1 T-1)" "$(w d-2 failed h-2 T-2)"; report
-assert_eq "empty dispatchId: no row pre-selects a wrong id" 0 "$(grep -cP '\t1$' "$T/out")"
+# N1-867: an empty dispatchId must drop its row; before the fix the TSV read collapsed it and shifted the handle into the dispatch column.
+assert_eq "empty dispatchId: no line starts with the handle" 0 "$(grep -c '^h-1' "$T/out")"
+assert_eq "empty dispatchId: row of the empty-id worker is absent" 0 "$(grep -c 'T-1' "$T/out")"
+assert_eq "empty dispatchId: the valid worker keeps its row" 1 "$(grep -c '^d-2	' "$T/out")"
 base; export FAKE_ORCA_TL_FAIL=1; report
 assert_eq "terminal list unreadable: skip" "$(printf 'skip\tterminal list unreadable')" "$(cat "$T/out")"
 base; export FAKE_ORCA_TL_TRUNC=true; report

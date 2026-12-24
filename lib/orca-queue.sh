@@ -297,7 +297,7 @@ n1_orca_workers_report() {
              then "yes"
            elif ([$inbox[] | select(.from_handle == $h)] | length) == 0 then "unknown"
            else "no" end) as $ask
-        | [(.dispatchId // .dispatch.id // .id // "-" | tostring), $h, $ws,
+        | [(.dispatchId // .dispatch.id // .id // "" | tostring | if . == "" then "-" else . end), $h, $ws,
            (if ($t.lastOutputAt | type) == "number" then ((($now - $t.lastOutputAt) / 60000) | floor) else -1 end),
            ($mem[($t.ptyId // "" | tostring)] // 0), $ask] | @tsv' "$d/w" > "$d/rows" 2>/dev/null \
         || { rm -rf "$d"; printf 'skip\tworker join failed\n'; return 1; }
