@@ -308,6 +308,8 @@ line_of() { grep -n -F -- "$2" "$1" | head -1 | cut -d: -f1; }
 # N1-867: worker-list --cursor <c> reads $FAKE_DIR/workers.<c>.json; orchestration inbox, terminal list and diagnostics
 # memory wrap $FAKE_DIR/inbox, terminals, sessions (comma-separated objects); FAKE_ORCA_{INBOX,TL,DM}_FAIL=1 fail them,
 # FAKE_ORCA_TL_TRUNC=true marks the terminal list truncated.
+# N1-868: diagnostics memory adds result.host {availableMemory: $FAKE_ORCA_HOST_AVAIL, totalMemory: $FAKE_ORCA_HOST_TOTAL
+# (default 0)} only when FAKE_ORCA_HOST_AVAIL is set; FAKE_ORCA_DM_GARBAGE=1 prints non-JSON with exit 0.
 mk_orca() {
     : > "$1/fake/orca-calls"
     cat > "$1/bin/fake-orca" <<'ORCAEOF'
@@ -366,7 +368,9 @@ case "$1 $2" in
   "terminal list") [ -n "${FAKE_ORCA_TL_FAIL:-}" ] && err "terminals down"   # N1-867
       ok "{\"terminals\":[$(cat "$D/terminals" 2>/dev/null)],\"truncated\":${FAKE_ORCA_TL_TRUNC:-false}}" ;;
   "diagnostics memory") [ -n "${FAKE_ORCA_DM_FAIL:-}" ] && err "diagnostics down"   # N1-867
-      ok "{\"worktrees\":[{\"sessions\":[$(cat "$D/sessions" 2>/dev/null)]}]}" ;;
+      [ -n "${FAKE_ORCA_DM_GARBAGE:-}" ] && { echo 'not json'; exit 0; }   # N1-868
+      h=""; [ -n "${FAKE_ORCA_HOST_AVAIL:-}" ] && h=",\"host\":{\"availableMemory\":$FAKE_ORCA_HOST_AVAIL,\"totalMemory\":${FAKE_ORCA_HOST_TOTAL:-0}}"
+      ok "{\"worktrees\":[{\"sessions\":[$(cat "$D/sessions" 2>/dev/null)]}]$h}" ;;
   "orchestration worker-release") [ -n "${FAKE_ORCA_RELEASE_FAIL:-}" ] && err "release failed"   # N1-867
       cat "$D/release.json" 2>/dev/null || ok '{}'   # N1-867: $D/release.json = full receipt (absent: plain ok)
       if grep -q release_unknown "$D/release.json" 2>/dev/null; then exit 1; fi ;;   # real CLI: only release_unknown exits 1

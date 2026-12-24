@@ -135,6 +135,9 @@ ev() { n1_queue_event "$EVENTS" "$QUEUE_ID" "$RUN_ID" "$@"; }
 # N1-676 D3: merge poll interval; N1_QUEUE_TEST_MERGE_POLL_SECS is a test-only override.
 MERGE_POLL_SECS=300; [[ "${N1_QUEUE_TEST_MERGE_POLL_SECS:-}" =~ ^[0-9]+$ ]] && MERGE_POLL_SECS=$N1_QUEUE_TEST_MERGE_POLL_SECS
 LAST_MERGE_POLL=0
+# N1-868: low host memory check interval; N1_QUEUE_TEST_LOWMEM_SECS is a test-only override.
+LOWMEM_SECS=600; [[ "${N1_QUEUE_TEST_LOWMEM_SECS:-}" =~ ^[0-9]+$ ]] && LOWMEM_SECS=$N1_QUEUE_TEST_LOWMEM_SECS
+LAST_LOWMEM=0
 # N1-753: bounded end-of-run wait for the n1-clean sessions this run launched (clean_wait); N1_QUEUE_TEST_CLEAN_WAIT_SECS
 # is a test-only override of the timeout (poll 1 s).
 CLEAN_WAIT_SECS=300 CLEAN_POLL_SECS=5 CLEAN_LEFT=""
@@ -1809,6 +1812,19 @@ pr_merge_poll() {
     [ "$did" = 0 ] || LAST_MERGE_POLL=$now
 }
 
+# lowmem_check — N1-868: every LOWMEM_SECS (Orca path), print n1_orca_lowmem_line's warning and emit one lowmem event
+# while host memory is below the threshold. The timer advances on every run, low or not, so a healthy host costs one
+# diagnostics sweep per interval. Informational only: nothing is released and no row changes.
+lowmem_check() {
+    local now line
+    now=$(date +%s); [ $((now - LAST_LOWMEM)) -ge "$LOWMEM_SECS" ] || return 0
+    LAST_LOWMEM=$now
+    line=$(n1_orca_lowmem_line 2>/dev/null) || :
+    [ -n "$line" ] || return 0
+    echo "$line"
+    ev lowmem reason="$line"
+}
+
 # orca_park_question <ticket> <task> <msg-id> <text> — N1-309/N1-622/N1-674: a worker waits on the human (a question, or
 # a "stopped (needs-input)" notice). Writes .ask-<ticket> (line 1 the message id --answer replies to, line 2 the text).
 # An in-progress row is parked by the row loop's .ask path (one escalate). A failed row whose worker is not settled is
@@ -2141,6 +2157,7 @@ run_orca() {
         orca_merged_sweep   # N1-478 AC5: an owed row whose PR merged meanwhile is settled now, not at the owed expiry
         orca_idle_settle    # N1-674 AC3: an owed live worker idle after its PR frees its slot (defer), within one poll
         pr_merge_poll       # N1-676 AC2: a user merge of any open pr row, live worker included
+        lowmem_check        # N1-868: low host memory warning, at most once per LOWMEM_SECS
         n1_queue_mail_retry "$N1_QUEUE_DIR"   # N1-759: re-send failed waking mails
 
         # Unsettled workers (finished or timed-out rows whose worker is not proven exited or durably finished) still hold a slot.
