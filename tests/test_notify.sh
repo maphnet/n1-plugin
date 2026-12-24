@@ -376,6 +376,10 @@ test_finish_state() {
     assert_eq "finish: delayed record flips to deferred" deferred "$(N1_NOTIFY_FINISH_WAIT=3 n1_notify_finish_state F-6)"
     wait
     assert_eq "finish: non-numeric wait/poll fall back to defaults (deferred returns at once)" deferred "$(N1_NOTIFY_FINISH_WAIT=x N1_NOTIFY_FINISH_POLL=0 n1_notify_finish_state F-1)"
+    for z in 00 0.0 0.00; do
+        assert_eq "finish: zero poll '$z' falls back and the wait ends (pending)" pending \
+            "$(N1_NOTIFY_FINISH_WAIT=1 N1_NOTIFY_FINISH_POLL=$z timeout 10 bash -c 'source "$0"; n1_notify_finish_state F-2' "${BASH_SOURCE[0]%/*}/../lib/preamble.sh" 2>/dev/null)"
+    done
     unset N1_NOTIFY_FINISH_WAIT N1_NOTIFY_FINISH_POLL
 }
 

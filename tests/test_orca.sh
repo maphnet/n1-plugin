@@ -388,6 +388,7 @@ has "W4 (AC5): n1-pr marks the card in review" 'n1_orca_sync "pr: opened" --stat
 has "W5 (AC5): n1-finish marks only this ticket's card completed" '[ -n "$HR" ] && [ "$BR" = "$HR" ] && n1_orca_sync "finish: merged" --status completed' "$(cat skills/n1-finish/steps/06-cleanup.md)"
 has "W6 (AC3): ownership prompt carries the no-recommendation sentence" \
     "No recommendation. The options are equivalent given the available evidence; select based on team preference." "$(cat skills/n1-start/procedures/workspace-ownership.md 2>/dev/null)"
+# N1-869 D2: the ownership procedure asks one question, default Close; the assertion still requires exactly one (Recommended).
 eq "W6b (N1-869): ownership procedure has exactly one (Recommended), the finish Close option" 1 "$(grep -o '(Recommended)' skills/n1-start/procedures/workspace-ownership.md | wc -l | tr -d ' ')"
 WOWN=$(cat skills/n1-start/procedures/workspace-ownership.md)
 has "W7 (N1-841): misplaced-worker section escalates" 'n1_orca_misplaced_escalate "$ID"' "$WOWN"

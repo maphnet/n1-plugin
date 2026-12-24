@@ -166,7 +166,7 @@ n1_notify_finish_state() {
     ov="$(n1_home)/memory/$id/overview.md"
     w="${N1_NOTIFY_FINISH_WAIT:-30}"; p="${N1_NOTIFY_FINISH_POLL:-1}"
     [[ "$w" =~ ^[0-9]+$ ]] || w=30
-    [[ "$p" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [ "$p" != 0 ] && [ "$p" != 0.0 ] || p=1
+    [[ "$p" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v p="$p" 'BEGIN{exit !(p > 0)}' || p=1
     while :; do
         line=$(awk '/^## /{s = /^## Finish\r?$/} s && /^- \*\*Cleanup:\*\*/{print; exit}' "$ov" 2>/dev/null)
         if [ -n "$line" ]; then
