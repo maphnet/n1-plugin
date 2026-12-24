@@ -92,6 +92,13 @@ base; export FAKE_ORCA_WL_FAIL_AFTER=0
 assert_eq "worker-list error: memory-only line" "$MEMONLY" "$(low)"
 assert_eq "worker-list error: rc 0" 0 "$(low >/dev/null; echo $?)"
 
+# ---- overall page budget (N1_ORCA_PAGES_DEADLINE)
+base; : > "$T/pg"
+assert_eq "spent deadline: rc 1" 1 "$(N1_ORCA_PAGES_DEADLINE=$(( $(date +%s) - 1 )) _n1_orca_pages "$T/pg" 100 orchestration worker-list >/dev/null; echo $?)"
+assert_eq "spent deadline: no worker-list call" 0 "$(calls 'worker-list')"
+base; : > "$T/pg"
+assert_eq "open deadline: rc 0" 0 "$(N1_ORCA_PAGES_DEADLINE=$(( $(date +%s) + 30 )) _n1_orca_pages "$T/pg" 100 orchestration worker-list >/dev/null; echo $?)"
+
 # ---- SessionStart hook (hooks/session-start.sh)
 cat > "$N1_HOME/config.json" <<'EOF'
 {"planReview":{"requirePlanApproval":true},"autonomy":{"brainstorm":"auto","acceptanceGate":"auto"}}
@@ -107,6 +114,9 @@ for s in startup resume clear; do
     base
     assert_eq "hook $s: low-memory line in context" yes "$(has_low "$s")"
 done
+base
+assert_eq "hook unknown source: no line" no "$(has_low other)"
+assert_eq "hook unknown source: no diagnostics call" 0 "$(calls 'diagnostics memory')"
 base
 assert_eq "hook compact: no line" no "$(has_low compact)"
 assert_eq "hook compact: no diagnostics call" 0 "$(calls 'diagnostics memory')"
