@@ -203,6 +203,126 @@ n1_orca_release_receipt() {
     return 0
 }
 
+_n1_orca_pages() {
+    # Usage: _n1_orca_pages <out> <limit> <args...> — N1-867: page an orchestration list (--limit <limit>, --cursor
+    # copied unchanged, at most 20 pages) and append its row objects to <out> as JSON lines. rc 1 (fail closed) on a CLI
+    # error, an unreadable or non-ok page, hasMore/nextCursor without a usable cursor, a full page (<limit> rows) with no
+    # page object, or more than 20 pages (same rule as n1_orca_terminal_of).
+    local o="$1" l="$2" out st cur="" n=0 a; shift 2
+    while [ "$n" -lt 20 ]; do
+        n=$((n + 1)); a=("$@" --limit "$l"); [ -z "$cur" ] || a+=(--cursor "$cur")
+        out=$(N1_ORCA_TIMEOUT=60 n1_orca "${a[@]}") || return 1
+        st=$(jq -r --argjson l "$l" '(.result.workers // .result.dispatches // .result.items // .result.messages) as $w
+            | if .ok != true or ($w | type) != "array" then error("unreadable")
+              elif .result.page.hasMore == true or (.result.page.nextCursor // null) != null then
+                (if (.result.page.nextCursor | type) == "string" and .result.page.nextCursor != ""
+                 then "C" + .result.page.nextCursor else error("no cursor") end)
+              elif (.result.page | type) != "object" and ($w | length) >= $l then error("unpaged full page")
+              else "D" end' <<<"$out" 2>/dev/null) || return 1
+        jq -c '(.result.workers // .result.dispatches // .result.items // .result.messages)[] | objects' <<<"$out" >> "$o" 2>/dev/null || return 1
+        [ "$st" = D ] && return 0
+        cur=${st#C}
+    done
+    return 1
+}
+
+_n1_orca_ticket_status() {
+    # Usage: _n1_orca_ticket_status <KEY> <url> — N1-867: "<done|open><TAB><status name>" from jc-mcp; rc 1 on any
+    # read failure. Done = status category done on getIssue, else jcm_searchIssues "statusCategory = Done" non-empty
+    # (same parse as _n1_bw_resolved, without its merged-PR rule). The name is flattened and capped for the table.
+    local f r=""
+    f=$(mktemp) || return 1
+    _N1_MCP_URL=""; _N1_MCP_DEADLINE=$((SECONDS + 30))   # fresh session and budget per ticket
+    if n1_mcp_http_call "$2" jcm_getIssue "$(jq -nc --arg k "$1" '{issueKey:$k}')" > "$f"; then
+        r=$(jq -r '(.fields.status // .status) as $s
+            | (if ($s | type) == "object" then $s.name else $s end) as $n
+            | (if ($s | type) == "object" then ($s.statusCategory | if type == "object" then .key else null end)
+               else (.statusCategory | if type == "object" then .key else . end) end) as $c
+            | select(($n | type) == "string" and $n != "")
+            | (if ($c | type) == "string" and ($c | ascii_downcase) == "done" then "done" else "open" end)
+              + "\t" + ($n | gsub("[[:cntrl:]]"; " ") | .[0:40])' "$f" 2>/dev/null)
+        if [ "${r%%$'\t'*}" = open ] && n1_mcp_http_call "$2" jcm_searchIssues \
+            "$(jq -nc --arg k "$1" '{jql:("key = " + $k + " AND statusCategory = Done"),maxResults:1}')" > "$f" \
+            && jq -e '(.issues | type) == "array" and (.issues | length) > 0' "$f" >/dev/null 2>&1; then
+            r="done${r#open}"
+        fi
+    fi
+    _N1_MCP_DEADLINE=""; rm -f "$f"
+    [ -n "$r" ] && printf '%s\n' "$r"
+}
+
+n1_orca_workers_report() {
+    # Usage: n1_orca_workers_report — N1-867 (n1-clean Step 6): settled workers (workerState succeeded/failed/stopped/
+    # abandoned, terminalState retained, all runs) whose terminal is still live. One TSV row each:
+    # dispatch, workspace, idle_min (-1 unknown), mem_bytes, ticket_status, ask (yes|no|unknown), preselect (1|0);
+    # then "total<TAB><mem_bytes><TAB><rows>". Preselect = ticket Done AND ask no. ask no needs at least one inbox
+    # message from the worker; an unreadable inbox or one that fills the limit (no paging) reads unknown.
+    # rc 1 with one "skip<TAB><reason>" line when the runtime is inactive, tracker helpers are not loaded, or the worker
+    # list (any page), terminal list or diagnostics is unreadable or incomplete. Rows with an unsafe dispatch id or
+    # handle are dropped; an unsafe workspace name prints as "?". Never releases or closes anything.
+    # Caller sources lib/ticket-watch.sh and lib/poll.sh (n1_mcp_http_call, n1_blocker_watch_mode).
+    local d mode url disp h ws idle mem ask s flag k pre total=0 rows=0
+    n1_orca_active || { printf 'skip\torca inactive\n'; return 1; }
+    declare -F n1_mcp_http_call >/dev/null && declare -F n1_blocker_watch_mode >/dev/null \
+        || { printf 'skip\ttracker helpers not loaded\n'; return 1; }
+    d=$(mktemp -d) || { printf 'skip\tno temp dir\n'; return 1; }
+    : > "$d/w"; : > "$d/ib"
+    _n1_orca_pages "$d/w" 100 orchestration worker-list --terminal-state retained \
+        || { rm -rf "$d"; printf 'skip\tworker list unreadable or incomplete\n'; return 1; }
+    N1_ORCA_TIMEOUT=60 n1_orca terminal list > "$d/tl" \
+        && jq -e '.ok == true and (.result.terminals | type) == "array" and .result.truncated != true' "$d/tl" >/dev/null 2>&1 \
+        || { rm -rf "$d"; printf 'skip\tterminal list unreadable\n'; return 1; }
+    N1_ORCA_TIMEOUT=60 n1_orca diagnostics memory > "$d/dm" \
+        && jq -e '.ok == true and (.result.worktrees | type) == "array"' "$d/dm" >/dev/null 2>&1 \
+        || { rm -rf "$d"; printf 'skip\tdiagnostics unreadable\n'; return 1; }
+    # Inbox (Orca 1.4.299 probe): no paging, newest first, every mailbox, ~27K rows; worker-list caps --limit at 100.
+    if _n1_orca_pages "$d/ib" "${_N1_ORCA_INBOX_LIMIT:-100000}" orchestration inbox; then jq -s . "$d/ib" > "$d/ibs"; else echo null > "$d/ibs"; fi
+    jq -r --slurpfile tl "$d/tl" --slurpfile dm "$d/dm" --slurpfile ib "$d/ibs" --argjson now "$(( $(date +%s) * 1000 ))" '
+        ([$tl[0].result.terminals[] | select((.handle | type) == "string") | {key: .handle, value: .}] | from_entries) as $term
+        | ([$dm[0].result.worktrees[].sessions[]? | select((.sessionId | type) == "string")
+            | {key: .sessionId, value: (.memory | if type == "number" then floor else 0 end)}] | from_entries) as $mem
+        | $ib[0] as $inbox
+        | select((.workerState // "") | strings | test("^(succeeded|failed|stopped|abandoned)$"))
+        | (.resource.terminalHandle // "" | if type == "string" then . else "" end) as $h
+        | select($h != "" and $term[$h] != null)
+        | $term[$h] as $t
+        | (.resource.worktreeId // "" | if type == "string" then . else "" end
+           | (index("::")) as $i | (if $i == null then "" else .[$i + 2:] end)
+           | (split("/") | map(select(. != "")) | last) // "" | if . == "" then "?" else . end) as $ws
+        | (if $inbox == null then "unknown"
+           elif any($inbox[] | select((.type == "question" or .type == "escalation") and .from_handle == $h);
+                    . as $q | ($q.thread_id == null)
+                    or ([$inbox[] | select(.thread_id == $q.thread_id and .from_handle != $h
+                                           and ((.sequence // 0) > ($q.sequence // 0)))] | length) == 0)
+             then "yes"
+           elif ([$inbox[] | select(.from_handle == $h)] | length) == 0 then "unknown"
+           else "no" end) as $ask
+        | [(.dispatchId // .dispatch.id // .id // "-" | tostring), $h, $ws,
+           (if ($t.lastOutputAt | type) == "number" then ((($now - $t.lastOutputAt) / 60000) | floor) else -1 end),
+           ($mem[($t.ptyId // "" | tostring)] // 0), $ask] | @tsv' "$d/w" > "$d/rows" 2>/dev/null \
+        || { rm -rf "$d"; printf 'skip\tworker join failed\n'; return 1; }
+    mode=$(n1_blocker_watch_mode); url=""; [ "${mode%% *}" != http ] || url=${mode#http }
+    while IFS=$'\t' read -r disp h ws idle mem ask; do
+        _n1_orca_id "$disp" && _n1_orca_id "$h" || continue
+        [[ "$ws" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || ws='?'
+        [[ "$idle" =~ ^-?[0-9]+$ ]] || idle=-1
+        [[ "$mem" =~ ^[0-9]+$ ]] || mem=0
+        case "$ask" in yes|no) ;; *) ask=unknown ;; esac
+        flag=""; s=unknown
+        if [ -n "$url" ] && [[ "$ws" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]]; then
+            k=$(printf '%s' "$ws" | tr '[:lower:]' '[:upper:]')   # validated: safe as a file name
+            [ -f "$d/st.$k" ] || _n1_orca_ticket_status "$k" "$url" > "$d/st.$k" || :
+            IFS=$'\t' read -r flag s < "$d/st.$k" || :
+            [ -n "$s" ] || { flag=""; s=unknown; }
+        fi
+        pre=0; [ "$flag" = done ] && [ "$ask" = no ] && pre=1
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$disp" "$ws" "$idle" "$mem" "$s" "$ask" "$pre"
+        total=$((total + mem)); rows=$((rows + 1))
+    done < "$d/rows"
+    rm -rf "$d"
+    printf 'total\t%s\t%s\n' "$total" "$rows"
+}
+
 n1_orca_terminal_of() {
     # Usage: n1_orca_terminal_of <run> <dispatch> — N1-268: the worker's own terminal handle (worker-list
     # resource.terminalHandle), rc 0. N1-333: rc 2 = nothing to close: a readable list (ok receipt, worker array) where
