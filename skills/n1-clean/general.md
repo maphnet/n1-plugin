@@ -72,7 +72,7 @@ N1 Worktree Status:
 Removable: <N> (stale + completed + leftovers); remote branches: <M>; Abandoned listed only, never removed by n1-clean
 ```
 
-List the current worktree too, marked `(current)`. If nothing is Stale, Completed, Abandoned, a Leftover or a remote branch: "Nothing to clean up." **STOP.**
+List the current worktree too, marked `(current)`. If nothing is Stale, Completed, Abandoned, a Leftover or a remote branch: "Nothing to clean up." Continue with Step 6.
 
 Run mode:
 
@@ -103,7 +103,7 @@ source ~/.n1/preamble.sh
   Abandoned worktrees are never offered. Write one Decision Ledger row per answer to the relevant overview.md when one exists:
   `| n1-clean | mechanical | C | [asked] | Remove listed leftovers? | <answer> | Remove or Cancel | user | --- |`
   `| n1-clean | mechanical | C | [asked] | Delete merged remote branches? | <answer> | Delete or Skip | user | --- |`
-  If every answer declines: "Nothing removed." **STOP.** Otherwise continue to Step 4 with the confirmed groups only.
+  If every answer declines: "Nothing removed." Continue with Step 6. Otherwise continue to Step 4 with the confirmed groups only.
 
 ## Step 4: Remove
 
@@ -151,3 +151,66 @@ Cleanup complete.
 Preserved: memory at $N1_HOME
 Active worktrees: <N>
 ```
+
+Continue with Step 6.
+
+## Step 6: Settled Workspace Manager Workers
+
+Runs after Step 5, and also when Steps 1-3 found or removed nothing. It is independent of worktrees.
+
+```bash
+source ~/.n1/preamble.sh
+{ [ "${N1_HEADLESS:-}" = 1 ] || [ -n "${N1_QUEUE_RUN_ID:-}" ]; } && echo mode:unattended || echo mode:interactive
+```
+
+- `mode:unattended` → print "Workspace manager workers: skipped (unattended runs never release)" and stop. Write no ledger row.
+- `mode:interactive` → list the workers. This releases nothing:
+
+  ```bash
+  source ~/.n1/preamble.sh; source "$N1_ROOT/lib/ticket-watch.sh"; source "$N1_ROOT/lib/poll.sh"
+  n1_orca_workers_report
+  ```
+
+  Output lines are tab-separated:
+  - `skip <reason>`: print "Workspace manager workers: skipped (<reason>)" and stop. This covers no workspace manager, missing tracker helpers and an unreadable or incomplete worker list, terminal list or memory report.
+  - `<dispatch> <workspace> <idle_min> <mem_bytes> <ticket_status> <ask> <preselect>`: one settled worker (succeeded, failed, stopped or abandoned) whose terminal is still open. `workspace` `?` = unsafe name, `idle_min` -1 = unknown, `ticket_status` `unknown` = no ticket key or tracker unreadable. `ask` is `yes` (an unanswered question or escalation from that worker), `no` or `unknown`. `preselect` 1 = its ticket is Done and `ask` is `no`, else 0.
+  - `total <mem_bytes> <rows>`: always the last line.
+
+  With zero rows print "No settled workspace manager workers with open terminals." and stop. Otherwise print, with memory in MB (bytes / 1048576, one decimal) and idle as minutes under 60, else hours (`?` for -1):
+
+  ```
+  Workspace manager workers (settled, terminal open):
+
+    # | Dispatch | Workspace | Idle | Memory | Ticket status | Unanswered ask | Pre-selected
+    1 | <dispatch> | <workspace> | <idle> | <MB> MB | <ticket_status> | <yes|no|unknown> | <yes|no>
+
+  Total memory: <total MB> MB across <rows> workers
+  ```
+
+  When at least one row is pre-selected, ask the user:
+
+  Release the listed workers?
+
+  1 — Release the pre-selected rows (Recommended): each has a Done ticket and no unanswered ask (`preselect` column of n1_orca_workers_report)
+  2 — Release the rows I name: works when a row that is not pre-selected is finished anyway; ask for the table numbers
+  3 — Skip: works when a listed worker is still needed
+
+  When no row is pre-selected, ask the user:
+
+  Release the listed workers?
+
+  No recommendation. The options are equivalent given the available evidence; select based on team preference.
+  1 — Release the rows I name: works when a listed worker is finished anyway; ask for the table numbers
+  2 — Skip: works when every listed worker is still needed
+
+  A row with `ask` `yes` or `unknown` is released only when the user names its number. Write one Decision Ledger row to the relevant overview.md when one exists:
+  `| n1-clean | mechanical | C | [asked] | Release listed workspace manager workers? | <answer> | Release pre-selected, Release named, Skip | user | --- |`
+
+  Release: one call per confirmed row, with the dispatch from the report line; continue after a failure:
+
+  ```bash
+  source ~/.n1/preamble.sh
+  echo "worker:$(n1_orca_release_receipt "<dispatch>") <dispatch>"
+  ```
+
+  Report each row as `released` (the release was accepted; the terminal may close later), `release_unknown (not retried)` or `failed`. Releases go only through `n1_orca_release_receipt`, which never retries and never closes a terminal itself.
