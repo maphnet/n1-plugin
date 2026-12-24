@@ -266,6 +266,35 @@ EOF
 }
 
 
+# N1-868: below 15% available memory the runner prints the warning and emits one lowmem event per LOWMEM_SECS
+# (600 s default; N1_QUEUE_TEST_LOWMEM_SECS overrides). Bugs caught: no event; an event every tick; an event above the
+# threshold; a worker listing above the threshold; a release or close.
+lowmems() { grep -c '"lowmem"' "$1/events.jsonl" 2>/dev/null || true; }
+lowmem_notes() { grep -c '^Host memory low' "$1/output.txt" 2>/dev/null || true; }
+test_orca_lowmem_event() {
+    local tmp G=1073741824
+    # (a) low memory, default interval: one notice and one event over 3 ticks; nothing released or closed.
+    tmp=$(mktemp -d); stall_fixture "$tmp"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=3 FAKE_ORCA_HOST_AVAIL=$((2 * G)) FAKE_ORCA_HOST_TOTAL=$((20 * G)) > /dev/null
+    assert_eq "lowmem: one event and one notice per interval" "1|1" "$(lowmems "$tmp")|$(lowmem_notes "$tmp")"
+    assert_eq "lowmem: event reason is the warning line" yes \
+        "$(grep '"lowmem"' "$tmp/events.jsonl" | jq -r .reason | grep -q '^Host memory low: 2.0 GB of 20.0 GB available; ' && echo yes || echo no)"
+    assert_eq "lowmem: one diagnostics sweep in 3 ticks" 1 "$(grep -c 'diagnostics memory' "$tmp/fake/orca-calls" || true)"
+    assert_eq "lowmem: nothing released or closed" 0 "$(grep -cE 'worker-release|terminal close' "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
+    # (b) interval 0: every tick checks again (the throttle is the only thing that limits events).
+    tmp=$(mktemp -d); stall_fixture "$tmp"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=3 N1_QUEUE_TEST_LOWMEM_SECS=0 \
+        FAKE_ORCA_HOST_AVAIL=$((2 * G)) FAKE_ORCA_HOST_TOTAL=$((20 * G)) > /dev/null
+    assert_eq "lowmem: interval 0 re-emits on later ticks" yes "$([ "$(lowmems "$tmp")" -ge 2 ] && echo yes || echo no)"
+    rm -rf "$tmp"
+    # (c) above the threshold: no event, no notice, no worker listing.
+    tmp=$(mktemp -d); stall_fixture "$tmp"
+    run_orca_queue "$tmp" N1_QUEUE_TEST_MAX_TICKS=3 FAKE_ORCA_HOST_AVAIL=$((4 * G)) FAKE_ORCA_HOST_TOTAL=$((20 * G)) > /dev/null
+    assert_eq "lowmem: above threshold silent" "0|0|0" \
+        "$(lowmems "$tmp")|$(lowmem_notes "$tmp")|$(grep -c -- '--terminal-state retained' "$tmp/fake/orca-calls" || true)"
+    rm -rf "$tmp"
+}
 n1_only_filter
 # N1-770: subtaskTimeoutMinutes 1, pollSeconds 30: the timeout hits on tick 3, the 2x cap (WORKED > 120 s) on tick 5.
 # Bugs caught: a live, committing/memory-writing worker failed subtask-timeout (incident); an idle, non-live or
@@ -331,6 +360,7 @@ test_beacon_lines
 test_orca_ghost_worker
 test_orca_ghost_never_released
 test_orca_ghost_open_pr
+test_orca_lowmem_event
 
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
