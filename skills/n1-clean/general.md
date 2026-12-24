@@ -173,7 +173,7 @@ source ~/.n1/preamble.sh
 
   Output lines are tab-separated:
   - `skip <reason>`: print "Workspace manager workers: skipped (<reason>)" and stop. This covers no workspace manager, missing tracker helpers and an unreadable or incomplete worker list, terminal list or memory report.
-  - `<dispatch> <workspace> <idle_min> <mem_bytes> <ticket_status> <ask> <preselect>`: one settled worker (succeeded, failed, stopped or abandoned) whose terminal is still open. `workspace` `?` = unsafe name, `idle_min` -1 = unknown, `ticket_status` `unknown` = no ticket key or tracker unreadable. `ask` is `yes` (an unanswered question or escalation from that worker), `no` or `unknown`. `preselect` 1 = its ticket is Done and `ask` is `no`, else 0.
+  - `<dispatch> <workspace> <idle_min> <mem_bytes> <ticket_status> <ask> <preselect>`: one settled worker (succeeded, failed, stopped or abandoned) whose terminal is still open. `workspace` `?` = unsafe name, `idle_min` -1 = unknown, `ticket_status` `unknown` = no ticket key or tracker unreadable. `ask` is `yes` (an unanswered question or escalation from that worker), `no` (at least one message from the worker and every question answered by a later message addressed to that worker) or `unknown`. `preselect` 1 = its ticket is Done and `ask` is `no`, else 0.
   - `total <mem_bytes> <rows>`: always the last line.
 
   With zero rows print "No settled workspace manager workers with open terminals." and stop. Otherwise print, with memory in MB (bytes / 1048576, one decimal) and idle as minutes under 60, else hours (`?` for -1):
