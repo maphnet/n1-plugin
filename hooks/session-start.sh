@@ -232,6 +232,18 @@ if [ -n "${ORCA_CLI_COMMAND:-}" ]; then
 COORDINATOR NOTE: to run /n1:n1-start <ID> in an orchestration worker, start it with orca orchestration worker-start --worktree new-top-level --repo path:<repo> --name <ID> (or use n1-queue), never --worktree current. The worker then runs in the ticket's own workspace; a worker started elsewhere stops and escalates instead of handing off. After you have read a worker's worker_done and recorded its result (ticket Done, PR merged, or the result in your report), release it: orca orchestration worker-release --dispatch <dispatch_id>. Never release a worker that has an unanswered ask, or one the user asked to keep open (worker-release also clears worker-keep-open, so check this yourself). The dispatch id is in the worker-start receipt, or in orca orchestration worker-list --run <run_id> --json (run-show and task-list do not show it)."
 fi
 
+# N1-868: low host memory warning with releasable Orca workers. Not on compact (that matcher runs synchronously,
+# hooks/hooks.json). lib/orca-queue.sh is sourced at line 20 only for CLAUDE_ENV_FILE sessions, so load it here.
+if [ "$TRIGGER" != compact ] && [ -n "${ORCA_CLI_COMMAND:-}" ] \
+    && { declare -F n1_orca_lowmem_line >/dev/null || source "${SCRIPT_DIR}/../lib/orca-queue.sh"; }; then
+    lowmem_line=$(n1_orca_lowmem_line 2>/dev/null || true)
+    if [ -n "$lowmem_line" ]; then
+        context="${context}
+
+N1 LOW MEMORY: ${lowmem_line} Tell the user in your next reply."
+    fi
+fi
+
 tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")
 case "$tracker_mcp" in
     "") ;;

@@ -81,5 +81,28 @@ base; export FAKE_ORCA_WL_FAIL_AFTER=0
 assert_eq "worker-list error: memory-only line" "$MEMONLY" "$(low)"
 assert_eq "worker-list error: rc 0" 0 "$(low >/dev/null; echo $?)"
 
+# ---- SessionStart hook (hooks/session-start.sh)
+cat > "$N1_HOME/config.json" <<'EOF'
+{"planReview":{"requirePlanApproval":true},"autonomy":{"brainstorm":"auto","acceptanceGate":"auto"}}
+EOF
+hook() {   # <source> — the additionalContext of one SessionStart run (empty when none)
+    printf '{"session_id":"s-lm","source":"%s"}' "$1" \
+        | (cd "$REPO_ROOT" && N1_STATE_DIR="$T/state" N1_HOST_FILE="$T/host.json" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" \
+            bash "$REPO_ROOT/hooks/session-start.sh" 2>/dev/null) \
+        | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null
+}
+has_low() { hook "$1" | grep -qF "N1 LOW MEMORY: $FULL" && echo yes || echo no; }
+for s in startup resume clear; do
+    base
+    assert_eq "hook $s: low-memory line in context" yes "$(has_low "$s")"
+done
+base
+assert_eq "hook compact: no line" no "$(has_low compact)"
+assert_eq "hook compact: no diagnostics call" 0 "$(calls 'diagnostics memory')"
+base; export FAKE_ORCA_HOST_AVAIL=$((4 * G))
+assert_eq "hook startup above threshold: no line" no "$(hook startup | grep -qF 'N1 LOW MEMORY' && echo yes || echo no)"
+base; export FAKE_ORCA_DOWN=1
+assert_eq "hook startup runtime unreachable: no line" no "$(hook startup | grep -qF 'N1 LOW MEMORY' && echo yes || echo no)"
+
 echo "---"; echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
