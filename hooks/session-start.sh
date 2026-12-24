@@ -229,7 +229,7 @@ ${HOST_BLOCK}"
 if [ -n "${ORCA_CLI_COMMAND:-}" ]; then
     context="${context}
 
-COORDINATOR NOTE: to run /n1:n1-start <ID> in an orchestration worker, start it with orca orchestration worker-start --worktree new-top-level --repo path:<repo> --name <ID> (or use n1-queue), never --worktree current. The worker then runs in the ticket's own workspace; a worker started elsewhere stops and escalates instead of handing off."
+COORDINATOR NOTE: to run /n1:n1-start <ID> in an orchestration worker, start it with orca orchestration worker-start --worktree new-top-level --repo path:<repo> --name <ID> (or use n1-queue), never --worktree current. The worker then runs in the ticket's own workspace; a worker started elsewhere stops and escalates instead of handing off. After you have read a worker's worker_done and recorded its result (ticket Done, PR merged, or the result in your report), release it: orca orchestration worker-release --dispatch <dispatch_id>. Never release a worker that has an unanswered ask, or one the user asked to keep open (worker-release also clears worker-keep-open, so check this yourself). The dispatch id is in the worker-start receipt, or in orca orchestration worker-list --run <run_id> --json (run-show and task-list do not show it)."
 fi
 
 tracker_mcp=$(n1_config_val '.tracker.mcp' "$CONFIG_FILE")

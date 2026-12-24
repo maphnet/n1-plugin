@@ -975,6 +975,7 @@ case "$CTX" in *"that is their explicit request to commit, push the feature bran
 CTX_ORCA=$(echo "$PAYLOAD" | ORCA_CLI_COMMAND=/nonexistent/orca CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" | jq -r .hookSpecificOutput.additionalContext)
 case "$CTX_ORCA" in *"COORDINATOR NOTE"*"worker-start --worktree new-top-level --repo path:<repo> --name <ID>"*"never --worktree current"*) assert_eq "coordinator dispatch note with Orca (N1-841)" ok ok;; *) assert_eq "coordinator dispatch note with Orca (N1-841)" ok "$CTX_ORCA";; esac
 CTX_NO=$(echo "$PAYLOAD" | env -u ORCA_CLI_COMMAND CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$REPO_ROOT/hooks/session-start.sh" | jq -r .hookSpecificOutput.additionalContext)
+case "$CTX_ORCA" in *"COORDINATOR NOTE"*"worker-release --dispatch"*"unanswered ask"*"keep open"*"worker-list --run"*) assert_eq "coordinator release rule with Orca (N1-866)" ok ok;; *) assert_eq "coordinator release rule with Orca (N1-866)" ok "$CTX_ORCA";; esac
 case "$CTX_NO" in *"COORDINATOR NOTE"*) assert_eq "no coordinator note without Orca (N1-841)" ok "$CTX_NO";; *) assert_eq "no coordinator note without Orca (N1-841)" ok ok;; esac
 # compaction restore fires on source=compact
 cat > "$N1_HOME/active-run.json" <<'AREOF'
