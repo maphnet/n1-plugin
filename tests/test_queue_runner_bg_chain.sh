@@ -974,6 +974,38 @@ test_queue_chain_recorded_nwo() {
     rm -rf "$tmp"
 }
 
+# N1-853: fetch and push go to the recorded nwo's URL, never the child-editable origin remote. Bugs caught: a repointed
+# origin receiving the rewritten queue branch or feeding the rebase; a malformed nwo cell reaching the URL or regexes.
+test_queue_chain_origin_bound() {
+    local tmp q2 evil before nwo; tmp=$(mktemp -d)
+    qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
+    evil="$tmp/evil.git"; git init -q --bare "$evil"
+    git -C "$tmp/origin" push -q "$evil" "main:refs/heads/$QB" "main:refs/heads/main"
+    before=$(git -C "$evil" for-each-ref)
+    git -C "$tmp/repo" remote set-url origin "$evil"
+    q2=$(git -C "$tmp/origin" rev-parse "$QB")
+    assert_eq "chain-origin repointed: exit 0" 0 "$(run_chain "$tmp")"
+    assert_eq "chain-origin repointed: row rebased" rebased "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
+    assert_eq "chain-origin repointed: recorded repo's branch rewritten onto main" \
+        "$(git -C "$tmp/origin" rev-parse main)" "$(git -C "$tmp/origin" rev-parse "$QB^")"
+    assert_eq "chain-origin repointed: recorded repo's branch moved" yes "$([ "$q2" != "$(git -C "$tmp/origin" rev-parse "$QB")" ] && echo yes || echo no)"
+    assert_eq "chain-origin repointed: repointed origin untouched" "$before" "$(git -C "$evil" for-each-ref)"
+    rm -rf "$tmp"
+    for nwo in 'o/r;x' '-o/r' 'o/r/x' 'o.r'; do
+        tmp=$(mktemp -d)
+        qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
+        sed -i "s#^| $tmp/repo | $QB | o/r |\$#| $tmp/repo | $QB | $nwo |#" "$tmp/queue.md"
+        assert_eq "chain-nwo $nwo: cell set" "$nwo" "$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")"
+        q2=$(git -C "$tmp/origin" rev-parse "$QB")
+        assert_eq "chain-nwo $nwo: exit 0" 0 "$(run_chain "$tmp")"
+        assert_eq "chain-nwo $nwo: not pushed" "$q2" "$(git -C "$tmp/origin" rev-parse "$QB")"
+        assert_eq "chain-nwo $nwo: row stopped" stopped "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
+        assert_eq "chain-nwo $nwo: notice names the malformed cell" yes \
+            "$(grep -qF 'recorded repo nwo malformed' "$tmp/chain.txt" && echo yes || echo no)"
+        rm -rf "$tmp"
+    done
+}
+
 # N1-447 chain of 3: rebasing Q2 moves the Head of every queue waiting on Q2 to Q2's new tip; Base stays the old tip,
 # so Q3's later --onto drops exactly the commits it inherited from Q2.
 test_queue_chain_three() {
@@ -1054,7 +1086,8 @@ test_queue_chain_run_e2e() {
     local tmp s="n1-sq-${QB#queue/}-final-1"; tmp=$(mktemp -d)
     qc_fixture "$tmp" "T-A:working done"
     touch "$tmp/fake/final-create"; printf 'UNKNOWN\t\nMERGEABLE\tCLEAN\n' > "$tmp/fake/gh-mergeable-seq"
-    assert_eq "chain-run: exit 0" 0 "$(export "${GIT_TEST_ID[@]}"; run_bg_queue "$tmp")"
+    assert_eq "chain-run: exit 0" 0 "$(export "${GIT_TEST_ID[@]}" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1="url.$tmp/gh/.insteadOf" \
+        GIT_CONFIG_VALUE_1=https://github.com/; run_bg_queue "$tmp")"   # N1-853: see run_chain
     assert_eq "chain-run: row rebased" rebased "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
     assert_eq "chain-run: queue branch on main" "$(git -C "$tmp/origin" rev-parse main)" "$(git -C "$tmp/origin" rev-parse "$QB^")"
     assert_eq "chain-run: final PR not a draft" no "$(grep -qF -- '--draft' "$tmp/fake/prompt.$s" && echo yes || echo no)"
@@ -1284,6 +1317,7 @@ test_queue_integration_snapshot
 test_queue_chain_rebase
 test_queue_chain_stops
 test_queue_chain_recorded_nwo
+test_queue_chain_origin_bound
 test_queue_chain_three
 test_queue_chain_resume
 test_queue_chain_bound

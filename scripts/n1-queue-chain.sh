@@ -80,7 +80,7 @@ after_push() {
 }
 
 sync_row() {
-    local N1H def nwo st pbase phead pref old new wt body counts nr fu fisd fm b pn top cn cr cu cs mo mn rb ok
+    local N1H def nwo st pbase phead pref old new wt body counts nr fu fisd fm b pn top cn cr cu cs mo mn rb ok url
     OWN=$(n1_queue_story_branch_get "$Q" "$REPO")
     # The branch is force-pushed, so it must belong to this queue: the caller's own, else queue/<queue dir name>-<UTC stamp>
     # (the reduction n1-queue-run.sh applies to the queue id).
@@ -98,6 +98,11 @@ sync_row() {
     # child-editable remote. A missing cell (queue set up before N1-419) or a duplicate heading stops: a retry cannot fill it.
     nwo=$(n1_queue_story_nwo_get "$Q" "$REPO" 2>/dev/null) || nwo=""
     [ -n "$nwo" ] || { record stopped queue_chain_stopped "repo nwo not recorded in ## Story Branches" "fill the Repo nwo cell in queue.md ## Story Branches"; return; }
+    # N1-853: fetch and push go to the recorded repo by URL, never the child-editable origin remote. The shape check keeps
+    # regex metachars out of the PR checks below and an option-like value out of the URL.
+    [[ "$nwo" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ ]] \
+        || { record stopped queue_chain_stopped "recorded repo nwo malformed" "fix the Repo nwo cell in queue.md ## Story Branches"; return; }
+    url="https://github.com/$nwo.git"
     [[ "$PU" =~ ^https://github\.com/"$nwo"/pull/[0-9]+$ ]] \
         || { record stopped queue_chain_stopped "predecessor PR outside $nwo" "fix ## Predecessor in queue.md"; return; }
     IFS=$'\t' read -r st pbase phead <<< "$(n1_queue_pr_view "$PU")"
@@ -122,7 +127,7 @@ sync_row() {
         [ "$cs" = OPEN ] && { echo "queue chain: $REPO child PR $cu still open against $OWN; a later trigger retries"; return; }
     done < <(n1_queue_pending_rows "$Q" '.*')
     pn=${PU##*/}
-    G -C "$REPO" fetch -q origin "+refs/heads/$def:refs/remotes/origin/$def" "+refs/heads/$OWN:refs/remotes/origin/$OWN" \
+    G -C "$REPO" fetch -q "$url" "+refs/heads/$def:refs/remotes/origin/$def" "+refs/heads/$OWN:refs/remotes/origin/$OWN" \
         "+refs/pull/$pn/head:refs/remotes/origin/n1-pred-$pn" </dev/null >/dev/null 2>&1 \
         || { echo "queue chain: $REPO fetch failed; a later trigger retries"; return; }
     old=$(G -C "$REPO" rev-parse -q --verify "refs/remotes/origin/$OWN^{commit}" 2>/dev/null)
@@ -156,7 +161,7 @@ sync_row() {
         new=$(G -C "$wt" rev-parse HEAD)
         echo "$old $new" > "$(mk "$REPO")" || { G -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 || true; echo "queue chain: $REPO marker not written; a later trigger retries"; return; }
         # The lease pins the fetched tip: anything pushed to $OWN after the fetch makes this push fail instead of being lost.
-        if ! G -C "$wt" push -q "--force-with-lease=refs/heads/$OWN:$old" origin "HEAD:refs/heads/$OWN" </dev/null >/dev/null 2>&1; then
+        if ! G -C "$wt" push -q "--force-with-lease=refs/heads/$OWN:$old" "$url" "HEAD:refs/heads/$OWN" </dev/null >/dev/null 2>&1; then
             rm -f "$(mk "$REPO")"
             G -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 || true
             record waiting queue_chain_push_failed "chain-push-failed" "a later /n1:n1-queue --run $QID or n1-finish retries"; return
