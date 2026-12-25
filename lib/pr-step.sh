@@ -68,12 +68,14 @@ n1_pr_rebump_record() {
     # Usage: n1_pr_rebump_record <default-branch> — n1_pr_rebump plus the head record/re-anchor (N1-663). The pre-bump head is kept in
     # memory/$ID/rebump-from-sha until the record succeeds, so a re-run after HEAD_RECORD_FAILED retries it from that head.
     # Prints n1_pr_rebump output and any HEAD_RECORD_FAILED marker; rc 1 on REBUMP_FAILED or a failed record.
-    local F="$N1_HOME/memory/${ID:-}/rebump-from-sha" FROM="" OUT RC
+    local F="$N1_HOME/memory/${ID:-}/rebump-from-sha" FROM="" BUMP="" SAVED=0 OUT RC
     if [ -f "$F" ]; then
-        FROM=$(cat "$F" 2>/dev/null)
-        # stale marker: not a commit, not a proper ancestor of HEAD
-        if ! git rev-parse -q --verify "$FROM^{commit}" >/dev/null 2>&1 || [ "$(git rev-parse "$FROM^{commit}")" = "$(git rev-parse HEAD)" ] \
-            || ! git merge-base --is-ancestor "$FROM" HEAD 2>/dev/null; then rm -f "$F"; FROM=""; fi
+        read -r FROM BUMP < "$F" 2>/dev/null
+        # marker is "<pre-bump head> <bump commit>" (SHA-format, N1-663); usable only while HEAD is still that bump commit on top of that head
+        if ! [[ "$FROM" =~ ^[0-9a-f]{40}$ && "$BUMP" =~ ^[0-9a-f]{40}$ ]] || [ "$BUMP" != "$(git rev-parse HEAD)" ] \
+            || [ "$(git rev-parse -q --verify "$BUMP^" 2>/dev/null)" != "$FROM" ]; then
+            rm -f "$F"; echo "HEAD_RECORD_FAILED stale-marker (HEAD moved since the re-bump; re-run the step-01 pre-PR gate)"; return 1
+        fi
     fi
     if [ -z "$FROM" ]; then
         FROM=$(git rev-parse HEAD)
@@ -81,9 +83,12 @@ n1_pr_rebump_record() {
         [ -n "$OUT" ] && echo "$OUT"
         [ "$RC" = 0 ] || return "$RC"
         case "$OUT" in REBUMPED*) ;; *) return 0;; esac
-        [ -n "${ID:-}" ] && [ -d "${F%/*}" ] && echo "$FROM" > "$F"
-    fi
-    n1_head_record "$FROM" && n1_review_reanchor "$FROM" && rm -f "$F"
+        [ -n "${ID:-}" ] && [ -d "${F%/*}" ] && echo "$FROM $(git rev-parse HEAD)" > "$F" && SAVED=1
+    else SAVED=1; fi
+    if n1_head_record "$FROM" && n1_review_reanchor "$FROM"; then rm -f "$F"; return 0; fi
+    # marker could not be saved: print the pre-bump head so the record can be retried by hand with n1_head_record
+    [ "$SAVED" = 1 ] || echo "HEAD_RECORD_FAILED marker-unsaved from=$FROM"
+    return 1
 }
 
 n1_pr_outcome() {
