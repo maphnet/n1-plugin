@@ -155,7 +155,7 @@ n1_review_blocking_ids() {
             i = index(rest, " — ")
             if (i) { loc = substr(rest, 1, i - 1); title = substr(rest, i + length(" — ")) } else { loc = ""; title = rest }
             file = loc; if (match(loc, /:[^:]*$/)) file = substr(loc, 1, RSTART - 1)
-            gsub(/\t/, " ", title)
+            gsub(/\t/, " ", file); gsub(/\t/, " ", title)   # N1-574: a tab would shift the TSV columns
             printf "%s\t%s\t%s\t%s\n", id, sev, file, title
         }' "$1"
 }
