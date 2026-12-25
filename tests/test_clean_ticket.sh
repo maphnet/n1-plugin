@@ -288,10 +288,10 @@ eq "L8: scan removed nothing" "yes yes yes 1" "$(yn test -d "$T/L-1") $(yn test 
 
 # C1-C4 (N1-658): stopped orphan containers are Leftovers; running ones are only noted; the scan removes nothing.
 mkdir -p "$T/live-c" "$T/gone"
-DPS=$(printf 'aa01|pg-orphan|exited|vel-1|%s\nbb02|api-run|running|vel-2|%s\ncc03|live-db|exited|vel-3|%s' "$T/gone/VEL-1" "$T/gone/VEL-2" "$T/live-c")
+DPS=$(printf 'aa0100000001|pg-orphan|exited|vel-1|%s\nbb0200000002|api-run|running|vel-2|%s\ncc0300000003|live-db|exited|vel-3|%s' "$T/gone/VEL-1" "$T/gone/VEL-2" "$T/live-c")
 : > "$T/docker.calls"
 SC=$(cd "$M" && DOCKER_PS="$DPS" n1_clean_scan)
-eq "C1: stopped orphan listed" yes "$(hr orphan-container - aa01 "pg-orphan (project vel-1, worktree $T/gone/VEL-1)")"
+eq "C1: stopped orphan listed" yes "$(hr orphan-container - aa0100000001 "pg-orphan (project vel-1, worktree $T/gone/VEL-1)")"
 eq "C2: running orphan only noted" "1 0" "$(grep -c '^note.*api-run' <<<"$SC") $(grep -c '^orphan-container.*bb02' <<<"$SC")"
 eq "C3: live worktree container not listed" 0 "$(grep -c cc03 <<<"$SC")"
 eq "C4: scan removed nothing" 0 "$(grep -c '^rm' "$T/docker.calls")"
@@ -342,6 +342,24 @@ eq "H8: path with space accepted" yes "$(yn _n1_clean_name_ok path '/mnt/c/Users
 eq "H8: path with \\001 rejected" no "$(yn _n1_clean_name_ok path "/a"$'\001'"b")"
 eq "H8: relative path rejected" no "$(yn _n1_clean_name_ok path 'a/b')"
 eq "H8: short container id rejected" "no yes" "$(yn _n1_clean_name_ok cid abc1) $(yn _n1_clean_name_ok cid aa0100000001)"
+
+# H1-H5 (N1-603): n1_clean_scan drops rows with unsafe names; one kind-only note per kind; newline/tab forge no row.
+mkdir -p "$T/wts2/dl\$(touch HPWN)" "$T/wts2/"$'nl\nx' "$T/wts2/"$'tb\tx' "$T/wts2/with space"
+mkdir -p "$N1_HOME/memory/M-1\$(touch HPWN)" "$N1_HOME/memory/"$'M-2\nM-3'
+for d in "$N1_HOME/memory/M-1\$(touch HPWN)" "$N1_HOME/memory/"$'M-2\nM-3'; do
+    printf -- '---\nstep: done\nawaiting: merge\n---\n# M\n## Finish\n- **Cleanup:** worktree:none, branch:none\n' > "$d/overview.md"
+done
+HPS=$(printf 'abc1|short-id|exited|p1|%s\ndd0400000004|n$(touch HPWN)|exited|p2|%s' "$T/gone/H-c1" "$T/gone/H-c2")
+SC=$(cd "$M" && GH_TSV="" DOCKER_PS="$HPS" n1_clean_scan)
+eq "H1: no row carries a hostile name" 0 "$(grep -v '^note' <<<"$SC" | grep -cF -e HPWN -e "$HD/" -e M-1 -e M-3 -e abc1 -e dd04)"
+eq "H2: one kind-only note per kind" 4 "$(grep -cE '^note	-	-	(worktree|empty directory|marker|container) with an unsafe name skipped; not listed$' <<<"$SC")"
+eq "H2: notes carry no payload" 0 "$(grep '^note' <<<"$SC" | grep -cF -e HPWN -e "$HD" -e M-1 -e dd04)"
+eq "H3: scan executed no payload" "no no" "$(yn test -e "$M/HPWN") $(yn test -e "$PWD/HPWN")"
+eq "H4: newline/tab dirs forge no row" 0 "$(grep -cF -e "$T/wts2/nl" -e "$T/wts2/tb" -e "$HD/H-6" -e "$HD/H-7" -e H-61 <<<"$SC")"
+eq "H4: every row has four fields" 0 "$(awk -F'\t' 'NF!=4' <<<"$SC" | wc -l | tr -d ' ')"
+eq "H5: empty dir with a space listed" yes "$(hr empty-dir - "$T/wts2/with space" -)"
+eq "H5: no-PR tree with a space listed" yes "$(hr nopr-worktree H-9 "$T/sp ace/H-9" H-9)"
+eq "H5: legit empty dir in the same container still listed" yes "$(hr empty-dir - "$T/wts2/empty-c" -)"
 
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]
