@@ -39,6 +39,33 @@ eq "gate: rc 1 empties fix.diff (full-scope review)" "0" "$(wc -c < "$MEM/fix.di
 printf '### Verdict: FAIL\n' > "$MEM/review.md"
 eq "gate: non-PASS verdict -> rc 2" "PRE_PR_GATE=2 R1 PRE_PR_REVIEW_CYCLE=1/3" "$(n1_pr_gate)"
 rm -f "$MEM/review.md"
+# N1-573: the gate marks full scope (rc 1, rc 3 without a reviewed head), clears the dispute-only marker, never touches review_fix_cycle
+yn() { [ -e "$1" ] && echo yes || echo no; }
+printf -- '---\nreview_fix_cycle: 1\n---\n' > "$MEM/overview.md"
+echo stale > "$MEM/fix.diff"; echo stale.txt > "$MEM/fix-changed-files"; : > "$MEM/fix-no-commit"
+n1_pr_gate >/dev/null
+eq "gate: rc 1 writes review-full-scope" "yes" "$(yn "$MEM/review-full-scope")"
+eq "gate: rc 1 removes fix-no-commit" "no" "$(yn "$MEM/fix-no-commit")"
+eq "gate: rc 1 removes stale fix-changed-files" "no" "$(yn "$MEM/fix-changed-files")"
+eq "gate: rc 1 after a fix cycle empties fix.diff" "0" "$(wc -c < "$MEM/fix.diff" | tr -d ' ')"
+eq "gate: rc 1 leaves review_fix_cycle unchanged" "1" "$(n1_read_frontmatter "$MEM/overview.md" review_fix_cycle)"
+n1_review_artifacts_ok() { echo R1; return 3; }
+n1_review_reviewed_head() { :; }
+rm -f "$MEM/review-full-scope"; : > "$MEM/fix-no-commit"
+eq "gate: rc 3 prints rc 3" "PRE_PR_GATE=3" "$(n1_pr_gate | cut -d' ' -f1)"
+eq "gate: rc 3 with an unknown head writes review-full-scope" "yes" "$(yn "$MEM/review-full-scope")"
+eq "gate: rc 3 with an unknown head removes fix-no-commit" "no" "$(yn "$MEM/fix-no-commit")"
+REV=$(git rev-parse HEAD); echo x > "$G/f.txt"; git add f.txt; git -c user.email=t@t -c user.name=t commit -q -m f
+n1_review_reviewed_head() { echo "$REV"; }
+: > "$MEM/fix-no-commit"
+n1_pr_gate >/dev/null
+eq "gate: rc 3 with a known head removes review-full-scope" "no" "$(yn "$MEM/review-full-scope")"
+eq "gate: rc 3 with a known head removes fix-no-commit" "no" "$(yn "$MEM/fix-no-commit")"
+has "gate: rc 3 with a known head writes fix.diff since that head" "$(cat "$MEM/fix.diff")" "+x"
+eq "gate: rc 3 with a known head writes fix-changed-files" "f.txt" "$(cat "$MEM/fix-changed-files")"
+eq "gate: rc 3 leaves review_fix_cycle unchanged" "1" "$(n1_read_frontmatter "$MEM/overview.md" review_fix_cycle)"
+n1_review_artifacts_ok() { echo R1; return 1; }
+rm -f "$MEM/fix.diff" "$MEM/fix-changed-files" "$MEM/review-full-scope"
 
 # --- n1_pr_entry ---
 : > "$MEM/pr-result.md"; : > "$MEM/pr-report.md"
