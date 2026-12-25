@@ -288,10 +288,10 @@ eq "L8: scan removed nothing" "yes yes yes 1" "$(yn test -d "$T/L-1") $(yn test 
 
 # C1-C4 (N1-658): stopped orphan containers are Leftovers; running ones are only noted; the scan removes nothing.
 mkdir -p "$T/live-c" "$T/gone"
-DPS=$(printf 'aa01|pg-orphan|exited|vel-1|%s\nbb02|api-run|running|vel-2|%s\ncc03|live-db|exited|vel-3|%s' "$T/gone/VEL-1" "$T/gone/VEL-2" "$T/live-c")
+DPS=$(printf 'aa0100000001|pg-orphan|exited|vel-1|%s\nbb0200000002|api-run|running|vel-2|%s\ncc0300000003|live-db|exited|vel-3|%s' "$T/gone/VEL-1" "$T/gone/VEL-2" "$T/live-c")
 : > "$T/docker.calls"
 SC=$(cd "$M" && DOCKER_PS="$DPS" n1_clean_scan)
-eq "C1: stopped orphan listed" yes "$(hr orphan-container - aa01 "pg-orphan (project vel-1, worktree $T/gone/VEL-1)")"
+eq "C1: stopped orphan listed" yes "$(hr orphan-container - aa0100000001 "pg-orphan (project vel-1, worktree $T/gone/VEL-1)")"
 eq "C2: running orphan only noted" "1 0" "$(grep -c '^note.*api-run' <<<"$SC") $(grep -c '^orphan-container.*bb02' <<<"$SC")"
 eq "C3: live worktree container not listed" 0 "$(grep -c cc03 <<<"$SC")"
 eq "C4: scan removed nothing" 0 "$(grep -c '^rm' "$T/docker.calls")"
@@ -300,6 +300,84 @@ eq "C5: remote docker context -> no orphan rows or notes" 0 "$(grep -cE 'orphan-
 G2="$R/skills/n1-clean/general.md"
 eq "W11: general mode documents orphan-container" yes "$(yn grep -qF 'orphan-container' "$G2")"
 eq "W12: orphan removal is plain docker rm by id" "yes 0" "$(yn grep -qF 'docker rm "<container-id>"' "$G2") $(grep -cE 'docker rm -[fv]|docker [a-z ]*prune' "$G2")"
+
+# H0-H8 (N1-603): disk-derived names with shell metacharacters or control characters never reach a row or a command.
+O=$(git -C "$M" rev-parse origin/main)
+HD="$T/hx"; mkdir -p "$HD"
+# Hostile worktree directory names (safe branch H-<i>); each tree is clean, on origin/main, step done, so without the
+# gate it would be a nopr-worktree row.
+i=0
+for n in 'H-1$(touch HPWN)' 'H-2`touch HPWN`' 'H-3;touch HPWN' "H-4'q" 'H-5"q' $'H-6\n\nworktree /tmp/forged' $'H-7\tx'; do
+    i=$((i + 1)); git -C "$M" worktree add -q -b "H-$i" "$HD/$n" "$O"; nov "H-$i"
+done
+# Hostile branch names (git check-ref-format accepts them) on safe directories.
+i=0
+# (a ref name cannot hold a space, so the payloads use none: verified with git check-ref-format --branch)
+for n in 'B-1$(HPWN)' 'B-2`HPWN`' 'B-3;HPWN' "B-4'q" 'B-5"q'; do
+    i=$((i + 1)); git -C "$M" worktree add -q -b "$n" "$HD/B-$i" "$O"; nov "B-$i"
+done
+# Positive: a path with a space (WSL /mnt/c style).
+mkdir -p "$T/sp ace"; git -C "$M" worktree add -q -b H-9 "$T/sp ace/H-9" "$O"; nov H-9
+eq "H0: hostile worktree fixtures created" 12 "$(git -C "$M" worktree list --porcelain -z | tr '\0' '\n' | grep -c "^worktree $HD/")"
+WR=$(cd "$M" && _n1_wt_records)
+eq "H0: newline inside a name framed as \\001" 1 "$(grep -c "^$HD/H-6"$'\001\001'"worktree /tmp/forged	refs/heads/H-6$" <<<"$WR")"
+eq "H0: tab inside a name framed as \\001" 1 "$(grep -c "^$HD/H-7"$'\001'"x	refs/heads/H-7$" <<<"$WR")"
+eq "H0: normal record unchanged" 1 "$(grep -cxF "$(printf '%s\trefs/heads/H-9' "$T/sp ace/H-9")" <<<"$WR")"
+# SEC-1: git without `worktree list -z` (< 2.36): a newline-forged record must not surface; main record only.
+M2="$T/m2"; git init -q "$M2"; git -C "$M2" commit -q --allow-empty -m i
+git -C "$M2" worktree add -q -b F-1 "$T/f1" HEAD
+FW2=$(cd "$M2" && git() { case "$*" in *" -z"*) return 129 ;; esac; command git "$@"; }; _n1_wt_records)
+eq "H0b: old-git fallback keeps normal records" 2 "$(wc -l <<<"$FW2" | tr -d ' ')"
+git -C "$M2" worktree add -q -b F-2 "$T/f2"$'\n\nworktree /tmp/forged' HEAD
+FW=$(cd "$M2" && git() { case "$*" in *" -z"*) return 129 ;; esac; command git "$@"; }; _n1_wt_records)
+eq "H0b: old-git fallback fails closed, no forged record" "1 0" "$(wc -l <<<"$FW" | tr -d ' ') $(grep -c /tmp/forged <<<"$FW")"
+# H6: Step 1 helper lists the space path and drops every hostile tree with one kind-only note.
+D2=$(cd "$M" && n1_orca_owns() { return 1; }; n1_clean_worktrees)
+eq "H6: space path listed by n1_clean_worktrees" yes "$(yn grep -qxF "$(printf '%s\tH-9\tplain\tpresent' "$T/sp ace/H-9")" <<<"$D2")"
+eq "H6: no hostile tree listed" 0 "$(grep -v '^note' <<<"$D2" | grep -cF -e "$HD/" -e HPWN -e /tmp/forged)"
+eq "H6: one kind-only note" "$(printf 'note\t-\t-\tworktree with an unsafe name skipped; not listed')" "$(grep '^note' <<<"$D2")"
+eq "H6: four fields per line" 0 "$(awk -F'\t' 'NF!=4' <<<"$D2" | wc -l | tr -d ' ')"
+# H7: last-commit helper takes the branch as an argument and refuses unsafe names.
+eq "H7: valid branch gives integer days" yes "$(yn grep -qxE '[0-9]+' <<<"$(cd "$M" && n1_clean_last_commit_days H-9)")"
+eq "H7: missing branch gives a large age" yes "$(yn test "$(cd "$M" && n1_clean_last_commit_days no-such-branch)" -gt 10000)"
+H7=$(cd "$M" && n1_clean_last_commit_days 'B-1$(touch HPWN)'); H7RC=$?
+eq "H7: hostile branch refused with no output" "1:" "$H7RC:$H7"
+for v in 'a$(x)' 'a`x`' 'a;b' "a'b" 'a"b' $'a\nb' $'a\tb' 'a b'; do
+    eq "H8: branch '$(printf %s "$v" | tr '\n\t' 'NT')' rejected" no "$(yn _n1_clean_name_ok branch "$v")"
+done
+eq "H8: path with space accepted" yes "$(yn _n1_clean_name_ok path '/mnt/c/Users/A B/x-1.y')"
+eq "H8: parenthesised and non-ASCII paths accepted" "yes yes" "$(yn _n1_clean_name_ok path '/mnt/c/Program Files (x86)/a') $(yn _n1_clean_name_ok path '/mnt/c/Users/Иван/x')"
+for v in '/a$x' '/a`x`' '/a"b' "/a'b" '/a;b' '/a|b' '/a&b' '/a<b' '/a>b' '/a*b' '/a?b' '/a!b' '/a#b' '/a\b' '/a[b' '/a{b' $'/a\nb' $'/a\tb'; do
+    eq "H8: path '$(printf %s "$v" | tr '\n\t' 'NT')' rejected" no "$(yn _n1_clean_name_ok path "$v")"
+done
+eq "H8: path with \\001 rejected" no "$(yn _n1_clean_name_ok path "/a"$'\001'"b")"
+eq "H8: relative path rejected" no "$(yn _n1_clean_name_ok path 'a/b')"
+eq "H8: short container id rejected" "no yes" "$(yn _n1_clean_name_ok cid abc1) $(yn _n1_clean_name_ok cid aa0100000001)"
+
+# H1-H5 (N1-603; H3 removed: the old scan never evaluated names, so a no-execution check cannot fail): n1_clean_scan drops rows with unsafe names; one kind-only note per kind; newline/tab forge no row.
+mkdir -p "$T/wts2/dl\$(touch HPWN)" "$T/wts2/"$'nl\nx' "$T/wts2/"$'tb\tx' "$T/wts2/with space"
+mkdir -p "$N1_HOME/memory/M-1\$(touch HPWN)" "$N1_HOME/memory/"$'M-2\nM-3'
+for d in "$N1_HOME/memory/M-1\$(touch HPWN)" "$N1_HOME/memory/"$'M-2\nM-3'; do
+    printf -- '---\nstep: done\nawaiting: merge\n---\n# M\n## Finish\n- **Cleanup:** worktree:none, branch:none\n' > "$d/overview.md"
+done
+HPS=$(printf 'abc1|short-id|exited|p1|%s\ndd0400000004|n$(touch HPWN)|exited|p2|%s' "$T/gone/H-c1" "$T/gone/H-c2")
+HPS="$HPS"$'\n'"$(printf 'ee0500000005|run-1|running|p$(HPWN)|%s/gone/w`x`\nee0600000006|run-2|running|p3|%s/gone/w ok' "$T" "$T")"
+SC=$(cd "$M" && GH_TSV="" DOCKER_PS="$HPS" n1_clean_scan)
+eq "H1: no row carries a hostile name" 0 "$(grep -v '^note' <<<"$SC" | grep -cF -e HPWN -e "$HD/" -e M-1 -e M-3 -e abc1 -e dd04)"
+eq "H2: one kind-only note per kind" 4 "$(grep -cE '^note	-	-	(worktree|empty directory|marker|container) with an unsafe name skipped; not listed$' <<<"$SC")"
+eq "H2: notes carry no payload" 0 "$(grep '^note' <<<"$SC" | grep -cF -e HPWN -e "$HD" -e M-1 -e dd04)"
+eq "H2b: running-container note shows ? for unsafe fields" "1 1" "$(grep -cF 'running container run-1 (project ?) from deleted worktree ?' <<<"$SC") $(grep -cF "container run-2 (project p3) from deleted worktree $T/gone/w ok" <<<"$SC")"
+eq "H4: newline/tab dirs forge no row" 0 "$(grep -cF -e "$T/wts2/nl" -e "$T/wts2/tb" -e "$HD/H-6" -e "$HD/H-7" -e /tmp/forged <<<"$SC")"
+eq "H4: every row has four fields" 0 "$(awk -F'\t' 'NF!=4' <<<"$SC" | wc -l | tr -d ' ')"
+eq "H5: empty dir with a space listed" yes "$(hr empty-dir - "$T/wts2/with space" -)"
+eq "H5: no-PR tree with a space listed" yes "$(hr nopr-worktree H-9 "$T/sp ace/H-9" H-9)"
+eq "H5: legit empty dir in the same container still listed" yes "$(hr empty-dir - "$T/wts2/empty-c" -)"
+
+# N1-603 W1-W4: general mode passes disk-derived names only through validating helpers.
+eq "N1-603 W1: Step 1 calls n1_clean_worktrees" yes "$(yn grep -qxF 'n1_clean_worktrees' "$G")"
+eq "N1-603 W2: no inline porcelain loop in skill text" 0 "$(grep -c 'git worktree list --porcelain' "$G")"
+eq "N1-603 W3: Abandoned check passes the branch as an argument" "yes 0" "$(yn grep -qF 'n1_clean_last_commit_days "<branch>"' "$G") $(grep -c 'git log -1 --format=%ct' "$G")"
+eq "N1-603 W4: unsafe-name notes documented" yes "$(yn grep -qF 'with an unsafe name skipped' "$G")"
 
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]

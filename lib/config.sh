@@ -1370,9 +1370,69 @@ n1_workspace_decide() {
     return 0
 }
 
-# N1-339: "<path>\t<branch ref or empty>" per worktree from git porcelain, main checkout first.
+# N1-339: "<path>\t<branch ref or empty>" per worktree from git porcelain, main checkout first. N1-603: reads NUL-framed
+# porcelain (-z, git 2.36+) and turns a newline or tab inside a name into \001, so a hostile name can neither split a
+# record nor forge one; _n1_clean_name_ok rejects \001. Older git reads the newline-framed porcelain and fails closed:
+# when its "worktree " line count differs from 1 + the registered admin dirs (a newline in a name forged a line), only
+# the first (main) record is printed.
 _n1_wt_records() {
-    git worktree list --porcelain 2>/dev/null | awk '/^worktree /{p=substr($0,10)} /^branch /{b=substr($0,8)} /^$/{print p "\t" b; p=""; b=""} END{if(p!="")print p "\t" b}'
+    if git worktree list --porcelain -z >/dev/null 2>&1; then
+        git worktree list --porcelain -z 2>/dev/null | tr '\n\t\000' '\001\001\n'
+    else
+        local out n m
+        out=$(git worktree list --porcelain 2>/dev/null)
+        n=$(grep -c '^worktree ' <<<"$out")
+        m=$(find "$(git rev-parse --git-common-dir 2>/dev/null)/worktrees" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+        [ "$n" -eq $((m + 1)) ] || out=$(sed '/^$/q' <<<"$out")
+        printf '%s\n' "$out"
+    fi |
+        awk '/^worktree /{p=substr($0,10)} /^branch /{b=substr($0,8)} /^$/{print p "\t" b; p=""; b=""} END{if(p!="")print p "\t" b}'
+}
+
+# N1-603: 0 when <value> is safe to place (double-quoted) in a model-written shell command. branch/id: ref-like names;
+# cid: Docker id; path: absolute, spaces, parentheses and non-ASCII allowed (WSL /mnt/c, "Program Files (x86)"; inert in
+# double quotes), but no shell metacharacters, quotes, brackets, braces or control characters.
+_n1_clean_name_ok() {
+    local LC_ALL=C re bad='[][[:cntrl:]$`"'"'"'\\!;&|<>*?{}#]'
+    case "${1:-}" in
+        branch|id) re='^[A-Za-z0-9._/-]+$' ;;
+        cid) re='^[0-9a-f]{12,64}$' ;;
+        path) [[ "${2:-}" == /?* ]] && ! [[ "$2" =~ $bad ]]; return ;;
+        *) return 1 ;;
+    esac
+    [[ "${2:-}" =~ $re ]]
+}
+
+# N1-603: one kind-only note per <kind> for a row dropped by _n1_clean_name_ok; never prints the name. Dedupes through
+# the caller's local _n1_unsafe variable (bash dynamic scope).
+_n1_clean_unsafe() {
+    case "|${_n1_unsafe:-}|" in *"|$1|"*) return 0 ;; esac
+    _n1_unsafe="${_n1_unsafe:-}|$1"
+    printf 'note\t-\t-\t%s with an unsafe name skipped; not listed\n' "$1"
+}
+
+# N1-603: n1-clean Step 1 rows "<path>\t<branch|detached>\t<plain|workspace-manager>\t<present|missing>" per linked
+# worktree (main checkout excluded); a tree with an unsafe path or branch is dropped with one note.
+n1_clean_worktrees() {
+    local p b o _n1_unsafe=
+    while IFS=$'\t' read -r p b; do
+        b="${b#refs/heads/}"
+        if ! _n1_clean_name_ok path "$p" || { [ -n "$b" ] && ! _n1_clean_name_ok branch "$b"; }; then
+            _n1_clean_unsafe worktree; continue
+        fi
+        o=plain; n1_orca_owns "$p" && o=workspace-manager
+        printf '%s\t%s\t%s\t%s\n' "$p" "${b:-detached}" "$o" "$([ -d "$p" ] && echo present || echo missing)"
+    done < <(_n1_wt_records | tail -n +2)
+    return 0
+}
+
+# N1-603: days since the last commit on refs/heads/<branch> (a missing ref counts from the epoch, as before); an unsafe
+# branch name prints nothing and returns 1, so the caller cannot assess it and keeps the tree Active.
+n1_clean_last_commit_days() {
+    _n1_clean_name_ok branch "${1:-}" || return 1
+    local ct
+    ct=$(git log -1 --format=%ct "refs/heads/$1" -- 2>/dev/null)
+    echo $(( ($(date +%s) - ${ct:-0}) / 86400 ))
 }
 
 # N1-339: path of the worktree (main checkout included) holding refs/heads/<branch>, or nothing. A worktree holds its
@@ -1590,10 +1650,11 @@ n1_clean_ticket() {
 #                                                a ticket id; not the head or base of an open PR; not checked out; max 20 per run
 #   orphan-container - <container-id> <name> (project <p>, worktree <path>)   N1-658: stopped container whose compose
 #                                                working_dir was deleted (n1_containers_orphans); running ones -> note
-#   note - - <text>                              a kind that could not be scanned
+#   note - - <text>                              a kind that could not be scanned, or (N1-603) rows of one kind dropped
+#                                                because a name failed _n1_clean_name_ok; the note names only the kind
 # ponytail: empty dirs are searched only beside live linked worktrees; an Orca root with none left is not discovered.
 n1_clean_scan() {
-    local recs main def base p b id ov st mode keep d prs open heads held h o u e ok wts n=0 cid nm pj w
+    local recs main def base p b id ov st mode keep d prs open heads held h o u e ok wts n=0 cid nm pj w _n1_unsafe=
     recs=$(_n1_wt_records); main=$(head -n1 <<<"$recs" | cut -f1); wts=$(cut -f1 <<<"$recs")
     [ -n "$main" ] || { printf 'note\t-\t-\tnot inside a git repository\n'; return 0; }
     IFS=$'\t' read -r def base <<<"$(_n1_nopr_base --fetch)"
@@ -1601,6 +1662,9 @@ n1_clean_scan() {
     else
         while IFS=$'\t' read -r p b; do
             b="${b#refs/heads/}"
+            if ! _n1_clean_name_ok path "$p" || { [ -n "$b" ] && ! _n1_clean_name_ok branch "$b"; }; then
+                _n1_clean_unsafe worktree; continue
+            fi
             [ -d "$p" ] || continue
             case "$b" in spike/*) continue ;; esac
             id=$(printf '%s' "${p##*/}" | tr '[:lower:]' '[:upper:]')
@@ -1619,19 +1683,23 @@ n1_clean_scan() {
         while IFS= read -r d; do
             [ -d "$d" ] && [ "$d" != "$main" ] && [ "$d" != "$HOME" ] && [ "$d" != / ] && [ ! -e "$d/.git" ] || continue
             ok=1
-            while IFS= read -r e; do
-                [ -z "$e" ] && continue
-                { [ -d "$e" ] && [ -z "$(ls -A "$e" 2>/dev/null)" ]; } || grep -qxF -- "$e" <<<"$wts" || { ok=0; break; }
-            done < <(find "$d" -mindepth 1 -maxdepth 1 2>/dev/null)
-            [ "$ok" = 1 ] && find "$d" -mindepth 1 -maxdepth 1 -type d -empty 2>/dev/null
+            while IFS= read -r -d '' e; do   # N1-603: NUL-framed, so a newline in a name cannot split an entry
+                { [ -d "$e" ] && [ -z "$(ls -A "$e" 2>/dev/null)" ]; } \
+                    || { [[ "$e" != *$'\n'* ]] && grep -qxF -- "$e" <<<"$wts"; } || { ok=0; break; }
+            done < <(find "$d" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+            [ "$ok" = 1 ] && find "$d" -mindepth 1 -maxdepth 1 -type d -empty -print0 2>/dev/null
         done |
-        while IFS= read -r d; do printf 'empty-dir\t-\t%s\t-\n' "$d"; done
+        while IFS= read -r -d '' d; do
+            if _n1_clean_name_ok path "$d"; then printf 'empty-dir\t-\t%s\t-\n' "$d"; else _n1_clean_unsafe 'empty directory'; fi
+        done
     for ov in "$(n1_home)"/memory/*/overview.md; do
         [ -f "$ov" ] || continue
         awk 'NR == 1 && /^---\r?$/ { fm = 1; next } fm && /^---\r?$/ { fm = 0; next }
             fm && /^awaiting:/ { b = 1 } /^## Finish\r?$/ { f = 1 } /^## Pending\r?$/ { a = 1 }
             END { exit !(f && (a || b)) }' "$ov" 2>/dev/null || continue
-        id="${ov%/overview.md}"; printf 'stale-marker\t%s\t%s\t-\n' "${id##*/}" "$ov"
+        id="${ov%/overview.md}"; id="${id##*/}"
+        if _n1_clean_name_ok id "$id" && _n1_clean_name_ok path "$ov"; then printf 'stale-marker\t%s\t%s\t-\n' "$id" "$ov"
+        else _n1_clean_unsafe marker; fi
     done
     if command -v gh >/dev/null 2>&1 \
         && prs=$(timeout 60 gh pr list --state merged --limit 1000 --json headRefName,headRefOid,isCrossRepository,url \
@@ -1655,8 +1723,15 @@ n1_clean_scan() {
     if declare -F n1_containers_orphans >/dev/null; then
         while IFS=$'\t' read -r st cid nm pj w; do
             [ -n "$cid" ] || continue
+            # Docker label text is untrusted: show "?" for any field that fails validation.
+            _n1_clean_name_ok id "$nm" || nm='?'
+            _n1_clean_name_ok path "$w" || w='?'
+            [[ "$pj" =~ ^[a-z0-9_-]+$ ]] || pj='?'
             case "$st" in
-                exited|created|dead) printf 'orphan-container\t-\t%s\t%s (project %s, worktree %s)\n' "$cid" "$nm" "$pj" "$w" ;;
+                exited|created|dead)
+                    if _n1_clean_name_ok cid "$cid" && [ "$nm" != '?' ]; then
+                        printf 'orphan-container\t-\t%s\t%s (project %s, worktree %s)\n' "$cid" "$nm" "$pj" "$w"
+                    else _n1_clean_unsafe container; fi ;;
                 *) printf 'note\t-\t-\t%s container %s (project %s) from deleted worktree %s; not removed\n' "$st" "$nm" "$pj" "$w" ;;
             esac
         done < <(n1_containers_orphans)
