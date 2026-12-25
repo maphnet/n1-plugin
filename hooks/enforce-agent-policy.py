@@ -1232,6 +1232,7 @@ def _scratch_scoped(c, j) -> bool:
 # <project>/memory/<ID>/<file>. Depth alone does not stop a symlink pivot (rm/mv follow an intermediate `memory/<ID>`
 # link); _pointer_hit keeps symlinks out of the home instead: no ln/archiver/rsync naming it, no mv/cp/install import (SEC-1).
 # For rm/unlink/mv/cp the exemption holds only when every word of the chunk is such a file or a flag in _SAFE_FLAG_RE.
+# N1-852: for rm/unlink only (vdir), a file directly inside a worker's own validate dir, <project>/scratch/codex-validate-<seg>/<file>.
 _N1_BAD_CH_RE = re.compile(r"[\s*?\[\]{},$\x01`\\]")
 _N1_VAR_FILE_RE = re.compile(r"([\"']?)[$\x01](?:N1_HOME|\{N1_HOME\})/(?:scratch/[\w-][\w.-]*|memory/[\w-][\w.-]*/[\w-][\w.-]*)\1")
 _SAFE_FLAG_RE = re.compile(r"-[frRvni]+")  # N1-840: flags with no value and no link effect; `--`, -S, -t, -P, -a, -d, -s ... are not
@@ -1242,7 +1243,7 @@ def _user_n1() -> str:
     return os.path.join(os.path.normpath(os.path.expanduser("~")), ".n1")
 
 
-def _n1_literal_file(o) -> bool:
+def _n1_literal_file(o, vdir=False) -> bool:
     raw, o = o, re.sub(r"[\"']", "", o)
     if ".." in o or _N1_BAD_CH_RE.search(o):
         return False
@@ -1259,7 +1260,8 @@ def _n1_literal_file(o) -> bool:
         return False
     if any(s in ("", ".") for s in p):
         return False
-    return (len(p) == n + 2 and p[n] == "scratch") or (len(p) == n + 3 and p[n] == "memory")
+    return (len(p) == n + 2 and p[n] == "scratch") or (len(p) == n + 3 and p[n] == "memory") or (
+        vdir and len(p) == n + 3 and p[n] == "scratch" and p[n + 1].startswith("codex-validate-"))
 
 
 def _names_home(o, names=_POINTER_NAMES[:1], lit=True) -> bool:
@@ -1272,7 +1274,7 @@ def _names_home(o, names=_POINTER_NAMES[:1], lit=True) -> bool:
     if re.search(r"[*?\[]", o) and _glob_hits(o.rsplit("/", 1)[-1], (".n1",) + tuple(names)):
         return True
     # `~/.[n]1/x`, `~/.{n,}1` (N1-766 SEC-3); a literal scratch/memory file is not the home (N1-840)
-    if ".n1" in re.sub(r"[{},\[\]]", "", o) and not (lit and _n1_literal_file(o)):
+    if ".n1" in re.sub(r"[{},\[\]]", "", o) and not (lit and _n1_literal_file(o, lit == "rm")):
         return True
     # a glob or brace in a directory segment can name the N1 home: `~/.[n]1/x`, `~/.{n,x}1/x`
     return any(re.search(r"[*?\[{]", g) and g.strip("*?") and _glob_hits(g, (".n1",)) for g in o.split("/")[:-1])
@@ -1338,8 +1340,11 @@ def _pointer_hit(c, j, names=_POINTER_NAMES[:1], known=frozenset(), rt=False) ->
                 return True
         # N1-840: the literal scratch/memory exemption holds only when every word is a literal file there or a safe flag
         # (a `$N1_HOME` file of the same shape with literal segments is a home file too: the resolved triage move)
+        # N1-852: rm/unlink also accept a file directly inside scratch/codex-validate-<seg>/; lit="rm" carries that to _names_home
+        vd = c[0] in ("rm", "unlink")
         lit = c[0] in ("rm", "unlink", "mv", "cp") and all(
-            _SAFE_FLAG_RE.fullmatch(w) or _n1_literal_file(w) or ".." not in w and _N1_VAR_FILE_RE.fullmatch(w) for w in c[1:])
+            _SAFE_FLAG_RE.fullmatch(w) or _n1_literal_file(w, vd) or ".." not in w and _N1_VAR_FILE_RE.fullmatch(w) for w in c[1:])
+        lit = "rm" if lit and vd else lit
         # N1-824 SEC-7/CR-5: option-attached target dirs (`-tD`, `-vtD`, `--target=D`, `--t=D`) are not parsed; test every word
         return any(_names_home(o, names, lit) for o in c[1:])
     if c[0] == "sed":
