@@ -931,12 +931,12 @@ n1_delivery_covered() {
     # Lists other tickets whose pending deploy shipped with the delivery of <sha>: overview.md has
     # deploy_pending: true and a deploy_merge_sha that resolves to a commit in the CURRENT repo and is an
     # ancestor of (or equal to) <sha> and NOT an ancestor of (or equal to) <base> (N1-857: the shipped range is
-    # <base>..<sha>) whose commit message names <ID> (ticket binding). One line per ticket: "<ID> <merge-sha> ok", or "<ID> <merge-sha> actions"
+    # <base>..<sha>; N1-858: only exit 1 of that check counts, a git error such as 128 omits the row) whose commit message names <ID> (ticket binding). One line per ticket: "<ID> <merge-sha> ok", or "<ID> <merge-sha> actions"
     # when memory/<ID>/runbook.md still has an unticked row under "## Deployment Actions" (never close those).
     # Skips <exclude-id>, archived "-old" dirs and IDs outside [A-Za-z0-9_-]. Fails closed: invalid or unknown
     # <sha> or <base> (empty, malformed, nonexistent), no git repo or no N1_HOME print nothing; a SHA from another repo in a shared N1_HOME never resolves.
     # Pure: reads only, writes nothing (N1-529 may call it from the session-start hook). Always rc 0.
-    local x="${1:-}" ex="${2:-}" base="${3:-}" ov id sha rb msg
+    local x="${1:-}" ex="${2:-}" base="${3:-}" ov id sha rb msg rc
     [ -n "${N1_HOME:-}" ] || return 0
     [[ "$x" =~ ^[0-9a-f]{7,40}$ ]] || return 0
     git cat-file -e "$x^{commit}" 2>/dev/null || return 0
@@ -952,7 +952,7 @@ n1_delivery_covered() {
         [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || continue
         git cat-file -e "$sha^{commit}" 2>/dev/null || continue
         git merge-base --is-ancestor "$sha" "$x" 2>/dev/null || continue
-        ! git merge-base --is-ancestor "$sha" "$base" 2>/dev/null || continue
+        rc=0; git merge-base --is-ancestor "$sha" "$base" 2>/dev/null || rc=$?; [ "$rc" -eq 1 ] || continue
         # Bind to identity: the merge commit must name this ticket (hand-edited or foreign overviews fail closed).
         msg=$(git log -1 --format=%B "$sha^{commit}" 2>/dev/null) || continue
         [[ "$msg" =~ ^$id([^A-Za-z0-9_-]|$) || "$msg" =~ [^A-Za-z0-9_-]$id([^A-Za-z0-9_-]|$) ]] || continue
