@@ -181,6 +181,17 @@ has "rebump_record: REBUMP_FAILED is printed" "$OUT" "REBUMP_FAILED commit"
 eq "rebump_record: REBUMP_FAILED -> rc 1, no marker, no record" "1:no:" "$RC:$(yn "$RF"):$(cat "$LOG")"
 rm .git/hooks/pre-commit
 unset -f n1_head_record n1_review_reanchor; source "$REPO_ROOT/lib/step.sh"
+# TQ-1: real n1_head_record accepts the saved marker: unbound first run fails, bound re-run emits from=<pre-bump head>
+n1_review_reanchor() { :; }
+git reset -q --hard "$H0"; rm -f "$RF"; RUN=rb-run; EV="$MEM/telemetry/raw/steps/$RUN.jsonl"; mkdir -p "${EV%/*}" "$MEM/telemetry/locks"; : > "$MEM/telemetry/locks/$RUN.json"
+printf '{"ticketId":"%s","runId":"","worktreePath":null,"branch":"tb"}\n' "$ID" > "$N1_HOME/active-run.json"
+OUT=$(unset N1_RUN_ID; n1_pr_rebump_record main); RC=$?
+has "rebump_record real head_record: unbound run fails visibly" "$OUT" "HEAD_RECORD_FAILED unbound"
+eq "rebump_record real head_record: unbound -> rc 1, marker kept" "1:yes" "$RC:$(yn "$RF")"
+OUT=$(N1_RUN_ID=$RUN n1_pr_rebump_record main); RC=$?
+eq "rebump_record real head_record: bound re-run rc 0, marker removed" "0:no" "$RC:$(yn "$RF")"
+eq "rebump_record real head_record: head event from=<pre-bump head>" "$H0 $H1" "$(tail -1 "$EV" | jq -r '"\(.metadata.from) \(.metadata.head)"')"
+rm -f "$N1_HOME/active-run.json"; unset -f n1_review_reanchor
 cd "$G" || exit 1
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
