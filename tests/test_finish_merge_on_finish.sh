@@ -88,6 +88,7 @@ case "$1 $2" in
   "pr merge") echo "$*" >> "$LOG"; [ "${MERGE_EXIT:-0}" = 0 ] || { echo "${MERGE_ERR:-merge blocked by branch protection}" >&2; exit 1; }; exit 0 ;;
   "pr comment") echo "$*" >> "${CLOG:-/dev/null}"; exit "${COMMENT_EXIT:-0}" ;;
   "pr view") case "$*" in *headRefName*) R="{\"headRefName\":\"${HEADREF:-feat}\",\"baseRefName\":\"${BASEREF:-main}\",\"isCrossRepository\":${XREPO:-false}}" ;; *headRefOid*) HV=${HEADSHA:-}; [ -n "${STALE_SHA:-}" ] && [ ! -e "$STALE_FILE" ] && : > "$STALE_FILE" && HV=$STALE_SHA; R="{\"headRefOid\":\"$HV\",\"isDraft\":${DRAFT:-false},\"mergeStateStatus\":\"${MSS:-CLEAN}\",\"reviewDecision\":\"${RD:-}\"}" ;;
+      *reviewDecision*) [ -z "${RD_FAIL:-}" ] || exit 1; R="{\"reviewDecision\":\"${RD:-}\"}" ;;
       *mergeStateStatus*) [ -z "${MSS_FAIL:-}" ] || exit 1; v=${MSS:-CLEAN}; if [ -s "${MSSQ:-}" ]; then v=$(head -n1 "$MSSQ"); [ "$(wc -l <"$MSSQ")" -le 1 ] || { tail -n +2 "$MSSQ" > "$MSSQ.t" && mv "$MSSQ.t" "$MSSQ"; }; fi; R="{\"mergeStateStatus\":\"$v\"}" ;;
       *) R=${VIEW:-} ;; esac ;;
   *) exit 1 ;;
@@ -212,6 +213,18 @@ if [ -z "$CMT" ]; then ok "admin on: refused merge posts no comment"; else no "a
 if [ "$(grep -c . <<<"$ARGS")" = 1 ]; then ok "admin on: refused merge not retried"; else no "admin on: merge retried: $ARGS"; fi
 ADMIN_KEY=true TH=abc VIEW=$V mrg
 if [ -z "$ARGS" ] && [ -z "$CMT" ]; then ok "admin on: bad head still never merges"; else no "admin on: bad head merged: $ARGS"; fi
+# N1-850: with --admin, 3.4 re-reads reviewDecision right before the merge; CHANGES_REQUESTED or a read error stops it.
+ADMIN_KEY=true RD=CHANGES_REQUESTED VIEW=$V mrg
+line "admin on: re-read CHANGES_REQUESTED stops" "review:CHANGES_REQUESTED"
+if [ -z "$ARGS" ] && [ -z "$CMT" ]; then ok "admin on: CHANGES_REQUESTED never merges"; else no "admin on: CHANGES_REQUESTED merged: $ARGS"; fi
+ADMIN_KEY=true RD_FAIL=1 VIEW=$V mrg
+line "admin on: failed re-read fails closed" "review:unavailable"
+if [ -z "$ARGS" ] && [ -z "$CMT" ]; then ok "admin on: failed re-read never merges"; else no "admin on: failed re-read merged: $ARGS"; fi
+ADMIN_KEY=true RD=REVIEW_REQUIRED VIEW=$V mrg
+if [ "$ARGS" = "pr merge 7 --squash --admin --match-head-commit $S" ]; then ok "admin on: other review decision merges"; else no "admin on: REVIEW_REQUIRED merge args: $ARGS"; fi
+RD=CHANGES_REQUESTED RD_FAIL=1 VIEW=$V mrg
+if [ "$ARGS" = "pr merge 7 --squash --match-head-commit $S" ] && ! grep -q '^review:' <<<"$OUT"; then ok "admin off: no review re-read"; else no "admin off: review re-read ran: $ARGS"; fi
+if grep -qF -- '- `review:CHANGES_REQUESTED` → "PR #<n> has a changes-requested review; N1 does not admin-merge over it." **STOP.**' "$MF" && grep -qF -- '- `review:unavailable` → "Could not re-read the review decision of PR #<n>. Re-run `/n1:n1-finish`." **STOP.**' "$MF"; then ok "3.4: review re-read result bullets"; else no "3.4: review re-read result bullets"; fi
 MERGE_EXIT=1 VIEW='{"state":"OPEN","mergeCommit":null}' mrg
 has "merge: gh error surfaced" "merge blocked by branch protection"
 has "merge: failure leaves state OPEN" "state:OPEN sha:"

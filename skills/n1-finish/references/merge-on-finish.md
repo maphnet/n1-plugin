@@ -55,6 +55,7 @@ case "$N" in ""|*[!0-9]*) echo pr:invalid; exit 1;; esac
 case "${MM:-squash}" in squash|merge|rebase) MM=${MM:-squash};; *) echo method:invalid; exit 1;; esac
 [ "$(n1_review_pin get "$N")" = "$H" ] || { echo pin:mismatch; exit 1; }
 ADM=; [ "$(n1_finish_merge_admin_enabled)" = true ] && ADM=--admin && echo admin:yes
+if [ -n "$ADM" ]; then RD=$(gh pr view "$N" --json reviewDecision -q '.reviewDecision // ""' 2>/dev/null) || { echo review:unavailable; exit 1; }; [ "$RD" != CHANGES_REQUESTED ] || { echo review:CHANGES_REQUESTED; exit 1; }; fi
 echo "mergeOnFinish=true: merging PR #$N ($MM)"
 gh pr merge "$N" "--$MM" $ADM --match-head-commit "$H" 2>&1; E=$?; echo "merge-exit:$E"
 R=$(gh pr view "$N" --json state,mergeCommit -q '"state:"+.state+" sha:"+(.mergeCommit.oid // "")'); echo "$R"
@@ -71,11 +72,13 @@ if [ "$E" != 0 ]; then
   echo "mss:$MS"
 fi
 ```
-`finishWork.mergeAdmin` (N1-845; JSON `true` only, `n1_finish_merge_admin_enabled`) adds `--admin` and prints `admin:yes`: the merge then skips the ruleset's required review and required checks for a bypass actor (including a required check that never reported; a changes-requested review stops it in 3.1 in any merge state), while the pin check, `--match-head-commit` and the no-retry rule stay. 3.1 lets `state:BLOCKED` through only when `admin:yes`. After a merge that re-reads `state:MERGED`, the block posts one PR comment and prints `admin-comment:posted` or `admin-comment:failed`. `admin-comment:failed` is not a STOP: print "Note: the admin-bypass audit comment could not be posted on PR #<n>; post it by hand." and continue with the list below.
+`finishWork.mergeAdmin` (N1-845; JSON `true` only, `n1_finish_merge_admin_enabled`) adds `--admin` and prints `admin:yes`: the merge then skips the ruleset's required review and required checks for a bypass actor (including a required check that never reported; a changes-requested review stops it in 3.1 in any merge state, and 3.4 re-reads the review decision right before the merge and stops on `review:CHANGES_REQUESTED`, so a review submitted during 3.2 is not bypassed), while the pin check, `--match-head-commit` and the no-retry rule stay. 3.1 lets `state:BLOCKED` through only when `admin:yes`. After a merge that re-reads `state:MERGED`, the block posts one PR comment and prints `admin-comment:posted` or `admin-comment:failed`. `admin-comment:failed` is not a STOP: print "Note: the admin-bypass audit comment could not be posted on PR #<n>; post it by hand." and continue with the list below.
 
 - `merge:denied` → "Merge is not authorized in this run." **STOP.**
 - `pr:invalid` / `head:invalid` / `method:invalid` → report it ("`finishWork.mergeMethod` must be squash, merge or rebase" for the last). **STOP.**
 - `pin:mismatch` → "PR #<n> is not at the reviewed head, so N1 did not merge it. Re-run `/n1:n1-finish`." **STOP.**
+- `review:CHANGES_REQUESTED` → "PR #<n> has a changes-requested review; N1 does not admin-merge over it." **STOP.**
+- `review:unavailable` → "Could not re-read the review decision of PR #<n>. Re-run `/n1:n1-finish`." **STOP.**
 - `state:MERGED sha:<oid>` → capture `<oid>` as the merge commit SHA. Step 6 uses `by n1-finish (mergeOnFinish)`. Go to Step 3.
 - `merge-exit:0` with `state:OPEN` (merge queue) → "PR #<n> was queued for merge; re-run `/n1:n1-finish` once it merges." **STOP.** Not a failure.
 - `mss:DIRTY` or `mss:BEHIND` and no resolve attempt yet in this run (from 3.1 or here): the merge was refused for conflicts or a stale base. GitHub computes the merge state lazily, so 3.1 can read a stale `CLEAN`. Report the `gh pr merge` output, then follow `<N1_ROOT>/skills/n1-finish/references/resolve-dirty.md` (read it now unless already read in this run). Its § Re-check re-runs 3.1, then 3.2 (ticked actions are not repeated), then this step with `<head>` = the new pin. That is the single retry; never re-run this block with the old `<head>`.
