@@ -2616,6 +2616,23 @@ _n1_queue_mail_send() {
     out=$(N1_ORCA_STDERR="${err:-/dev/null}" n1_orca "$@") || rc=$?
     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
     if [ -n "$err" ]; then reason=$(head -1 "$err" 2>/dev/null); rm -f "$err"; fi
+    # N1-806: a waking send rejected because the sender has no active Dispatch is re-sent once without --priority high.
+    if [ "$rc" != 0 ]; then
+        case "$reason $(jq -r '.error.message? // empty | strings' <<<"$out" 2>/dev/null)" in
+            *"No active Dispatch belongs to this message sender"*)
+                local -a lo=() a2=("$@"); local i
+                for ((i = 0; i < ${#a2[@]}; i++)); do
+                    if [ "${a2[i]}" = --priority ] && [ "${a2[i+1]:-}" = high ]; then i=$((i + 1)); else lo+=("${a2[i]}"); fi
+                done
+                if [ "${#lo[@]}" -lt "$#" ]; then
+                    rc=0; err=$(mktemp 2>/dev/null) || err=""; reason=""
+                    out=$(N1_ORCA_STDERR="${err:-/dev/null}" n1_orca "${lo[@]}") || rc=$?
+                    [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
+                    if [ -n "$err" ]; then reason=$(head -1 "$err" 2>/dev/null); rm -f "$err"; fi
+                    [ "$rc" != 0 ] && perm=1
+                fi ;;
+        esac
+    fi
     if [ "$rc" = 0 ]; then
         [ -n "${_N1_MAIL_HINTED:-}" ] && _n1_queue_mail_drop_capped "$dir" "$_N1_MAIL_HINTED"
         return 0
@@ -2624,9 +2641,10 @@ _n1_queue_mail_send() {
     [ -n "$reason" ] || reason=$(jq -r '.error.message? // .error? // .message? // empty | strings' <<<"$out" 2>/dev/null | head -1)
     # N1-769 D3: Orca rejects this sender for good (receipt error.code, or the stderr reason when rc != 0 prints no
     # receipt): one .mail-failed row, no retry row, dedupe key kept so an identical event does not re-mail.
-    case "$reason $(jq -r '.error.code? // empty | strings' <<<"$out" 2>/dev/null)" in
+    case "$reason $(jq -r '.error.code?, .error.message? // empty | strings' <<<"$out" 2>/dev/null)" in
         *sender_not_assignee*) perm=1
             case "$reason" in *sender_not_assignee*) ;; *) reason="sender_not_assignee: $reason" ;; esac ;;
+        *"No active Dispatch belongs to this message sender"*) perm=1 ;;   # N1-806
     esac
     reason=$(printf '%s' "$reason" | tr '\t\r\n' '   '); reason="${reason:0:200}"
     # A failed escalation must retry: drop its dedupe key (best-effort; a leftover key only suppresses one retry).

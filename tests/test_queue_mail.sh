@@ -404,6 +404,37 @@ test_sender_not_assignee_stderr_fallback() {
     reset_stub
 }
 
+# N1-806: a waking send rejected for a missing Dispatch is re-sent once without --priority high.
+NODISP_ERR="error: No active Dispatch belongs to this message sender"
+test_no_dispatch_fallback_success() {
+    local q; q=$(newq nd1 term_main)
+    reset_stub; echo 1 > "$HOME_DIR/fails"; export ORCA_STUB_FAILS="$HOME_DIR/fails" ORCA_STUB_ERR="$NODISP_ERR"
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    assert_eq "no-dispatch: two calls" 2 "$(calls)"
+    has "no-dispatch: first call high" "<--priority><high>" "$(sed -n 1p "$ORCA_STUB_LOG")"
+    lacks "no-dispatch: second call without priority" "<--priority>" "$(sed -n 2p "$ORCA_STUB_LOG")"
+    assert_eq "no-dispatch: no .mail-failed row" no "$(nonempty "$q/.mail-failed")"
+    reset_stub
+}
+test_no_dispatch_fallback_failure() {
+    local q; q=$(newq nd2 term_main)
+    reset_stub; echo 2 > "$HOME_DIR/fails"; export ORCA_STUB_FAILS="$HOME_DIR/fails" ORCA_STUB_ERR="$NODISP_ERR"
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    retry "$q"
+    assert_eq "no-dispatch fail: two calls, retry adds none" 2 "$(calls)"
+    assert_eq "no-dispatch fail: one .mail-failed row" 1 "$(wc -l < "$q/.mail-failed" | tr -d ' ')"
+    assert_eq "no-dispatch fail: no pending row" no "$(nonempty "$q/.mail-pending")"
+    reset_stub
+}
+test_high_priority_success_unchanged() {
+    local q; q=$(newq nd3 term_main)
+    reset_stub
+    ev "$q" worker_owed ticket=T-5 2>/dev/null
+    assert_eq "high ok: one call" 1 "$(calls)"
+    has "high ok: keeps priority high" "<--priority><high>" "$(cat "$ORCA_STUB_LOG")"
+    reset_stub
+}
+
 test_other_error_code_still_retries() {
     local q; q=$(newq sna4 term_main)
     reset_stub; export ORCA_STUB_OUT='{"ok":false,"error":{"code":"timeout","message":"slow"}}'
@@ -565,6 +596,9 @@ test_failed_escalation_retries
 test_sender_not_assignee_permanent
 test_sender_not_assignee_escalated_keeps_key
 test_sender_not_assignee_stderr_fallback
+test_no_dispatch_fallback_success
+test_no_dispatch_fallback_failure
+test_high_priority_success_unchanged
 test_other_error_code_still_retries
 test_record_fail_closed
 test_strip_and_cut
