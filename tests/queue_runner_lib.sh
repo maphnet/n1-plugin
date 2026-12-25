@@ -822,12 +822,15 @@ qc_fixture() {
     printf 'MERGED\tmain\t%s\n' "$QC_BASE" > "$tmp/fake/gh-view.5"
     echo "$QC_P" > "$tmp/fake/gh-headref.5"
     git -C "$o" update-ref refs/pull/5/head "$QC_BASE"
+    mkdir -p "$tmp/gh/o"; ln -s "$o" "$tmp/gh/o/r.git"   # N1-853: run_chain maps https://github.com/ here
 }
 # run_chain <tmp> [args...] — scripts/n1-queue-chain.sh (default args --own $QB <tmp>/queue.md) with the fakes; prints its exit code.
 run_chain() {
     local t="$1" rc=0; shift
     [ $# -gt 0 ] || set -- --own "$QB" "$t/queue.md"
-    env -u ORCA_CLI_COMMAND "${GIT_TEST_ID[@]}" FAKE_DIR="$t/fake" N1_HOME="$t/n1home" PATH="$t/bin:$PATH" \
+    # N1-853: the chain fetches/pushes https://github.com/<nwo>.git; insteadOf points it at the fixture origin offline.
+    env -u ORCA_CLI_COMMAND "${GIT_TEST_ID[@]}" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1="url.$t/gh/.insteadOf" \
+        GIT_CONFIG_VALUE_1=https://github.com/ FAKE_DIR="$t/fake" N1_HOME="$t/n1home" PATH="$t/bin:$PATH" \
         bash "$REPO_ROOT/scripts/n1-queue-chain.sh" "$@" > "$t/chain.txt" 2>&1 || rc=$?
     echo "$rc"
 }
