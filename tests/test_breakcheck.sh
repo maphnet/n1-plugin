@@ -175,6 +175,19 @@ assert_eq "shell-harness hollow verdict" "never-red" "$(echo "$OUT" | jq -r .ver
 OUT=$(n1_break_check base "$SHELL_CMD" "add handles two ones" "$T8/bc.log" "$T8")
 assert_eq "shell-harness hollow by name verdict" "never-red" "$(echo "$OUT" | jq -r .verdict)"
 
+# Case 8c (N1-860): function-named test selected via N1_TEST_ONLY=<name>; assertion descriptions differ
+# from the function name. Real regression fails on the reverted run → red-then-green.
+T8C=$(mktemp -d); make_shell_repo "$T8C"
+fix_shell_repo "$T8C" 'test_add_neg() { check "negatives sum" '"'"'[ "$(add -1 2)" = "1" ]'"'"'; }; test_add_neg'
+OUT=$(n1_break_check base "N1_TEST_ONLY=test_add_neg bash run_tests.sh" test_add_neg "$T8C/bc.log" "$T8C")
+assert_eq "N1_TEST_ONLY function-named verdict" "red-then-green" "$(echo "$OUT" | jq -r .verdict)"
+
+# Case 8d (N1-860): hollow function-named test → never-red
+T8D=$(mktemp -d); make_shell_repo "$T8D"
+fix_shell_repo "$T8D" 'test_add_two() { check "two ones" '"'"'[ "$(add 1 1)" = "2" ]'"'"'; }; test_add_two'
+OUT=$(n1_break_check base "N1_TEST_ONLY=test_add_two bash run_tests.sh" test_add_two "$T8D/bc.log" "$T8D")
+assert_eq "N1_TEST_ONLY hollow function-named verdict" "never-red" "$(echo "$OUT" | jq -r .verdict)"
+
 # Case 9: FAIL text embeds a temp path and differs from the PASS name (N1-138) → red-then-green via PASS-set
 T9=$(mktemp -d); make_shell_repo "$T9"
 LINE9=$(cat <<'RAWEOF'
