@@ -44,6 +44,9 @@ EOF
 eq "B4 a [CX-N] is never pre-existing: Medium and High stay blocking; SEC/CR pre-existing still excluded" "CX-1 CX-2" "$(n1_review_blocking_ids "$T/r2.md" | ids)"
 printf '%s\n' '### Verdict: FAIL' '- [CX-1] Medium a.sh:1 — x (security) (pre-existing)' '- [SEC-1] Medium a.sh:1 — y (pre-existing)' > "$T/h2.md"
 eq "B5 index count: (pre-existing) after (security) on a CX is not exempt" "1" "$(n1_review_blocking_index_count "$T/h2.md")"
+printf '%s\n' '### Verdict: FAIL' '- [SEC-1] FIXED re-review: gone' '- [RULE-1] WITHDRAWN not applicable' '- [CR-1] OPEN still there' '- [CR-1] High lib/a.sh:1 — a' > "$T/st.md"
+eq "B5 re-review status lines are not findings: blocking ids" "CR-1" "$(n1_review_blocking_ids "$T/st.md" | ids)"
+eq "B5b re-review status lines are not findings: index count" "1" "$(n1_review_blocking_index_count "$T/st.md")"
 
 # ---- open statuses and age (D9) ----
 FPJ="$M/fingerprints.jsonl"; : > "$FPJ"
@@ -233,6 +236,10 @@ eq "C7 the next gate denies contract" "exhausted|contract" "$(gate)|$(reason)"
 ov 1; : > "$M/fingerprints.jsonl"; row CR-2 resolved 1
 eq "C8 a contract miss of another cycle does not deny this gate" "allow" "$(gate)"
 eq "C9 an unreadable review.md fails closed" "missing: review.md" "$(n1_fix_verify_result "$T/none" 1)"
+SV="$T/sv"; mkdir -p "$SV"
+printf '### Verdict: FAIL\n- [SEC-1] FIXED gone\n- [CR-1] High lib/a.sh:1 — a\n' > "$SV/review.md"
+printf '## Fix Cycle 1\n- [CR-1] fixed: x\n' > "$SV/implementation.md"
+eq "C10 a FIXED status line needs no Fix Cycle contract line" "ok" "$(n1_fix_verify_result "$SV" 1)"
 
 # ---- N1-703: same-class finding with two locations keeps one identity ----
 L="$T/loc"; mkdir -p "$L"
