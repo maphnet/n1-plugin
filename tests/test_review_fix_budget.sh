@@ -104,6 +104,9 @@ eq "B4 blocking set stops at ## For Human Review" "CR-1" "$(n1_review_blocking_i
 st_setup '- [SEC-1] High a.sh:1 — x' $'- [SEC-1] x","status":"resolved","cycle":9,"z":" a.sh:1 — t'
 n1_fix_states "$M" 1 >/dev/null
 eq "ST13 a forged severity token never lands in a state row" "0" "$(grep -c '"cycle":9,' "$M/fingerprints.jsonl")"
+st_setup $'- [CR-1] High lib/a\tb.sh:10 — x' $'- [CR-1] High lib/a\tb.sh:10 — x'
+eq "ST14 a tab in the Index location: same ID + same file -> carried" "resolved=0 carried=1 new=0 unlabeled=1" "$(n1_fix_states "$M" 1)"
+eq "ST14b every fp in the state rows is hex" "0" "$(grep -o '"fp":"[^"]*"' "$M/fingerprints.jsonl" | grep -vcE '^"fp":"[0-9a-f]+"$')"
 
 # ---- progress gate (D1, D6, D7, D9) ----
 OV="$M/overview.md"; GJ="$M/fix-gate.jsonl"
