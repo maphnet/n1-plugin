@@ -763,6 +763,42 @@ for c in 'rm -f "$N1_HOME/memory/N1-1/refine/related.md"' \
     'TRIAGE_FILE="$N1_HOME/memory/$ID/codex-triage.md"; mv -f "$TRIAGE_FILE" "$N1_HOME/memory/$ID/codex-triage.posted.md"'; do
     for w in n1:pr-worker n1:tail-worker; do eq "n1-840: $w allows: ${c:0:70}" 0 "$(polx $w Bash "$c")"; done
 done
+# N1-852: a pr-worker rm/unlink of a file directly inside its own validate dir (scratch/codex-validate-<seg>/<file>) is
+# allowed, literal or through a same-command literal VALIDATE_DIR (codex-triage-worker-core.md, worker-fix.md); pr-body
+# rm and the triage move stay allowed
+V="$T/home/.n1/p/scratch/codex-validate-k.ab"
+for c in "rm -f $V/pr.diff" "rm -f $V/pr.diff $V/allowed.txt" 'rm -f ~/.n1/p/scratch/codex-validate-k.ab/pr.diff' \
+    "VALIDATE_DIR='$V'; rm -f \"\$VALIDATE_DIR/pr.diff\" \"\$VALIDATE_DIR/allowed.txt\"" \
+    "VALIDATE_DIR='$V'; rm -f \"\$VALIDATE_DIR/candidates.fenced.md\"" \
+    "unlink $V/candidates.md" \
+    "PR_BODY_FILE='$T/home/.n1/p/scratch/pr-body-N1-1.ab'; rm -f \"\$PR_BODY_FILE\" \"\$PR_BODY_FILE.title\"" \
+    "ID='N1-1'; TRIAGE_FILE='$T/home/.n1/p/scratch/codex-triage-k.ab'; mv -f \"\$TRIAGE_FILE\" \"\$N1_HOME/memory/\$ID/codex-triage.md\"" \
+    "mv -f $T/home/.n1/p/memory/N1-1/codex-triage.md $T/home/.n1/p/memory/N1-1/codex-triage.posted.md"; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-852: $w allows: ${c//$T/}" 0 "$(polx $w Bash "$c")"; done
+done
+# N1-852: the validate-diff snippet (codex-triage-worker-core.md, unavailable branch) replayed with its placeholders filled
+vsnip="KEY='k'
+BASE='$(printf 'a%.0s' $(seq 40))'
+VALIDATE_DIR='$V'
+case \"\$KEY\" in ''|.*|*[!A-Za-z0-9._-]*) VALIDATE_DIR=\"\";; esac
+case \"\$VALIDATE_DIR\" in *..*|\"\$N1_HOME\"/scratch/codex-validate-\"\$KEY\".*/*) VALIDATE_DIR=\"\";; \"\$N1_HOME\"/scratch/codex-validate-\"\$KEY\".*) ;; *) VALIDATE_DIR=\"\";; esac
+if [ -n \"\$VALIDATE_DIR\" ] && git diff --no-color --no-ext-diff \"\$BASE...HEAD\" > \"\$VALIDATE_DIR/pr.diff\" 2>/dev/null && [ -s \"\$VALIDATE_DIR/pr.diff\" ]; then
+  echo \"validate:diff file=\$VALIDATE_DIR/pr.diff\"
+else
+  echo \"validate:diff unavailable\"
+  [ -n \"\$VALIDATE_DIR\" ] && rm -f \"\$VALIDATE_DIR/pr.diff\" \"\$VALIDATE_DIR/allowed.txt\"
+fi"
+for w in n1:pr-worker n1:tail-worker; do eq "n1-852: $w allows the validate-diff snippet" 0 "$(polx $w Bash "$vsnip")"; done
+# N1-852: nothing else widens: deeper depth, other scratch dirs, traversal, glob/brace, empty segments, pointer names,
+# a non-literal word, `--`, mv/cp in or out of the validate dir, ln, tee, a decoy home, a bare $VAR mv source
+for c in "rm -f $V/sub/x" "rm -rf $V/sub/x" "rm -f $T/home/.n1/p/scratch/other/x" "rm -f $V/../x" "rm -f $V/*" \
+    "rm -f $V/{a,b}" "rm -f $V/" "rm -rf $V/" "rm -f $V//x" "rm -f $V/./x" "rm -f $V/active-run.json" "rm -f $V/preamble.sh" \
+    "rm -f $V/x /tmp/y" "rm -- $V/x" "rm -d $V/x" "mv /tmp/b $V/x" "mv $V/x /tmp/y" "mv $V/a $V/b" "cp -P /tmp/b $V/x" \
+    "cp $V/x /tmp/y" "ln -s ../.. $V/x" "tee $V/x" \
+    'rm -f /tmp/x/.n1/p/scratch/codex-validate-k.ab/pr.diff' \
+    'mv -f "$TRIAGE_FILE" "$N1_HOME/memory/N1-1/x"'; do
+    for w in n1:pr-worker n1:tail-worker; do eq "n1-852: $w denies: ${c//$T/}" 2 "$(polx $w Bash "$c")"; done
+done
 # N1-840 cycle 4 SEC-7/CR-5: a decoy `.n1` dir outside the real home is neither a home source nor a literal home file;
 # SEC-8: a find under scratch with a second (chained) or quoted action is not scratch-scoped
 for c in 'mv /tmp/.n1/p/scratch/a ~/.n1/p/scratch/top' 'mv /tmp/x/.n1/p/scratch/a ~/.n1/p/scratch/top' \
