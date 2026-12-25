@@ -490,9 +490,10 @@ test_bg_drain_defers_until_idle() {
 
 test_bg_drain_rearms_after_answer() {
     # N1-76: blocked -> answered (working) -> blocked again escalates the second question too.
-    # The first state is consumed by run_bg's pre-finalize poll, before T-B enters DRAIN.
+    # The first two states are consumed before T-B enters DRAIN: run_bg's pre-finalize poll and
+    # clean_wait's session-list read (N1-753, unconditional `n1_bg_cmd agents` before drain_wait).
     local tmp; tmp=$(mktemp -d)
-    mk_bg "$tmp" bgq "T-B:working blocked working blocked"
+    mk_bg "$tmp" bgq "T-B:working working blocked working blocked"
     printf '{"queue":{"pollSeconds":30,"subtaskTimeoutMinutes":5}}\n' > "$tmp/n1home/config.json"
     mkdir -p "$tmp/n1home/memory/T-B"
     printf -- '---\nstep: pr\n---\n# T\n\n## Pending\npr_url: https://x/pr/9\n' > "$tmp/n1home/memory/T-B/overview.md"
