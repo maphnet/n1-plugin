@@ -15,7 +15,9 @@ n1_pr_mode() {
 
 n1_pr_gate() {
     # Usage: n1_pr_gate — pre-PR review gate (N1-439). Prints PRE_PR_GATE=<rc> <id> PRE_PR_REVIEW_CYCLE=<n>/3; on rc 1 or 3
-    # bumps pre_pr_review_cycle and writes fix.diff/fix-changed-files from the last reviewed head (empty fix.diff when unknown).
+    # bumps pre_pr_review_cycle and removes fix.md's `fix-no-commit` marker. rc 3 with a known reviewed head writes
+    # fix.diff/fix-changed-files since that head (incremental); otherwise (rc 1, unknown head) it writes the `review-full-scope`
+    # marker, empties fix.diff and removes fix-changed-files so the next review runs at full scope (N1-573). Never writes review_fix_cycle.
     local MEM="$N1_HOME/memory/$ID" GATE_ID GATE_RC PRE_PR V REVIEWED
     [ "$(n1_pr_mode)" = skip ] && { echo "PRE_PR_GATE=0"; return 0; }
     GATE_ID=$(n1_review_artifacts_ok "$N1_HOME" "$(git rev-parse HEAD)"); GATE_RC=$?
@@ -23,8 +25,13 @@ n1_pr_gate() {
     V=$(grep -m1 '^### Verdict:' "$MEM/review.md" 2>/dev/null); [ -n "$V" ] && [ "$V" != '### Verdict: PASS' ] && GATE_RC=2
     if [ "$GATE_RC" = 1 ] || [ "$GATE_RC" = 3 ]; then
         n1_increment_counter "$MEM/overview.md" "pre_pr_review_cycle" >/dev/null
+        rm -f "$MEM/fix-no-commit"
         REVIEWED=""; [ "$GATE_RC" = 3 ] && REVIEWED=$(n1_review_reviewed_head "$N1_HOME")
-        { [ -n "$REVIEWED" ] && git diff "$REVIEWED" HEAD > "$MEM/fix.diff" && git diff --name-only "$REVIEWED" HEAD > "$MEM/fix-changed-files"; } || : > "$MEM/fix.diff"
+        if [ -n "$REVIEWED" ] && git diff "$REVIEWED" HEAD > "$MEM/fix.diff" && git diff --name-only "$REVIEWED" HEAD > "$MEM/fix-changed-files"; then
+            rm -f "$MEM/review-full-scope"
+        else
+            : > "$MEM/review-full-scope"; : > "$MEM/fix.diff"; rm -f "$MEM/fix-changed-files"
+        fi
     fi
     echo "PRE_PR_GATE=$GATE_RC $GATE_ID PRE_PR_REVIEW_CYCLE=$PRE_PR/3"
 }

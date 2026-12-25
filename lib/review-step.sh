@@ -57,10 +57,13 @@ n1_review_claude_base() {
 }
 
 _n1_review_fix_ran() {
-    # Usage: _n1_review_fix_ran <cycle> — true when cycle >= 1 and the fix produced a diff or recorded a `## Fix Cycle <cycle>`
-    # section (a dispute-only cycle commits nothing but still needs an incremental re-review to rule on the disputes).
+    # Usage: _n1_review_fix_ran <cycle> — true (incremental re-review) when cycle >= 1, no `review-full-scope` marker
+    # (n1_pr_gate wrote it, N1-573), and the fix produced a diff or is dispute-only: fix.md's `fix-no-commit` marker plus a
+    # `## Fix Cycle <cycle>` section. Any other empty fix.diff fails closed to full scope (CWE-636).
     local MEM="$N1_HOME/memory/$ID"
-    [ "$1" -ge 1 ] && { [ -s "$MEM/fix.diff" ] || grep -qE "^## Fix Cycle $1[[:space:]]*\$" "$MEM/implementation.md" 2>/dev/null; }
+    { [ "$1" -ge 1 ] && [ ! -e "$MEM/review-full-scope" ]; } || return 1
+    [ -s "$MEM/fix.diff" ] && return 0
+    [ -e "$MEM/fix-no-commit" ] && grep -qE "^## Fix Cycle $1[[:space:]]*\$" "$MEM/implementation.md" 2>/dev/null
 }
 
 n1_review_entry() {
