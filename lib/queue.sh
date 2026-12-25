@@ -2628,7 +2628,7 @@ _n1_queue_mail_send() {
                     rc=0; err=$(mktemp 2>/dev/null) || err=""; reason=""
                     out=$(N1_ORCA_STDERR="${err:-/dev/null}" n1_orca "${lo[@]}") || rc=$?
                     [ "$rc" = 0 ] && jq -e '.ok == false' <<<"$out" >/dev/null 2>&1 && rc=1
-                    if [ -n "$err" ]; then reason=$(head -1 "$err" 2>/dev/null); rm -f "$err"; fi
+                    if [ -n "$err" ]; then reason=$(head -1 "$err" 2>/dev/null); rm -f "$err" || true; fi   # best-effort temp file
                     [ "$rc" != 0 ] && perm=1
                 fi ;;
         esac
