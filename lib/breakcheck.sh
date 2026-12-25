@@ -195,9 +195,9 @@ n1_break_check() {
         rm -f "$revert_log"; return 0
     fi
     rm -f "$revert_log"
-    if n1_break_check_is_test_path "$name"; then
-        # File-level runner: the parsed failure names are per-check descriptions,
-        # not the file-level name itself, so any parsed failure counts as red.
+    if n1_break_check_is_test_path "$name" || [[ "$cmd " == *"N1_TEST_ONLY=$name "* ]]; then
+        # File-level runner (or a function selected via N1_TEST_ONLY=<name>): the parsed failure names
+        # are per-check descriptions, not the name itself, so any parsed failure counts as red.
         if [ -n "$failed_names" ]; then
             _n1_bc_json true "" "" red-then-green "$name" "$log"
         else
