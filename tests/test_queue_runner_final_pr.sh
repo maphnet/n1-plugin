@@ -568,7 +568,7 @@ test_final_pr_recorded_nwo() {
         rm -rf "$tmp"
     done
     # No recorded cell (queue set up before N1-419, repo not revisited by setup): fail closed, no live fallback.
-    tmp=$(mktemp -d); story_restart_setup "$tmp" done MERGED
+    tmp=$(mktemp -d); story_restart_setup "$tmp" done MERGED ""
     n1_queue_runs_outcome "$tmp/queue.md" T-A merged
     touch "$tmp/fake/final-create"
     run_bg_queue "$tmp" >/dev/null

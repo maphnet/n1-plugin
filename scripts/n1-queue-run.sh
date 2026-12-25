@@ -760,8 +760,9 @@ story_merge() {
     url=$(n1_queue_attested_pr "$QUEUE" "$TICKET" "$N1H")
     view=$(n1_queue_pr_view "$url")
     [ -n "$view" ] || { sm_retry pr-state-unreadable; return 0; }
-    rc=0; nwo=$(n1_queue_repo_nwo "$REPO" "$QUEUE" 2>&1) || rc=$?
-    if [ "$rc" = 2 ]; then   # N1-419: recorded owner/name differs from the fresh read: nothing merged, escalated
+    rc=0; nwo=$(n1_queue_repo_nwo "$REPO" "$QUEUE" require 2>&1) || rc=$?
+    # N1-419: recorded owner/name differs from the fresh read; N1-854: no recorded owner/name (never a live read): nothing merged, escalated
+    if [ "$rc" = 2 ]; then
         echo "[$NUM] $TICKET $nwo"
         ev escalated ticket="$TICKET" reason="$nwo"
         sm_final repo-identity-changed; return 0
@@ -1788,6 +1789,7 @@ expire_waiting() {
 # skip a second event via n1_queue_merged_event). A failed read ends the pass (n1_queue_pr_state can block ~66 s); the
 # timer advances once any gh read (repo lookup included, ~96 s worst case) was attempted, so a gh outage is retried
 # once per interval, not on every tick. The repo lookup runs once per distinct repo per pass; an empty one ends the pass.
+# N1-854: in an integration run (RUN_MODE set) the lookup requires the recorded Repo nwo cell, so a missing cell ends the pass.
 pr_merge_poll() {
     local NUM T REPO N1H _M _S URL ST now did=0 NWO
     local -A NWOS=()
@@ -1798,9 +1800,9 @@ pr_merge_poll() {
         URL=$(n1_queue_attested_pr "$QUEUE" "$T" "$N1H")   # N1-268: only a PR attributed to this run counts
         [ -n "$URL" ] || continue
         did=1
-        if [ -z "${NWOS[$REPO]+x}" ]; then NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO" "$QUEUE"); fi
+        if [ -z "${NWOS[$REPO]+x}" ]; then NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO" "$QUEUE" ${RUN_MODE:+require}); fi
         NWO="${NWOS[$REPO]}"
-        [ -n "$NWO" ] || break   # gh outage or recorded-identity change (stderr names both values): the pass ends
+        [ -n "$NWO" ] || break   # gh outage, recorded-identity change or (integration run) missing cell: the pass ends
         [ "$(_n1_queue_pr_repo "$URL")" = "$NWO" ] || continue   # N1-619: the URL is child-writable
         ST=$(n1_queue_pr_state "$URL")
         [ -n "$ST" ] || break

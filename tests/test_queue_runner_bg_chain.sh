@@ -703,19 +703,19 @@ test_story_repo_identity() {
     rm -rf "$tmp"
     # Recorded and fresh read differ (recorded x/y at setup, the remote now answers o/r): nothing merged, escalation.
     tmp=$(mktemp -d); story_restart_setup "$tmp" "" OPEN
-    n1_queue_story_branch_set "$tmp/queue.md" "$tmp/repo" story/S-1 x/y
+    echo x/y > "$tmp/fake/gh-repo"   # the recorded cell (o/r, write-once) differs from the fresh read
     run_bg_queue "$tmp" >/dev/null
     assert_eq "repo-identity differ: nothing merged" 0 "$(nlines "$tmp/fake/gh-merge")"
     assert_eq "repo-identity differ: row pr, final reason, marker done" "pr|finish:repo-identity-changed|done" \
         "$(plan_cell "$tmp/queue.md" 1 8)|$(plan_cell "$tmp/queue.md" 1 9)|$(sed -n 2p "$tmp/.chained-T-A" 2>/dev/null || true)"
     assert_eq "repo-identity differ: escalation names both values" yes \
-        "$(jq -r 'select(.event == "escalated") | .reason' "$tmp/events.jsonl" | grep -q 'recorded x/y, fresh o/r' && echo yes || echo no)"
+        "$(jq -r 'select(.event == "escalated") | .reason' "$tmp/events.jsonl" | grep -q 'recorded o/r, fresh x/y' && echo yes || echo no)"
     rm -rf "$tmp"
-    # No recorded value (queue set up before N1-419): the live read, merged as before.
-    tmp=$(mktemp -d); story_restart_setup "$tmp" "" OPEN
+    # N1-854: no recorded value never falls back to the live read: nothing merged, escalated.
+    tmp=$(mktemp -d); story_restart_setup "$tmp" "" OPEN ""
     run_bg_queue "$tmp" >/dev/null
-    assert_eq "repo-identity none: merged on the live read" "|1|merged" \
-        "$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")|$(nlines "$tmp/fake/gh-merge")|$(runs_outcome "$tmp/queue.md" T-A)"
+    assert_eq "repo-identity none: nothing merged, row pr" "|0|pr" \
+        "$(n1_queue_story_nwo_get "$tmp/queue.md" "$tmp/repo")|$(nlines "$tmp/fake/gh-merge")|$(plan_cell "$tmp/queue.md" 1 8)"
     rm -rf "$tmp"
     # Resume after the remote changed: setup halts before any launch and keeps the recorded value.
     tmp=$(mktemp -d); story_merge_fixture "$tmp" "T-A:working done"
