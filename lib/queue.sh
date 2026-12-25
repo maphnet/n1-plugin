@@ -506,28 +506,34 @@ n1_queue_pr_view() {
 }
 
 n1_queue_repo_nwo() {
-    # Usage: n1_queue_repo_nwo <repo-dir> [<queue.md>] — N1-609: "<owner>/<name>" of the checkout's GitHub repo. Retries like
+    # Usage: n1_queue_repo_nwo <repo-dir> [<queue.md>] [require] — N1-609: "<owner>/<name>" of the checkout's GitHub repo. Retries like
     # n1_queue_pr_state (3 attempts, 2s/4s backoff), so one flaky read does not end story_merge as pr-state-unreadable.
     # Prints nothing for a missing dir (no gh call) or on a persistent gh error.
     # N1-419: the checkout's remotes are child-editable. With <queue.md>, the owner/name the runner recorded for <repo-dir>
     # in ## Story Branches before any child launched is compared with the fresh read: a difference (or an unreadable
     # table) prints nothing on stdout, names both values on stderr and returns 2. No recorded value: the fresh read.
+    # N1-854: with "require" a missing recorded value (no queue, no file, no cell) never falls back to the fresh read:
+    # stderr names it, status 2, no gh call. story_merge and the integration-run merge pass pass require; the setup read
+    # (which records the value) and plain list queues (no ## Story Branches) use the default.
     # N1-827: this live read is the setup/compare read only (setup records it, story_merge compares). The final PR stage,
     # n1_queue_chain_pred_find and scripts/n1-queue-chain.sh never call it; they use the recorded cell.
     # N1-828: story_merge passes the value it compared to n1_review_pin get, so the pin key never comes from a second
     # read. n1_queue_pr_in_repo (story_merged) still re-reads, but compares with the cell and only fails closed.
     [ -d "$1" ] || return 0
     local attempt out="" rec=""
+    if [ -n "${2:-}" ]; then
+        rec=$(n1_queue_story_nwo_get "$2" "$1") \
+            || { echo "n1-queue: ## Story Branches unreadable in $2 (duplicate heading)" >&2; return 2; }
+    fi
+    if [ "${3:-}" = require ] && [ -z "$rec" ]; then
+        echo "n1-queue: no recorded repo identity for $1 in ${2:-no queue} (## Story Branches Repo nwo)" >&2; return 2
+    fi
     for attempt in 1 2 3; do
         out=$(cd "$1" 2>/dev/null && timeout -k 30 30 gh repo view --json nameWithOwner -q .nameWithOwner </dev/null 2>/dev/null) || out=""
         [ -n "$out" ] && break
         [ "$attempt" -lt 3 ] && sleep $((attempt * 2))
     done
     [ -n "$out" ] || return 0
-    if [ -n "${2:-}" ]; then
-        rec=$(n1_queue_story_nwo_get "$2" "$1") \
-            || { echo "n1-queue: ## Story Branches unreadable in $2 (duplicate heading)" >&2; return 2; }
-    fi
     if [ -n "$rec" ] && [ "$rec" != "$out" ]; then
         echo "n1-queue: repo identity changed for $1: recorded $rec, fresh $out" >&2; return 2
     fi

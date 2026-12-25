@@ -2854,8 +2854,9 @@ test_gh_read_retries() {
 }
 
 # N1-419: the owner/name recorded in ## Story Branches is write-once and is compared with every fresh gh repo view read
-# made with a queue path. Bugs caught: a resume overwriting the recorded value; a changed remote accepted; a gh outage
-# reported as a mismatch; a queue without a recorded value no longer answering.
+# made with a queue path. N1-854: with require, a missing cell fails closed before any gh call. Bugs caught: a resume
+# overwriting the recorded value; a changed remote accepted; a gh outage reported as a mismatch; a queue without a
+# recorded value no longer answering in default mode; story_merge trusting a live read when the cell is missing.
 test_story_repo_identity() {
     local tmp q out rc; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
     mk_bg "$tmp" pv "T-A:done"; q="$tmp/queue.md"
@@ -2877,15 +2878,30 @@ test_story_repo_identity() {
     # Recorded matches the fresh read.
     rc=0; out=$(rn "$tmp" "$q" 2>&1) || rc=$?
     assert_eq "repo-nwo: recorded matches fresh" "o/r|0" "$out|$rc"
+    # N1-854: require with a recorded cell answers as today.
+    rc=0; out=$(rn "$tmp" "$q" require 2>&1) || rc=$?
+    assert_eq "repo-nwo: require + recorded matches fresh" "o/r|0" "$out|$rc"
     # Recorded differs from the fresh read: nothing on stdout, both values on stderr, status 2.
     echo x/y > "$tmp/fake/gh-repo"
     rc=0; out=$(rn "$tmp" "$q" 2>/dev/null) || rc=$?
     assert_eq "repo-nwo: differ -> no stdout, status 2" "|2" "$out|$rc"
     assert_eq "repo-nwo: differ -> stderr names both" yes \
         "$({ rn "$tmp" "$q" 2>&1 >/dev/null || true; } | grep -q 'recorded o/r, fresh x/y' && echo yes || echo no)"
-    # No recorded value: the live read, as before.
+    rc=0; out=$(rn "$tmp" "$q" require 2>/dev/null) || rc=$?
+    assert_eq "repo-nwo: require + differ -> no stdout, status 2" "|2" "$out|$rc"
+    # No recorded value, default mode: the live read, as before (plain list queues never record a cell).
     assert_eq "repo-nwo: no queue arg -> live read" "x/y" "$(rn "$tmp")"
     assert_eq "repo-nwo: missing queue file -> live read" "x/y" "$(rn "$tmp" "$tmp/none.md")"
+    # N1-854: require with no recorded cell fails closed before any gh call (the checkout's remotes are child-editable).
+    mkdir -p "$tmp/norow"; rm -f "$tmp/fake/gh-repo-n"
+    rc=0; out=$(rn "$tmp/norow" "$q" require 2>/dev/null) || rc=$?
+    assert_eq "repo-nwo: require + no cell -> no stdout, status 2, no gh call" "|2|0" \
+        "$out|$rc|$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)"
+    assert_eq "repo-nwo: require + no cell -> stderr names the missing identity" yes \
+        "$({ rn "$tmp/norow" "$q" require 2>&1 >/dev/null || true; } | grep -qF "no recorded repo identity for $tmp/norow" && echo yes || echo no)"
+    assert_eq "repo-nwo: require + missing queue file -> status 2, no gh call" "|2|0" \
+        "$(rn "$tmp" "$tmp/none.md" require 2>/dev/null; echo "|$?|$(cat "$tmp/fake/gh-repo-n" 2>/dev/null || echo 0)")"
+    assert_eq "repo-nwo: require + no queue arg -> status 2" "|2" "$(rn "$tmp" "" require 2>/dev/null; echo "|$?")"
     # An unreadable fresh read stays a retry (empty, status 0), not a mismatch.
     echo 3 > "$tmp/fake/gh-repo-fail"
     rc=0; out=$(rn "$tmp" "$q" 2>&1) || rc=$?
@@ -2902,6 +2918,7 @@ test_story_repo_identity() {
     # A duplicate heading fails closed.
     printf '\n## Story Branches\n' >> "$q"
     assert_eq "repo-nwo: duplicate heading -> status 2" "|2" "$(rn "$tmp" "$q" 2>/dev/null; echo "|$?")"
+    assert_eq "repo-nwo: require + duplicate heading -> status 2" "|2" "$(rn "$tmp" "$q" require 2>/dev/null; echo "|$?")"
     # Bug caught: a duplicated repo row let the first row supply the recorded value; it must refuse.
     printf '# Q\n\n## Story Branches\n| Repo | Branch | Repo nwo |\n|--|--|--|\n| %s | story/S-1 | o/r |\n| %s | story/S-1 | x/y |\n\n## Runs\n' "$tmp" "$tmp" > "$q"
     echo x/y > "$tmp/fake/gh-repo"
