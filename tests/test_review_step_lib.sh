@@ -77,6 +77,18 @@ printf -- '- [CR-1] WITHDRAWN\n' > "$MEM/review-status.md"
 lacks "collect: N1-573 review-full-scope skips per-finding states" "$(n1_review_collect false 2>&1)" "FIX_STATES:"
 printf '# Impl\n' > "$MEM/implementation.md"; rm -f "$MEM/overview.md" "$MEM/review.md" "$MEM/review-prev.md" "$MEM/review-status.md" "$MEM/fix.diff" "$MEM/fingerprints.jsonl" "$MEM/fix-no-commit" "$MEM/review-full-scope" "$MEM/fix-changed-files"
 
+# N1-573 SEC-1: fix.md's marker block fails closed when the diff fails (empty/invalid pre-fix-sha) and HEAD has a new commit
+FIXSNIP=$(awk '/^git diff "\$PRE_FIX_SHA" HEAD > /{f=1} f{print} f&&/^if \[ "\$\(git rev-parse HEAD\)"/{exit}' "$REPO_ROOT/skills/n1-start/steps/fix.md")
+fixrun() { (cd "$REPO" && PRE_FIX_SHA="$1" bash -c "$FIXSNIP" 2>/dev/null); }
+git -C "$REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m fix
+printf '# Impl\n## Fix Cycle 1\n' > "$MEM/implementation.md"; printf -- '---\nreview_fix_cycle: 1\n---\n' > "$MEM/overview.md"
+rm -f "$MEM/fix-no-commit" "$MEM/review-full-scope"; : > "$MEM/fix.diff"
+N1_HOME="$N1_HOME" ID="$ID" fixrun ""
+has "entry: N1-573 SEC-1 empty pre-fix-sha with a new commit is full scope" "$(n1_review_entry "$REPO" 2>&1)" "INCREMENTAL=false"
+rm -f "$MEM/review-full-scope"; N1_HOME="$N1_HOME" ID="$ID" fixrun "$(git -C "$REPO" rev-parse HEAD)"
+has "entry: N1-573 SEC-1 HEAD == pre-fix-sha is a dispute-only incremental cycle" "$(n1_review_entry "$REPO" 2>&1)" "INCREMENTAL=true"
+rm -f "$MEM/fix-no-commit" "$MEM/review-full-scope" "$MEM/fix.diff" "$MEM/overview.md" "$MEM/implementation.md"; printf '# Impl\n' > "$MEM/implementation.md"
+
 # --- n1_review_collect ---
 rm -f "$MEM/review.md" "$MEM/overview.md" "$MEM/fp-new.tsv"
 put_reviews() { printf '### Verdict: PASS\n' > "$MEM/review-hdr.md"; printf '## CR\n' > "$MEM/review-cr.md"; printf '## SEC\n' > "$MEM/review-sec.md"; }
