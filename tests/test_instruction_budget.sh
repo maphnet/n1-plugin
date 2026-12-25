@@ -42,7 +42,7 @@ INVESTIGATION_PATH_FILES=(
   "$SKILL_DIR/steps/investigation-deliverable.md"
   "$SKILL_DIR/procedures/spike.md"
 )
-MAX_INVESTIGATION_BYTES=123100  # 120 KB + 220 bytes for the HEAD-based dispute-only marker in fix.md and the cycle condition in pr.md (N1-573 review fix)
+MAX_INVESTIGATION_BYTES=122880  # 120 KB
 
 check_budget() {
   local label="$1" limit="$2"
