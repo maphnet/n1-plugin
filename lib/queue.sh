@@ -513,7 +513,7 @@ n1_queue_repo_nwo() {
     # in ## Story Branches before any child launched is compared with the fresh read: a difference (or an unreadable
     # table) prints nothing on stdout, names both values on stderr and returns 2. No recorded value: the fresh read.
     # N1-854: with "require" a missing recorded value (no queue, no file, no cell) never falls back to the fresh read:
-    # stderr names it, status 2, no gh call. story_merge and the integration-run merge pass pass require; the setup read
+    # stderr names it, status 2, no gh call. story_merge and the integration-run merge pass passes require; the setup read
     # (which records the value) and plain list queues (no ## Story Branches) use the default.
     # N1-827: this live read is the setup/compare read only (setup records it, story_merge compares). The final PR stage,
     # n1_queue_chain_pred_find and scripts/n1-queue-chain.sh never call it; they use the recorded cell.

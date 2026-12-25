@@ -2929,6 +2929,15 @@ test_story_repo_identity() {
     printf '# Q\n\n## Story Branches\n| Repo | Branch |\n|------|--------|\n\n## Runs\n' > "$q"
     n1_queue_story_branch_set "$q" "$tmp" story/S-1 o/r
     assert_eq "set: old header gains Repo nwo" "1" "$(count_x "$q" '| Repo | Branch | Repo nwo |')"
+    # N1-854 wiring: story_merge always requires the recorded cell; the merge pass requires it only in an integration
+    # run (plain list queues record none); the setup read that records the cell stays a default live read.
+    local rs="$REPO_ROOT/scripts/n1-queue-run.sh"
+    assert_eq "runner: story_merge passes require" "1" \
+        "$(grep -cF 'nwo=$(n1_queue_repo_nwo "$REPO" "$QUEUE" require 2>&1) || rc=$?' "$rs")"
+    assert_eq "runner: merge pass requires the cell in an integration run" "1" \
+        "$(grep -cF 'NWOS[$REPO]=$(n1_queue_repo_nwo "$REPO" "$QUEUE" ${RUN_MODE:+require})' "$rs")"
+    assert_eq "runner: setup read stays the recording live read" "1" \
+        "$(grep -cF 'SB_NWO=$(n1_queue_repo_nwo "$SB_REPO" "$QUEUE" 2>&1) || SB_RC=$?' "$rs")"
 }
 
 # N1-609 AC1/AC2: --run lists the story pr rows it can still land (no .chained marker, Outcome not merged) and records
