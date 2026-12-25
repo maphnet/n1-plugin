@@ -1372,23 +1372,32 @@ n1_workspace_decide() {
 
 # N1-339: "<path>\t<branch ref or empty>" per worktree from git porcelain, main checkout first. N1-603: reads NUL-framed
 # porcelain (-z, git 2.36+) and turns a newline or tab inside a name into \001, so a hostile name can neither split a
-# record nor forge one; _n1_clean_name_ok rejects \001. Older git falls back to the newline-framed read.
+# record nor forge one; _n1_clean_name_ok rejects \001. Older git reads the newline-framed porcelain and fails closed:
+# when its "worktree " line count differs from 1 + the registered admin dirs (a newline in a name forged a line), only
+# the first (main) record is printed.
 _n1_wt_records() {
     if git worktree list --porcelain -z >/dev/null 2>&1; then
         git worktree list --porcelain -z 2>/dev/null | tr '\n\t\000' '\001\001\n'
-    else git worktree list --porcelain 2>/dev/null; fi |
+    else
+        local out n m
+        out=$(git worktree list --porcelain 2>/dev/null)
+        n=$(grep -c '^worktree ' <<<"$out")
+        m=$(find "$(git rev-parse --git-common-dir 2>/dev/null)/worktrees" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+        [ "$n" -eq $((m + 1)) ] || out=$(sed '/^$/q' <<<"$out")
+        printf '%s\n' "$out"
+    fi |
         awk '/^worktree /{p=substr($0,10)} /^branch /{b=substr($0,8)} /^$/{print p "\t" b; p=""; b=""} END{if(p!="")print p "\t" b}'
 }
 
 # N1-603: 0 when <value> is safe to place (double-quoted) in a model-written shell command. branch/id: ref-like names;
-# cid: Docker id; path: absolute, spaces allowed (WSL /mnt/c), no shell metacharacters, quotes or control characters.
-# ponytail: ASCII-only and no parentheses (e.g. "Program Files (x86)"); such rows are dropped with a note; widen if reported.
+# cid: Docker id; path: absolute, spaces, parentheses and non-ASCII allowed (WSL /mnt/c, "Program Files (x86)"; inert in
+# double quotes), but no shell metacharacters, quotes, brackets, braces or control characters.
 _n1_clean_name_ok() {
-    local LC_ALL=C re
+    local LC_ALL=C re bad='[][[:cntrl:]$`"'"'"'\\!;&|<>*?{}#]'
     case "${1:-}" in
         branch|id) re='^[A-Za-z0-9._/-]+$' ;;
         cid) re='^[0-9a-f]{12,64}$' ;;
-        path) re='^/[A-Za-z0-9._/@+=,:%~ -]+$' ;;
+        path) [[ "${2:-}" == /?* ]] && ! [[ "$2" =~ $bad ]]; return ;;
         *) return 1 ;;
     esac
     [[ "${2:-}" =~ $re ]]
@@ -1714,9 +1723,13 @@ n1_clean_scan() {
     if declare -F n1_containers_orphans >/dev/null; then
         while IFS=$'\t' read -r st cid nm pj w; do
             [ -n "$cid" ] || continue
+            # Docker label text is untrusted: show "?" for any field that fails validation.
+            _n1_clean_name_ok id "$nm" || nm='?'
+            _n1_clean_name_ok path "$w" || w='?'
+            [[ "$pj" =~ ^[a-z0-9_-]+$ ]] || pj='?'
             case "$st" in
                 exited|created|dead)
-                    if _n1_clean_name_ok cid "$cid" && _n1_clean_name_ok id "$nm"; then
+                    if _n1_clean_name_ok cid "$cid" && [ "$nm" != '?' ]; then
                         printf 'orphan-container\t-\t%s\t%s (project %s, worktree %s)\n' "$cid" "$nm" "$pj" "$w"
                     else _n1_clean_unsafe container; fi ;;
                 *) printf 'note\t-\t-\t%s container %s (project %s) from deleted worktree %s; not removed\n' "$st" "$nm" "$pj" "$w" ;;

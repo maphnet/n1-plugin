@@ -323,6 +323,14 @@ WR=$(cd "$M" && _n1_wt_records)
 eq "H0: newline inside a name framed as \\001" 1 "$(grep -c "^$HD/H-6"$'\001'"H-61	refs/heads/H-6$" <<<"$WR")"
 eq "H0: tab inside a name framed as \\001" 1 "$(grep -c "^$HD/H-7"$'\001'"x	refs/heads/H-7$" <<<"$WR")"
 eq "H0: normal record unchanged" 1 "$(grep -cxF "$(printf '%s\trefs/heads/H-9' "$T/sp ace/H-9")" <<<"$WR")"
+# SEC-1: git without `worktree list -z` (< 2.36): a newline-forged record must not surface; main record only.
+M2="$T/m2"; git init -q "$M2"; git -C "$M2" commit -q --allow-empty -m i
+git -C "$M2" worktree add -q -b F-1 "$T/f1" HEAD
+FW2=$(cd "$M2" && git() { case "$*" in *" -z"*) return 129 ;; esac; command git "$@"; }; _n1_wt_records)
+eq "H0b: old-git fallback keeps normal records" 2 "$(wc -l <<<"$FW2" | tr -d ' ')"
+git -C "$M2" worktree add -q -b F-2 "$T/f2"$'\n\nworktree /tmp/forged' HEAD
+FW=$(cd "$M2" && git() { case "$*" in *" -z"*) return 129 ;; esac; command git "$@"; }; _n1_wt_records)
+eq "H0b: old-git fallback fails closed, no forged record" "1 0" "$(wc -l <<<"$FW" | tr -d ' ') $(grep -c /tmp/forged <<<"$FW")"
 # H6: Step 1 helper lists the space path and drops every hostile tree with one kind-only note.
 D2=$(cd "$M" && n1_orca_owns() { return 1; }; n1_clean_worktrees)
 eq "H6: space path listed by n1_clean_worktrees" yes "$(yn grep -qxF "$(printf '%s\tH-9\tplain\tpresent' "$T/sp ace/H-9")" <<<"$D2")"
@@ -339,6 +347,10 @@ for v in 'a$(x)' 'a`x`' 'a;b' "a'b" 'a"b' $'a\nb' $'a\tb' 'a b'; do
     eq "H8: branch '$(printf %s "$v" | tr '\n\t' 'NT')' rejected" no "$(yn _n1_clean_name_ok branch "$v")"
 done
 eq "H8: path with space accepted" yes "$(yn _n1_clean_name_ok path '/mnt/c/Users/A B/x-1.y')"
+eq "H8: parenthesised and non-ASCII paths accepted" "yes yes" "$(yn _n1_clean_name_ok path '/mnt/c/Program Files (x86)/a') $(yn _n1_clean_name_ok path '/mnt/c/Users/Иван/x')"
+for v in '/a$x' '/a`x`' '/a"b' "/a'b" '/a;b' '/a|b' '/a&b' '/a<b' '/a>b' '/a*b' '/a?b' '/a!b' '/a#b' '/a\b' '/a[b' '/a{b' $'/a\nb' $'/a\tb'; do
+    eq "H8: path '$(printf %s "$v" | tr '\n\t' 'NT')' rejected" no "$(yn _n1_clean_name_ok path "$v")"
+done
 eq "H8: path with \\001 rejected" no "$(yn _n1_clean_name_ok path "/a"$'\001'"b")"
 eq "H8: relative path rejected" no "$(yn _n1_clean_name_ok path 'a/b')"
 eq "H8: short container id rejected" "no yes" "$(yn _n1_clean_name_ok cid abc1) $(yn _n1_clean_name_ok cid aa0100000001)"
@@ -350,10 +362,12 @@ for d in "$N1_HOME/memory/M-1\$(touch HPWN)" "$N1_HOME/memory/"$'M-2\nM-3'; do
     printf -- '---\nstep: done\nawaiting: merge\n---\n# M\n## Finish\n- **Cleanup:** worktree:none, branch:none\n' > "$d/overview.md"
 done
 HPS=$(printf 'abc1|short-id|exited|p1|%s\ndd0400000004|n$(touch HPWN)|exited|p2|%s' "$T/gone/H-c1" "$T/gone/H-c2")
+HPS="$HPS"$'\n'"$(printf 'ee0500000005|run-1|running|p$(HPWN)|%s/gone/w`x`\nee0600000006|run-2|running|p3|%s/gone/w ok' "$T" "$T")"
 SC=$(cd "$M" && GH_TSV="" DOCKER_PS="$HPS" n1_clean_scan)
 eq "H1: no row carries a hostile name" 0 "$(grep -v '^note' <<<"$SC" | grep -cF -e HPWN -e "$HD/" -e M-1 -e M-3 -e abc1 -e dd04)"
 eq "H2: one kind-only note per kind" 4 "$(grep -cE '^note	-	-	(worktree|empty directory|marker|container) with an unsafe name skipped; not listed$' <<<"$SC")"
 eq "H2: notes carry no payload" 0 "$(grep '^note' <<<"$SC" | grep -cF -e HPWN -e "$HD" -e M-1 -e dd04)"
+eq "H2b: running-container note shows ? for unsafe fields" "1 1" "$(grep -cF 'running container run-1 (project ?) from deleted worktree ?' <<<"$SC") $(grep -cF "container run-2 (project p3) from deleted worktree $T/gone/w ok" <<<"$SC")"
 eq "H3: scan executed no payload" "no no" "$(yn test -e "$M/HPWN") $(yn test -e "$PWD/HPWN")"
 eq "H4: newline/tab dirs forge no row" 0 "$(grep -cF -e "$T/wts2/nl" -e "$T/wts2/tb" -e "$HD/H-6" -e "$HD/H-7" -e H-61 <<<"$SC")"
 eq "H4: every row has four fields" 0 "$(awk -F'\t' 'NF!=4' <<<"$SC" | wc -l | tr -d ' ')"
