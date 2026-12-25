@@ -977,7 +977,7 @@ test_queue_chain_recorded_nwo() {
 # N1-853: fetch and push go to the recorded nwo's URL, never the child-editable origin remote. Bugs caught: a repointed
 # origin receiving the rewritten queue branch or feeding the rebase; a malformed nwo cell reaching the URL or regexes.
 test_queue_chain_origin_bound() {
-    local tmp q2 evil before nwo; tmp=$(mktemp -d)
+    local tmp q2 evil before nwo key; tmp=$(mktemp -d)
     qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
     evil="$tmp/evil.git"; git init -q --bare "$evil"
     git -C "$tmp/origin" push -q "$evil" "main:refs/heads/$QB" "main:refs/heads/main"
@@ -1004,6 +1004,35 @@ test_queue_chain_origin_bound() {
     assert_eq "chain-insteadof: notice" yes "$(grep -qF 'repo config rewrites github URLs' "$tmp/chain.txt" && echo yes || echo no)"
     assert_eq "chain-insteadof: evil repo untouched" "$before" "$(git -C "$evil" for-each-ref)"
     assert_eq "chain-insteadof: recorded repo untouched" "$q2" "$(git -C "$tmp/origin" rev-parse "$QB")"
+    rm -rf "$tmp"
+    # SEC-3: a remote named by the URL (url / pushurl) is resolved before a bare URL.
+    for key in url pushurl; do
+        tmp=$(mktemp -d)
+        qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
+        evil="$tmp/evil.git"; git init -q --bare "$evil"
+        git -C "$tmp/origin" push -q "$evil" "main:refs/heads/$QB" "main:refs/heads/main"
+        before=$(git -C "$evil" for-each-ref)
+        git -C "$tmp/repo" config --local "remote.https://github.com/o/r.git.$key" "$evil"
+        q2=$(git -C "$tmp/origin" rev-parse "$QB")
+        assert_eq "chain-remote-$key: exit 0" 0 "$(run_chain "$tmp")"
+        assert_eq "chain-remote-$key: row stopped" stopped "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
+        assert_eq "chain-remote-$key: evil repo untouched" "$before" "$(git -C "$evil" for-each-ref)"
+        assert_eq "chain-remote-$key: recorded repo untouched" "$q2" "$(git -C "$tmp/origin" rev-parse "$QB")"
+        rm -rf "$tmp"
+    done
+    # SEC-4: an includeIf active only in the chain worktree's gitdir must not redirect the push (pushed from the repo).
+    tmp=$(mktemp -d)
+    qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
+    evil="$tmp/evil.git"; git init -q --bare "$evil"
+    git -C "$tmp/origin" push -q "$evil" "main:refs/heads/$QB" "main:refs/heads/main"
+    before=$(git -C "$evil" for-each-ref)
+    printf '[url "%s"]\n\tpushInsteadOf = https://github.com/o/r.git\n' "$evil" > "$tmp/x.cfg"
+    git -C "$tmp/repo" config --local "includeIf.gitdir:**/worktrees/chain-*/.path" "$tmp/x.cfg"
+    assert_eq "chain-includeif: exit 0" 0 "$(run_chain "$tmp")"
+    assert_eq "chain-includeif: row rebased" rebased "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
+    assert_eq "chain-includeif: evil repo untouched" "$before" "$(git -C "$evil" for-each-ref)"
+    assert_eq "chain-includeif: recorded repo's branch rewritten onto main" \
+        "$(git -C "$tmp/origin" rev-parse main)" "$(git -C "$tmp/origin" rev-parse "$QB^")"
     rm -rf "$tmp"
     for nwo in 'o/r;x' '-o/r' 'o/r/x' 'o.r' '../r' 'o/..'; do
         tmp=$(mktemp -d)

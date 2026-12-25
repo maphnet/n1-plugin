@@ -38,6 +38,13 @@ while :; do
     esac
 done
 G() { git -c core.hooksPath=/dev/null "$@"; }
+# N1-853 SEC-1/3/4: repo-controlled (child-writable) config that redirects the bound URL: url.*.insteadOf/pushInsteadOf, or a
+# remote named by a URL (git resolves a URL argument to such a remote first; .url and .pushurl). Global, system and
+# command/env scopes are the user's own and stay. Run with the same directory the network operation uses.
+repo_redirects() {
+    G -C "$1" config --show-scope --includes --get-regexp '^(url\..*\.(push)?insteadof|remote\..*://.*)$' 2>/dev/null \
+        | grep -qE '^(local|worktree)[[:space:]]'
+}
 case "${1:-}" in
     --all) set -- "$N1_HOME"/queue/*/queue.md ;;
     ''|-*) echo "usage: n1-queue-chain.sh [--own <queue/id>] [--pred <pr-url>] <queue.md>... | --all" >&2; exit 2 ;;
@@ -128,11 +135,8 @@ sync_row() {
         [ "$cs" = OPEN ] && { echo "queue chain: $REPO child PR $cu still open against $OWN; a later trigger retries"; return; }
     done < <(n1_queue_pending_rows "$Q" '.*')
     pn=${PU##*/}
-    # N1-853 SEC-1: url.*.insteadOf / pushInsteadOf from repo-controlled scopes (child-writable) would redirect the bound
-    # URL. Global, system and command/env scopes are the user's own and stay.
-    G -C "$REPO" config --show-scope --includes --get-regexp '^url\..*\.(push)?insteadof$' 2>/dev/null \
-        | grep -qE '^(local|worktree)[[:space:]]' \
-        && { record stopped queue_chain_stopped "repo config rewrites github URLs" "remove url.*.insteadOf from $REPO/.git/config"; return; }
+    repo_redirects "$REPO" \
+        && { record stopped queue_chain_stopped "repo config rewrites github URLs" "remove url.*.insteadOf and remote.<url>.* from $REPO/.git/config"; return; }
     G -C "$REPO" fetch -q "$url" "+refs/heads/$def:refs/remotes/origin/$def" "+refs/heads/$OWN:refs/remotes/origin/$OWN" \
         "+refs/pull/$pn/head:refs/remotes/origin/n1-pred-$pn" </dev/null >/dev/null 2>&1 \
         || { echo "queue chain: $REPO fetch from $url failed (https credentials needed, e.g. gh auth setup-git); a later trigger retries"; return; }
@@ -166,8 +170,15 @@ sync_row() {
         fi
         new=$(G -C "$wt" rev-parse HEAD)
         echo "$old $new" > "$(mk "$REPO")" || { G -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 || true; echo "queue chain: $REPO marker not written; a later trigger retries"; return; }
+        # Pushed from $REPO (the directory checked; the rebased commit is in the shared object store) after a re-check: the
+        # chain worktree has its own gitdir, where includeIf could activate other config.
+        if repo_redirects "$REPO"; then
+            rm -f "$(mk "$REPO")"
+            G -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 || true
+            record stopped queue_chain_stopped "repo config rewrites github URLs" "remove url.*.insteadOf and remote.<url>.* from $REPO/.git/config"; return
+        fi
         # The lease pins the fetched tip: anything pushed to $OWN after the fetch makes this push fail instead of being lost.
-        if ! G -C "$wt" push -q "--force-with-lease=refs/heads/$OWN:$old" "$url" "HEAD:refs/heads/$OWN" </dev/null >/dev/null 2>&1; then
+        if ! G -C "$REPO" push -q "--force-with-lease=refs/heads/$OWN:$old" "$url" "$new:refs/heads/$OWN" </dev/null >/dev/null 2>&1; then
             rm -f "$(mk "$REPO")"
             G -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 || true
             record waiting queue_chain_push_failed "chain-push-failed" "a later /n1:n1-queue --run $QID or n1-finish retries"; return
