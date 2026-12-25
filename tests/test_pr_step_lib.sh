@@ -133,12 +133,73 @@ eq "rebump: commit failure -> REBUMP_FAILED rc 1" "REBUMP_FAILED commit:1" "$(n1
 eq "rebump: commit failure leaves manifests clean" "" "$(git status --porcelain --untracked-files=no)"
 rm .git/hooks/pre-commit
 eq "rebump: re-run after failure bumps" "REBUMPED 1.2.11 1.2.12" "$(n1_pr_rebump main)"
+# --- n1_pr_rebump_record (N1-663): a failed head record is retried from the saved pre-bump head ---
+git reset -q --hard HEAD~1; H0=$(git rev-parse HEAD); RF="$MEM/rebump-from-sha"; LOG="$T/rec.log"; : > "$LOG"; : > "$T/rec-fail"
+n1_head_record() { echo "record $1" >> "$LOG"; [ -e "$T/rec-fail" ] && { echo "HEAD_RECORD_FAILED emit"; return 1; }; return 0; }
+n1_review_reanchor() { echo "reanchor $1" >> "$LOG"; }
+OUT=$(n1_pr_rebump_record main); RC=$?
+has "rebump_record: failing record prints REBUMPED" "$OUT" "REBUMPED 1.2.11 1.2.12"
+has "rebump_record: failing record prints HEAD_RECORD_FAILED" "$OUT" "HEAD_RECORD_FAILED emit"
+eq "rebump_record: failing record -> rc 1" "1" "$RC"
+H1=$(git rev-parse HEAD)
+eq "rebump_record: marker holds the pre-bump head and the bump commit" "$H0 $H1" "$(cat "$RF" 2>/dev/null)"
+eq "rebump_record: reanchor not called on failure" "record $H0" "$(cat "$LOG")"
+# SEC-1: a commit made after the bump must not be spanned by the retried record
+: > "$LOG"; git commit -q --allow-empty -m later
+OUT=$(n1_pr_rebump_record main); RC=$?
+has "rebump_record: HEAD moved past the bump -> stale-marker" "$OUT" "HEAD_RECORD_FAILED stale-marker"
+eq "rebump_record: HEAD moved -> rc 1, marker deleted, no record" "1:no:" "$RC:$(yn "$RF"):$(cat "$LOG")"
+git reset -q --hard "$H1"; echo "$H0 $H1" > "$RF"
+# CX-1/CR-1: marker cannot be saved (empty ID) -> failure prints the pre-bump head
+ID_SAVE=$ID; ID=""; git reset -q --hard "$H0"; : > "$LOG"
+OUT=$(n1_pr_rebump_record main); RC=$?
+has "rebump_record: unsaved marker prints from=<pre-bump head>" "$OUT" "HEAD_RECORD_FAILED marker-unsaved from=$H0"
+eq "rebump_record: unsaved marker -> rc 1" "1" "$RC"
+ID=$ID_SAVE; git reset -q --hard "$H1"; : > "$LOG"; rm -f "$T/rec-fail"
+OUT=$(n1_pr_rebump_record main); RC=$?
+eq "rebump_record: re-run rc 0" "0" "$RC"
+eq "rebump_record: re-run records the pre-bump head, then reanchors" "record $H0|reanchor $H0" "$(paste -sd'|' "$LOG")"
+eq "rebump_record: re-run makes no second bump" "$H1" "$(git rev-parse HEAD)"
+eq "rebump_record: marker removed after success" "no" "$(yn "$RF")"
+: > "$LOG"
+eq "rebump_record: third run is silent" "" "$(n1_pr_rebump_record main)"
+eq "rebump_record: third run records nothing" "" "$(cat "$LOG")"
+echo "$H0 $H1" > "$RF"; git commit -q --allow-empty -m moved
+n1_pr_rebump_record main >/dev/null
+git reset -q --hard "$H1"; echo "$H1" > "$RF"
+n1_pr_rebump_record main >/dev/null
+eq "rebump_record: marker equal to HEAD is stale (deleted, no record)" "no:" "$(yn "$RF"):$(cat "$LOG")"
+echo "$(git rev-parse HEAD~1)x $H1" > "$RF"
+n1_pr_rebump_record main >/dev/null
+eq "rebump_record: garbage marker is deleted, no record" "no:" "$(yn "$RF"):$(cat "$LOG")"
+git commit -q --allow-empty -m side; echo "$(git rev-parse HEAD) $H1" > "$RF"; git reset -q --hard HEAD~1
+n1_pr_rebump_record main >/dev/null
+eq "rebump_record: non-ancestor marker is deleted, no record" "no:" "$(yn "$RF"):$(cat "$LOG")"
+git reset -q --hard "$H0"; printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit
+OUT=$(n1_pr_rebump_record main); RC=$?
+has "rebump_record: REBUMP_FAILED is printed" "$OUT" "REBUMP_FAILED commit"
+eq "rebump_record: REBUMP_FAILED -> rc 1, no marker, no record" "1:no:" "$RC:$(yn "$RF"):$(cat "$LOG")"
+rm .git/hooks/pre-commit
+unset -f n1_head_record n1_review_reanchor; source "$REPO_ROOT/lib/step.sh"
+# TQ-1: real n1_head_record accepts the saved marker: unbound first run fails, bound re-run emits from=<pre-bump head>
+n1_review_reanchor() { :; }
+git reset -q --hard "$H0"; rm -f "$RF"; RUN=rb-run; EV="$MEM/telemetry/raw/steps/$RUN.jsonl"; mkdir -p "${EV%/*}" "$MEM/telemetry/locks"; : > "$MEM/telemetry/locks/$RUN.json"
+printf '{"ticketId":"%s","runId":"","worktreePath":null,"branch":"tb"}\n' "$ID" > "$N1_HOME/active-run.json"
+OUT=$(unset N1_RUN_ID; n1_pr_rebump_record main); RC=$?
+has "rebump_record real head_record: unbound run fails visibly" "$OUT" "HEAD_RECORD_FAILED unbound"
+eq "rebump_record real head_record: unbound -> rc 1, marker kept" "1:yes" "$RC:$(yn "$RF")"
+OUT=$(N1_RUN_ID=$RUN n1_pr_rebump_record main); RC=$?
+eq "rebump_record real head_record: bound re-run rc 0, marker removed" "0:no" "$RC:$(yn "$RF")"
+eq "rebump_record real head_record: head event from=<pre-bump head>" "$H0 $H1" "$(tail -1 "$EV" | jq -r '"\(.metadata.from) \(.metadata.head)"')"
+rm -f "$N1_HOME/active-run.json"; unset -f n1_review_reanchor
 cd "$G" || exit 1
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
 # n1-pr step 02 re-bumps before the first push (CR-2)
 P2="$(cat "$REPO_ROOT/skills/n1-pr/steps/02-push-create.md")"
 has "wiring: n1-pr step 02 calls n1_pr_rebump" "$P2" 'n1_pr_rebump'
+has "wiring: n1-pr step 02 calls n1_pr_rebump_record" "$P2" 'n1_pr_rebump_record "$DEFAULT_BRANCH"'
+[[ "$P2" != *'REBUMPED*) n1_head_record'* ]] && ok "wiring: no inline REBUMPED head-record arm" || no "wiring: no inline REBUMPED head-record arm"
 RB=${P2%%n1_pr_rebump*}; PU=${P2%%git push --force-with-lease*}
 [ "${#RB}" -lt "${#PU}" ] && ok "wiring: rebump precedes the force push" || no "wiring: rebump precedes the force push"
 

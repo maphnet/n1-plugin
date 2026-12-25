@@ -51,14 +51,10 @@ ID="<ticket ID from Step 1, or empty>"
 case "$ID" in *[!A-Za-z0-9_-]*) ID="";; esac
 DEFAULT_BRANCH="<DEFAULT_BRANCH printed by prepare>"
 SB=$(n1_story_base) || { echo "invalid story base: STOP"; exit 1; }; [ -z "$SB" ] || DEFAULT_BRANCH="$SB"
-if [ -z "$SB" ]; then
-  FROM=$(git rev-parse HEAD)
-  OUT=$(n1_pr_rebump "$DEFAULT_BRANCH"); echo "$OUT"
-  case "$OUT" in REBUMPED*) n1_head_record "$FROM"; n1_review_reanchor "$FROM";; esac
-fi
+if [ -z "$SB" ]; then n1_pr_rebump_record "$DEFAULT_BRANCH"; fi
 ```
 
-`REBUMP_FAILED` or `HEAD_RECORD_FAILED` in that output: do not push; fix the cause the marker names and re-run the snippet.
+`REBUMP_FAILED` or `HEAD_RECORD_FAILED` in that output: do not push; fix the cause the marker names and re-run the snippet (after `HEAD_RECORD_FAILED` the re-run retries the record from the saved pre-bump head while HEAD is still the bump commit; on `marker-unsaved from=<sha>` run `n1_head_record <sha>` after fixing the cause; on `stale-marker` re-run the step-01 gate).
 
 **If rebase succeeds (exit 0):** Branch is clean. Push using `--force-with-lease` (required because rebase rewrites history):
 
