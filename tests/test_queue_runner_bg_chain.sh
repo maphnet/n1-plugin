@@ -991,7 +991,21 @@ test_queue_chain_origin_bound() {
     assert_eq "chain-origin repointed: recorded repo's branch moved" yes "$([ "$q2" != "$(git -C "$tmp/origin" rev-parse "$QB")" ] && echo yes || echo no)"
     assert_eq "chain-origin repointed: repointed origin untouched" "$before" "$(git -C "$evil" for-each-ref)"
     rm -rf "$tmp"
-    for nwo in 'o/r;x' '-o/r' 'o/r/x' 'o.r'; do
+    # SEC-1: a repo-local insteadOf/pushInsteadOf pointing the bound URL at another repo stops the row before any fetch.
+    tmp=$(mktemp -d)
+    qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
+    evil="$tmp/evil.git"; git init -q --bare "$evil"
+    git -C "$tmp/origin" push -q "$evil" "main:refs/heads/$QB" "main:refs/heads/main"
+    before=$(git -C "$evil" for-each-ref)
+    git -C "$tmp/repo" config --local "url.$evil.insteadOf" https://github.com/o/r.git
+    q2=$(git -C "$tmp/origin" rev-parse "$QB")
+    assert_eq "chain-insteadof: exit 0" 0 "$(run_chain "$tmp")"
+    assert_eq "chain-insteadof: row stopped" stopped "$(n1_queue_preds "$tmp/queue.md" | cut -f7)"
+    assert_eq "chain-insteadof: notice" yes "$(grep -qF 'repo config rewrites github URLs' "$tmp/chain.txt" && echo yes || echo no)"
+    assert_eq "chain-insteadof: evil repo untouched" "$before" "$(git -C "$evil" for-each-ref)"
+    assert_eq "chain-insteadof: recorded repo untouched" "$q2" "$(git -C "$tmp/origin" rev-parse "$QB")"
+    rm -rf "$tmp"
+    for nwo in 'o/r;x' '-o/r' 'o/r/x' 'o.r' '../r' 'o/..'; do
         tmp=$(mktemp -d)
         qc_fixture "$tmp" "T-A:done"; n1_queue_row_status "$tmp/queue.md" 1 pr
         sed -i "s#^| $tmp/repo | $QB | o/r |\$#| $tmp/repo | $QB | $nwo |#" "$tmp/queue.md"

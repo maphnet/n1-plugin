@@ -7,10 +7,11 @@
 # Per "## Predecessor" row with status waiting, in an integration: queue queue with no open Plan row and no child PR still
 # open against the branch, the predecessor final PR is re-derived through gh (queue.md is child-writable). Row cells that
 # name a git target are bound: the repo path must be its own toplevel, the queue branch must belong to this queue, Base must
-# be an ancestor of the predecessor PR head fetched from origin, and git runs with hooks disabled:
+# be an ancestor of the predecessor PR head fetched from https://github.com/<nwo>.git (N1-853: the recorded Repo nwo, never the
+# child-editable origin remote; into refs/remotes/origin/*; needs https credentials, e.g. gh auth setup-git), and git runs with hooks disabled:
 #   OPEN or unreadable: nothing; a later trigger retries. CLOSED, or MERGED from another branch or into another base:
 #   stopped. MERGED with a headRefOid other than the row's Head (gained commits after the cut): stopped.
-#   Else: rebase --onto origin/<default> <Base> in a detached worktree under the queue dir (the user's checkout is never
+#   Else: rebase --onto refs/remotes/origin/<default> <Base> in a detached worktree under the queue dir (the user's checkout is never
 #   touched), then a push with a lease on the fetched tip. Conflict: stopped. Push refused: stays waiting. Success:
 #   rebased, queues waiting on this branch get the new tip as Head, and an open final PR gets its body refreshed (and
 #   is marked ready when every child landed).
@@ -100,7 +101,7 @@ sync_row() {
     [ -n "$nwo" ] || { record stopped queue_chain_stopped "repo nwo not recorded in ## Story Branches" "fill the Repo nwo cell in queue.md ## Story Branches"; return; }
     # N1-853: fetch and push go to the recorded repo by URL, never the child-editable origin remote. The shape check keeps
     # regex metachars out of the PR checks below and an option-like value out of the URL.
-    [[ "$nwo" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ ]] \
+    [[ "$nwo" =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ ]] && [[ "$nwo" != *..* ]] \
         || { record stopped queue_chain_stopped "recorded repo nwo malformed" "fix the Repo nwo cell in queue.md ## Story Branches"; return; }
     url="https://github.com/$nwo.git"
     [[ "$PU" =~ ^https://github\.com/"$nwo"/pull/[0-9]+$ ]] \
@@ -127,9 +128,14 @@ sync_row() {
         [ "$cs" = OPEN ] && { echo "queue chain: $REPO child PR $cu still open against $OWN; a later trigger retries"; return; }
     done < <(n1_queue_pending_rows "$Q" '.*')
     pn=${PU##*/}
+    # N1-853 SEC-1: url.*.insteadOf / pushInsteadOf from repo-controlled scopes (child-writable) would redirect the bound
+    # URL. Global, system and command/env scopes are the user's own and stay.
+    G -C "$REPO" config --show-scope --includes --get-regexp '^url\..*\.(push)?insteadof$' 2>/dev/null \
+        | grep -qE '^(local|worktree)[[:space:]]' \
+        && { record stopped queue_chain_stopped "repo config rewrites github URLs" "remove url.*.insteadOf from $REPO/.git/config"; return; }
     G -C "$REPO" fetch -q "$url" "+refs/heads/$def:refs/remotes/origin/$def" "+refs/heads/$OWN:refs/remotes/origin/$OWN" \
         "+refs/pull/$pn/head:refs/remotes/origin/n1-pred-$pn" </dev/null >/dev/null 2>&1 \
-        || { echo "queue chain: $REPO fetch failed; a later trigger retries"; return; }
+        || { echo "queue chain: $REPO fetch from $url failed (https credentials needed, e.g. gh auth setup-git); a later trigger retries"; return; }
     old=$(G -C "$REPO" rev-parse -q --verify "refs/remotes/origin/$OWN^{commit}" 2>/dev/null)
     # A push that went through but was not fully recorded (marker: old, new tip) is resumed, not re-validated: the branch
     # was rewritten, so Base is no longer in its history.
