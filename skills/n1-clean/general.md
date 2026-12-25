@@ -6,14 +6,10 @@ Run after the N1_HOME check when no `--ticket` argument is given. Steps run in o
 
 ```bash
 source ~/.n1/preamble.sh
-git worktree list --porcelain | { p=; b=; while IFS= read -r l; do case $l in "worktree "*) p=${l#worktree } ;; "branch "*) b=${l#branch refs/heads/} ;; "") printf '%s\t%s\n' "$p" "$b"; p=; b= ;; esac; done; [ -z "$p" ] || printf '%s\t%s\n' "$p" "$b"; } | tail -n +2 |
-while IFS=$'\t' read -r p b; do
-  o=plain; n1_orca_owns "$p" && o=workspace-manager
-  printf '%s\t%s\t%s\t%s\n' "$p" "${b:-detached}" "$o" "$([ -d "$p" ] && echo present || echo missing)"
-done
+n1_clean_worktrees
 ```
 
-Each line is `<path> <branch> <owner> <present|missing>`; the main checkout is excluded. `<ID>`: the last path component when it looks like a ticket id (`ABC-123`), else the first ticket id in the branch name; no id → listed as **Unknown** and never removed.
+Each line is `<path> <branch> <owner> <present|missing>`; the main checkout is excluded. A `note - - <text>` line (`worktree with an unsafe name skipped; not listed`) means a worktree whose path or branch holds shell metacharacters or control characters was left out; print the text in the summary and never type that worktree's name into a command. `<ID>`: the last path component when it looks like a ticket id (`ABC-123`), else the first ticket id in the branch name; no id → listed as **Unknown** and never removed.
 
 If no linked worktrees are found, note "No linked worktrees." and continue with Step 2b.
 
@@ -28,9 +24,10 @@ If no linked worktrees are found, note "No linked worktrees." and continue with 
   A ticket whose PR is still open is **Active (open PR)**, never removable.
 - **Abandoned:** overview exists, `step` is not `done` or `pr`, and the branch has no commit for 7+ days:
   ```bash
-  LAST_COMMIT=$(git log -1 --format=%ct <branch> 2>/dev/null || echo 0)
-  DAYS_AGO=$(( ($(date +%s) - LAST_COMMIT) / 86400 ))
+  source ~/.n1/preamble.sh
+  n1_clean_last_commit_days "<branch>"
   ```
+  It prints the days since the branch's last commit; `<branch>` is the Step 1 row's second field. No output means the name was refused: classify the worktree **Active**.
 - **Active:** everything else (including Unknown). Never removed. A worktree that Step 2b lists as `nopr-worktree` is shown under Leftovers instead.
 
 ## Step 2b: Scan for Other Leftovers
@@ -46,7 +43,7 @@ Removes nothing (it runs a best-effort `git fetch` to compare against origin). E
 - `stale-marker <ID> <overview> -`: overview with `## Finish` that still carries the awaiting-merge marker.
 - `remote-branch - <branch> <pr-url>`: head branch of a merged PR still on origin at the merged commit; ticket-keyed name, not checked out, not the head or base of an open PR, at most 20 per run.
 - `orphan-container - <container-id> <name> (project <project>, worktree <path>)`: stopped Docker container whose compose worktree directory under this repository's N1 worktree roots no longer exists. A running one appears only as a `note` and is never removed.
-- `note - - <text>`: a kind that could not be scanned; print the text in the summary.
+- `note - - <text>`: a kind that could not be scanned, or `<kind> with an unsafe name skipped; not listed` when rows of that kind were dropped because a name held shell metacharacters or control characters (the note names only the kind); print the text in the summary.
 
 ## Step 3: Present Summary and Confirm
 

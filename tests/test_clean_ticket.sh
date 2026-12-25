@@ -361,5 +361,11 @@ eq "H5: empty dir with a space listed" yes "$(hr empty-dir - "$T/wts2/with space
 eq "H5: no-PR tree with a space listed" yes "$(hr nopr-worktree H-9 "$T/sp ace/H-9" H-9)"
 eq "H5: legit empty dir in the same container still listed" yes "$(hr empty-dir - "$T/wts2/empty-c" -)"
 
+# N1-603 W1-W4: general mode passes disk-derived names only through validating helpers.
+eq "N1-603 W1: Step 1 calls n1_clean_worktrees" yes "$(yn grep -qxF 'n1_clean_worktrees' "$G")"
+eq "N1-603 W2: no inline porcelain loop in skill text" 0 "$(grep -c 'git worktree list --porcelain' "$G")"
+eq "N1-603 W3: Abandoned check passes the branch as an argument" "yes 0" "$(yn grep -qF 'n1_clean_last_commit_days "<branch>"' "$G") $(grep -c 'git log -1 --format=%ct' "$G")"
+eq "N1-603 W4: unsafe-name notes documented" yes "$(yn grep -qF 'with an unsafe name skipped' "$G")"
+
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]
