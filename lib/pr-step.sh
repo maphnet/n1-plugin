@@ -64,6 +64,28 @@ n1_pr_rebump() {
     echo "REBUMPED $OLD $NEW"
 }
 
+n1_pr_rebump_record() {
+    # Usage: n1_pr_rebump_record <default-branch> — n1_pr_rebump plus the head record/re-anchor (N1-663). The pre-bump head is kept in
+    # memory/$ID/rebump-from-sha until the record succeeds, so a re-run after HEAD_RECORD_FAILED retries it from that head.
+    # Prints n1_pr_rebump output and any HEAD_RECORD_FAILED marker; rc 1 on REBUMP_FAILED or a failed record.
+    local F="$N1_HOME/memory/${ID:-}/rebump-from-sha" FROM="" OUT RC
+    if [ -f "$F" ]; then
+        FROM=$(cat "$F" 2>/dev/null)
+        # stale marker: not a commit, not a proper ancestor of HEAD
+        if ! git rev-parse -q --verify "$FROM^{commit}" >/dev/null 2>&1 || [ "$(git rev-parse "$FROM^{commit}")" = "$(git rev-parse HEAD)" ] \
+            || ! git merge-base --is-ancestor "$FROM" HEAD 2>/dev/null; then rm -f "$F"; FROM=""; fi
+    fi
+    if [ -z "$FROM" ]; then
+        FROM=$(git rev-parse HEAD)
+        OUT=$(n1_pr_rebump "$1"); RC=$?
+        [ -n "$OUT" ] && echo "$OUT"
+        [ "$RC" = 0 ] || return "$RC"
+        case "$OUT" in REBUMPED*) ;; *) return 0;; esac
+        [ -n "${ID:-}" ] && [ -d "${F%/*}" ] && echo "$FROM" > "$F"
+    fi
+    n1_head_record "$FROM" && n1_review_reanchor "$FROM" && rm -f "$F"
+}
+
 n1_pr_outcome() {
     # Usage: n1_pr_outcome — emits the run outcome record (n1_emit_outcome); rc 1 with an error when implementation.md is missing.
     local QA_FIX REVIEW_FIX QA_FIRST REVIEW_FIRST FIX_TOTAL FP_FILE C0 HARD_FIRST="" BLOCKING_C1 BC_VERDICT DISCARDED
