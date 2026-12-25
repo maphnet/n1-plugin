@@ -428,6 +428,9 @@ test_covered() {
     assert_eq "covered: malformed base -> nothing" "" "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN 'x;rm')"
     assert_eq "covered: unknown base -> nothing" "" \
         "$(cd "$repo" && N1_HOME="$home" n1_delivery_covered "$x" OWN 0123456789abcdef0123)"
+    # N1-858: a git error (rc 128) on the base ancestry check is not "not an ancestor"; the row is omitted.
+    assert_eq "covered: base ancestry check error (rc 128) -> row omitted" "" \
+        "$(cd "$repo" && git() { if [ "${1:-} ${2:-} ${4:-}" = "merge-base --is-ancestor $c15" ]; then return 128; fi; command git "$@"; }; N1_HOME="$home" n1_delivery_covered "$x" OWN "$c15")"
     unset GIT_CEILING_DIRECTORIES
 }
 
