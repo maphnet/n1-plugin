@@ -123,6 +123,7 @@ n1_review_blocking_index_count() {
     [ -r "$1" ] || { printf '0'; return 1; }
     awk '
         /^- \[[A-Z]+-[0-9]+\] / {
+            if ($3 ~ /^(FIXED|OPEN|WITHDRAWN|DOWNGRADED|OOS)$/) next   # N1-851: a re-review status line is not a finding
             id = $2; sev = tolower($3)
             if (id ~ /^\[CX-/) while (sub(/ \((correctness|pre-existing)\)[ \t\r]*$/, "")) {}   # N1-520: a CX is never pre-existing
             if (id ~ /^\[SEC-/ || (id ~ /^\[CX-/ && $0 ~ / \(security\)[ \t]*$/)) {
@@ -146,6 +147,7 @@ n1_review_blocking_ids() {
         /^## For Human Review[ \t\r]*$/ { exit }
         /^- \[[A-Z]+-[0-9]+\] / {
             sub(/\r$/, "")
+            if ($3 ~ /^(FIXED|OPEN|WITHDRAWN|DOWNGRADED|OOS)$/) next   # N1-851: a re-review status line is not a finding
             id = substr($2, 2, length($2) - 2); if (seen[id]++) next
             if (id ~ /^CX-/) while (sub(/ \((correctness|pre-existing)\)[ \t]*$/, "")) {}   # N1-520: a CX is never pre-existing
             sev = $3; ls = tolower(sev); pre =($0 ~ / \(pre-existing\)[ \t]*$/)
