@@ -1370,9 +1370,60 @@ n1_workspace_decide() {
     return 0
 }
 
-# N1-339: "<path>\t<branch ref or empty>" per worktree from git porcelain, main checkout first.
+# N1-339: "<path>\t<branch ref or empty>" per worktree from git porcelain, main checkout first. N1-603: reads NUL-framed
+# porcelain (-z, git 2.36+) and turns a newline or tab inside a name into \001, so a hostile name can neither split a
+# record nor forge one; _n1_clean_name_ok rejects \001. Older git falls back to the newline-framed read.
 _n1_wt_records() {
-    git worktree list --porcelain 2>/dev/null | awk '/^worktree /{p=substr($0,10)} /^branch /{b=substr($0,8)} /^$/{print p "\t" b; p=""; b=""} END{if(p!="")print p "\t" b}'
+    if git worktree list --porcelain -z >/dev/null 2>&1; then
+        git worktree list --porcelain -z 2>/dev/null | tr '\n\t\000' '\001\001\n'
+    else git worktree list --porcelain 2>/dev/null; fi |
+        awk '/^worktree /{p=substr($0,10)} /^branch /{b=substr($0,8)} /^$/{print p "\t" b; p=""; b=""} END{if(p!="")print p "\t" b}'
+}
+
+# N1-603: 0 when <value> is safe to place (double-quoted) in a model-written shell command. branch/id: ref-like names;
+# cid: Docker id; path: absolute, spaces allowed (WSL /mnt/c), no shell metacharacters, quotes or control characters.
+# ponytail: ASCII-only and no parentheses (e.g. "Program Files (x86)"); such rows are dropped with a note; widen if reported.
+_n1_clean_name_ok() {
+    local LC_ALL=C re
+    case "${1:-}" in
+        branch|id) re='^[A-Za-z0-9._/-]+$' ;;
+        cid) re='^[0-9a-f]{12,64}$' ;;
+        path) re='^/[A-Za-z0-9._/@+=,:%~ -]+$' ;;
+        *) return 1 ;;
+    esac
+    [[ "${2:-}" =~ $re ]]
+}
+
+# N1-603: one kind-only note per <kind> for a row dropped by _n1_clean_name_ok; never prints the name. Dedupes through
+# the caller's local _n1_unsafe variable (bash dynamic scope).
+_n1_clean_unsafe() {
+    case "|${_n1_unsafe:-}|" in *"|$1|"*) return 0 ;; esac
+    _n1_unsafe="${_n1_unsafe:-}|$1"
+    printf 'note\t-\t-\t%s with an unsafe name skipped; not listed\n' "$1"
+}
+
+# N1-603: n1-clean Step 1 rows "<path>\t<branch|detached>\t<plain|workspace-manager>\t<present|missing>" per linked
+# worktree (main checkout excluded); a tree with an unsafe path or branch is dropped with one note.
+n1_clean_worktrees() {
+    local p b o _n1_unsafe=
+    while IFS=$'\t' read -r p b; do
+        b="${b#refs/heads/}"
+        if ! _n1_clean_name_ok path "$p" || { [ -n "$b" ] && ! _n1_clean_name_ok branch "$b"; }; then
+            _n1_clean_unsafe worktree; continue
+        fi
+        o=plain; n1_orca_owns "$p" && o=workspace-manager
+        printf '%s\t%s\t%s\t%s\n' "$p" "${b:-detached}" "$o" "$([ -d "$p" ] && echo present || echo missing)"
+    done < <(_n1_wt_records | tail -n +2)
+    return 0
+}
+
+# N1-603: days since the last commit on refs/heads/<branch> (a missing ref counts from the epoch, as before); an unsafe
+# branch name prints nothing and returns 1, so the caller cannot assess it and keeps the tree Active.
+n1_clean_last_commit_days() {
+    _n1_clean_name_ok branch "${1:-}" || return 1
+    local ct
+    ct=$(git log -1 --format=%ct "refs/heads/$1" -- 2>/dev/null)
+    echo $(( ($(date +%s) - ${ct:-0}) / 86400 ))
 }
 
 # N1-339: path of the worktree (main checkout included) holding refs/heads/<branch>, or nothing. A worktree holds its

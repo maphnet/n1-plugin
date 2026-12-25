@@ -301,5 +301,47 @@ G2="$R/skills/n1-clean/general.md"
 eq "W11: general mode documents orphan-container" yes "$(yn grep -qF 'orphan-container' "$G2")"
 eq "W12: orphan removal is plain docker rm by id" "yes 0" "$(yn grep -qF 'docker rm "<container-id>"' "$G2") $(grep -cE 'docker rm -[fv]|docker [a-z ]*prune' "$G2")"
 
+# H0-H8 (N1-603): disk-derived names with shell metacharacters or control characters never reach a row or a command.
+O=$(git -C "$M" rev-parse origin/main)
+HD="$T/hx"; mkdir -p "$HD"
+# Hostile worktree directory names (safe branch H-<i>); each tree is clean, on origin/main, step done, so without the
+# gate it would be a nopr-worktree row.
+i=0
+for n in 'H-1$(touch HPWN)' 'H-2`touch HPWN`' 'H-3;touch HPWN' "H-4'q" 'H-5"q' $'H-6\nH-61' $'H-7\tx'; do
+    i=$((i + 1)); git -C "$M" worktree add -q -b "H-$i" "$HD/$n" "$O"; nov "H-$i"
+done
+# Hostile branch names (git check-ref-format accepts them) on safe directories.
+i=0
+# (a ref name cannot hold a space, so the payloads use none: verified with git check-ref-format --branch)
+for n in 'B-1$(HPWN)' 'B-2`HPWN`' 'B-3;HPWN' "B-4'q" 'B-5"q'; do
+    i=$((i + 1)); git -C "$M" worktree add -q -b "$n" "$HD/B-$i" "$O"; nov "B-$i"
+done
+# Positive: a path with a space (WSL /mnt/c style).
+mkdir -p "$T/sp ace"; git -C "$M" worktree add -q -b H-9 "$T/sp ace/H-9" "$O"; nov H-9
+eq "H0: hostile worktree fixtures created" 12 "$(git -C "$M" worktree list --porcelain -z | tr '\0' '\n' | grep -c "^worktree $HD/")"
+WR=$(cd "$M" && _n1_wt_records)
+eq "H0: newline inside a name framed as \\001" 1 "$(grep -c "^$HD/H-6"$'\001'"H-61	refs/heads/H-6$" <<<"$WR")"
+eq "H0: tab inside a name framed as \\001" 1 "$(grep -c "^$HD/H-7"$'\001'"x	refs/heads/H-7$" <<<"$WR")"
+eq "H0: normal record unchanged" 1 "$(grep -cxF "$(printf '%s\trefs/heads/H-9' "$T/sp ace/H-9")" <<<"$WR")"
+# H6: Step 1 helper lists the space path and drops every hostile tree with one kind-only note.
+D2=$(cd "$M" && n1_orca_owns() { return 1; }; n1_clean_worktrees)
+eq "H6: space path listed by n1_clean_worktrees" yes "$(yn grep -qxF "$(printf '%s\tH-9\tplain\tpresent' "$T/sp ace/H-9")" <<<"$D2")"
+eq "H6: no hostile tree listed" 0 "$(grep -v '^note' <<<"$D2" | grep -cF -e "$HD/" -e HPWN -e H-61)"
+eq "H6: one kind-only note" "$(printf 'note\t-\t-\tworktree with an unsafe name skipped; not listed')" "$(grep '^note' <<<"$D2")"
+eq "H6: four fields per line" 0 "$(awk -F'\t' 'NF!=4' <<<"$D2" | wc -l | tr -d ' ')"
+# H7: last-commit helper takes the branch as an argument and refuses unsafe names.
+eq "H7: valid branch gives integer days" yes "$(yn grep -qxE '[0-9]+' <<<"$(cd "$M" && n1_clean_last_commit_days H-9)")"
+eq "H7: missing branch gives a large age" yes "$(yn test "$(cd "$M" && n1_clean_last_commit_days no-such-branch)" -gt 10000)"
+H7=$(cd "$M" && n1_clean_last_commit_days 'B-1$(touch HPWN)'); H7RC=$?
+eq "H7: hostile branch refused with no output" "1:" "$H7RC:$H7"
+eq "H7: hostile payload never executed" "no no" "$(yn test -e "$M/HPWN") $(yn test -e "$PWD/HPWN")"
+for v in 'a$(x)' 'a`x`' 'a;b' "a'b" 'a"b' $'a\nb' $'a\tb' 'a b'; do
+    eq "H8: branch '$(printf %s "$v" | tr '\n\t' 'NT')' rejected" no "$(yn _n1_clean_name_ok branch "$v")"
+done
+eq "H8: path with space accepted" yes "$(yn _n1_clean_name_ok path '/mnt/c/Users/A B/x-1.y')"
+eq "H8: path with \\001 rejected" no "$(yn _n1_clean_name_ok path "/a"$'\001'"b")"
+eq "H8: relative path rejected" no "$(yn _n1_clean_name_ok path 'a/b')"
+eq "H8: short container id rejected" "no yes" "$(yn _n1_clean_name_ok cid abc1) $(yn _n1_clean_name_ok cid aa0100000001)"
+
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]
