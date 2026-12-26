@@ -96,6 +96,7 @@ base() {
     csv "$(q question h-1 th-1 3)" "$(q status coord th-1 4 h-1)" "$(q escalation h-2 th-2 5)" \
         "$(q worker_done h-4 th-4 6)" "$(q worker_done h-7 th-7 7)" "$(q worker_done h-8 th-8 8)" > "$T/fake/inbox"
     iss T-1 Done; srch T-1 1; iss T-2 "In Progress"
+    chmod -R u+rwx "$HOME/.n1" 2>/dev/null; rm -rf "$HOME/.n1"; mkdir -p "$HOME/.n1/proj/memory/T-1"; : > "$HOME/.n1/proj/memory/T-1/overview.md"
 }
 row() { sed -n "${1}p" "$T/out"; }
 
@@ -111,6 +112,19 @@ assert_eq "report: all runs (no --run)" 0 "$(grep -c -- '--run' "$T/fake/orca-ca
 assert_eq "report: one getIssue per distinct ticket" 2 "$(grep -c '^jcm_getIssue|' "$T/calls")"
 assert_eq "report: lists never release or close" 0 "$(grep -cE 'worker-release|terminal close' "$T/fake/orca-calls")"
 assert_eq "report: inbox read once, all mailboxes, full rows, large limit" 1 "$(grep -cx -- 'orchestration inbox --limit 100000 --full --json' "$T/fake/orca-calls")"
+
+# N1-873: pre-select needs an N1 pipeline run (overview.md under any home slug)
+base; rm -rf "$HOME/.n1/proj"; mkdir -p "$HOME/.n1/other/memory/T-1"; : > "$HOME/.n1/other/memory/T-1/overview.md"; report
+assert_eq "overview under a second home slug: pre-selected" "$(printf 'd-1\tT-1\t30\t100000000\tDone\tno\t1')" "$(row 1)"
+base; rm -rf "$HOME/.n1/proj/memory/T-1"; report
+assert_eq "Done + ask no without overview: listed, not pre-selected" "$(printf 'd-1\tT-1\t30\t100000000\tDone\tno\t0')" "$(row 1)"
+base; rm -rf "$HOME/.n1"; report
+assert_eq "no .n1 dir: not pre-selected" "$(printf 'd-1\tT-1\t30\t100000000\tDone\tno\t0')" "$(row 1)"
+assert_eq "no .n1 dir: no skip line, rc 0" "0 0" "$(grep -c '^skip' "$T/out") $(cat "$T/rc")"
+if [ "$(id -u)" != 0 ]; then
+    base; chmod 000 "$HOME/.n1/proj/memory"; report; chmod 755 "$HOME/.n1/proj/memory"
+    assert_eq "unreadable memory dir: not pre-selected, rc 0" "$(printf 'd-1\tT-1\t30\t100000000\tDone\tno\t0') 0" "$(row 1) $(cat "$T/rc")"
+fi
 
 # Inbox
 base; export FAKE_ORCA_INBOX_FAIL=1; report
