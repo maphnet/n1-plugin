@@ -265,13 +265,13 @@ n1_orca_workers_report() {
     # Usage: n1_orca_workers_report — N1-867 (n1-clean Step 6): settled workers (workerState succeeded/failed/stopped/
     # abandoned, terminalState retained, all runs) whose terminal is still live. One TSV row each:
     # dispatch, workspace, idle_min (-1 unknown), mem_bytes, ticket_status, ask (yes|no|unknown), preselect (1|0);
-    # then "total<TAB><mem_bytes><TAB><rows>". Preselect = ticket Done AND ask no. ask no needs at least one inbox
+    # then "total<TAB><mem_bytes><TAB><rows>". Preselect = ticket Done AND ask no AND an N1 pipeline run (an overview.md under $HOME/.n1/*/memory/<KEY>/). ask no needs at least one inbox
     # message from the worker and every question answered by a later message with to_handle = the worker, else unknown; an unreadable inbox or one that fills the limit (no paging) reads unknown.
     # rc 1 with one "skip<TAB><reason>" line when the runtime is inactive, tracker helpers are not loaded, or the worker
     # list (any page), terminal list or diagnostics is unreadable or incomplete. Rows with an unsafe dispatch id or
     # handle are dropped; an unsafe workspace name prints as "?". Never releases or closes anything.
     # Caller sources lib/ticket-watch.sh and lib/poll.sh (n1_mcp_http_call, n1_blocker_watch_mode).
-    local d mode url disp h ws idle mem ask s flag k pre total=0 rows=0
+    local d mode url disp h ws idle mem ask s flag k f pre total=0 rows=0
     n1_orca_active || { printf 'skip\torca inactive\n'; return 1; }
     declare -F n1_mcp_http_call >/dev/null && declare -F n1_blocker_watch_mode >/dev/null \
         || { printf 'skip\ttracker helpers not loaded\n'; return 1; }
@@ -329,7 +329,10 @@ n1_orca_workers_report() {
             IFS=$'\t' read -r flag s < "$d/st.$k" || :
             [ -n "$s" ] || { flag=""; s=unknown; }
         fi
-        pre=0; [ "$flag" = done ] && [ "$ask" = no ] && pre=1
+        pre=0
+        if [ "$flag" = done ] && [ "$ask" = no ]; then
+            for f in "$HOME"/.n1/*/memory/"$k"/overview.md; do [ -f "$f" ] && { pre=1; break; }; done
+        fi
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$disp" "$ws" "$idle" "$mem" "$s" "$ask" "$pre"
         total=$((total + mem)); rows=$((rows + 1))
     done < "$d/rows"

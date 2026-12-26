@@ -170,7 +170,7 @@ source ~/.n1/preamble.sh
 
   Output lines are tab-separated:
   - `skip <reason>`: print "Workspace manager workers: skipped (<reason>)" and stop. This covers no workspace manager, missing tracker helpers and an unreadable or incomplete worker list, terminal list or memory report.
-  - `<dispatch> <workspace> <idle_min> <mem_bytes> <ticket_status> <ask> <preselect>`: one settled worker (succeeded, failed, stopped or abandoned) whose terminal is still open. `workspace` `?` = unsafe name, `idle_min` -1 = unknown, `ticket_status` `unknown` = no ticket key or tracker unreadable. `ask` is `yes` (an unanswered question or escalation from that worker), `no` (at least one message from the worker and every question answered by a later message addressed to that worker) or `unknown`. `preselect` 1 = its ticket is Done and `ask` is `no`, else 0.
+  - `<dispatch> <workspace> <idle_min> <mem_bytes> <ticket_status> <ask> <preselect>`: one settled worker (succeeded, failed, stopped or abandoned) whose terminal is still open. `workspace` `?` = unsafe name, `idle_min` -1 = unknown, `ticket_status` `unknown` = no ticket key or tracker unreadable. `ask` is `yes` (an unanswered question or escalation from that worker), `no` (at least one message from the worker and every question answered by a later message addressed to that worker) or `unknown`. `preselect` 1 = its ticket is Done, `ask` is `no` and an N1 pipeline run exists for the ticket (an overview file found), else 0.
   - `total <mem_bytes> <rows>`: always the last line.
 
   With zero rows print "No settled workspace manager workers with open terminals." and stop. Otherwise print, with memory in MB (bytes / 1048576, one decimal) and idle as minutes under 60, else hours (`?` for -1):
@@ -188,7 +188,7 @@ source ~/.n1/preamble.sh
 
   Release the listed workers?
 
-  1 — Release the pre-selected rows (Recommended): each has a Done ticket and no unanswered ask (`preselect` column of n1_orca_workers_report)
+  1 — Release the pre-selected rows (Recommended): each has a Done ticket, no unanswered ask and an N1 pipeline run (`preselect` column of n1_orca_workers_report)
   2 — Release the rows I name: works when a row that is not pre-selected is finished anyway; ask for the table numbers
   3 — Skip: works when a listed worker is still needed
 
